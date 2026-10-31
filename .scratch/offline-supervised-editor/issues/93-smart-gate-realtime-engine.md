@@ -22,6 +22,31 @@ Acceptance:
 
 ## Results
 
+### Host parameter compatibility continuation — prepared
+
+Claimed on `codex/gate-native-runtime`. The GUI owner's new Range parameter
+exposed count==1 assumptions in the ABI hosts/native preview adapter. This host-
+only draft enumerates SDK metadata, identifies the unique SDK-flagged bypass,
+rejects ambiguous/invalid IDs and permits additional declared parameters without
+relying on their count or display order. Native GUI edits have one pending atomic
+slot per declared ID and forward changed values through real VST3 parameter
+queues before the plugin callback; no private plugin/consent access is added.
+Verification mode recognizes Range's stable public SDK ID, queries real
+normalized-to-plain endpoints for its declared floor, reports the last applied
+Range after a run and checks the final sample against that current floor. Its
+new-schema success needs nonzero Range and actual non-unity output; valid stronger
+attenuation is allowed. Old one-parameter validation keeps its existing fixed
+6 dB engineering bounds. Preview does not query/configure Range.
+
+Prepared host-side tests cover old/extended/reordered descriptors, invalid and
+ambiguous metadata, and genuine multi-ID VST3 queue forwarding/coalescing.
+Compilation/tests have not run; request the compiler slot after source review.
+The old one-parameter preserved candidate remains immutable for regression;
+new two-parameter runtime acceptance awaits its GUI owner's preserved artifact.
+Canonical GUI/editor/engine/lib, installed links and shortcuts are untouched.
+The first-observed stale-meter freshness finding is handed back to the GUI owner
+and is not addressed by this host compatibility change.
+
 ### User-requested standalone GUI preview — preparation
 
 The owner prioritized using Smart Gate for GUI work. Claimed a small

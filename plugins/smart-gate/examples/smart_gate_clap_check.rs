@@ -107,17 +107,32 @@ unsafe extern "C" fn read_state(stream: *const clap_istream, data: *mut c_void, 
     }
 }
 
+fn identify_bypass(descriptors: &[clap_param_info]) -> Result<clap_param_info, String> {
+    let mut ids = Vec::with_capacity(descriptors.len());
+    let mut bypass = None;
+    for info in descriptors {
+        if info.id == clap_sys::id::CLAP_INVALID_ID || ids.contains(&info.id) {
+            return Err("Invalid or duplicate CLAP parameter ID".into());
+        }
+        ids.push(info.id);
+        if info.flags & CLAP_PARAM_IS_BYPASS != 0 && bypass.replace(*info).is_some() {
+            return Err("Multiple CLAP bypass parameters".into());
+        }
+    }
+    bypass.ok_or("Missing CLAP bypass parameter".into())
+}
+
 unsafe fn bypass(plugin: *const clap_plugin, value: bool) {
     unsafe {
         let params = &*((*plugin).get_extension.unwrap())(plugin, CLAP_EXT_PARAMS.as_ptr())
             .cast::<clap_plugin_params>();
-        assert_eq!((params.count.unwrap())(plugin), 1);
-        let mut info = mem::zeroed();
-        assert!((params.get_info.unwrap())(plugin, 0, &mut info));
-        assert_eq!(
-            CStr::from_ptr(info.name.as_ptr()).to_str().unwrap(),
-            "Bypass"
-        );
+        let mut descriptors = Vec::new();
+        for index in 0..(params.count.unwrap())(plugin) {
+            let mut info = mem::zeroed();
+            assert!((params.get_info.unwrap())(plugin, index, &mut info));
+            descriptors.push(info);
+        }
+        let info = identify_bypass(&descriptors).unwrap();
         let mut value = clap_event_param_value {
             header: clap_event_header {
                 size: mem::size_of::<clap_event_param_value>() as u32,
@@ -342,4 +357,45 @@ fn main() {
     println!(
         "PASS: Gate/probe CLAP IDs coexist; independent state round trips; Gate bypass, mono/stereo, 44.1/48/96 kHz, in-place/separate buffers, exact unity and zero latency; editor contract only."
     );
+}
+
+#[cfg(test)]
+mod parameter_tests {
+    use super::*;
+
+    fn descriptor(id: u32, flags: u32) -> clap_param_info {
+        // SAFETY: the SDK record contains plain numeric fields, fixed arrays and a nullable cookie.
+        let mut info: clap_param_info = unsafe { mem::zeroed() };
+        info.id = id;
+        info.flags = flags;
+        info
+    }
+
+    #[test]
+    fn sdk_bypass_identity_accepts_old_and_extended_parameter_sets() {
+        let bypass = descriptor(7, CLAP_PARAM_IS_BYPASS);
+        for descriptors in [
+            vec![bypass],
+            vec![descriptor(9, 0), bypass, descriptor(11, 0)],
+        ] {
+            assert_eq!(identify_bypass(&descriptors).unwrap().id, 7);
+        }
+    }
+
+    #[test]
+    fn ambiguous_or_invalid_sdk_parameter_metadata_is_rejected() {
+        let bypass = descriptor(7, CLAP_PARAM_IS_BYPASS);
+        for descriptors in [
+            vec![],
+            vec![descriptor(7, 0)],
+            vec![bypass, descriptor(9, CLAP_PARAM_IS_BYPASS)],
+            vec![bypass, descriptor(7, 0)],
+            vec![descriptor(
+                clap_sys::id::CLAP_INVALID_ID,
+                CLAP_PARAM_IS_BYPASS,
+            )],
+        ] {
+            assert!(identify_bypass(&descriptors).is_err());
+        }
+    }
 }

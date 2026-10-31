@@ -179,20 +179,52 @@ struct Instance {
     processor: ComPtr<IAudioProcessor>,
     controller: ComPtr<IEditController>,
 }
+
+// Return every declared ID plus the unique SDK-marked bypass ID.
+fn identify_parameters(descriptors: &[(ParamID, i32)]) -> Result<(Vec<ParamID>, ParamID), String> {
+    let mut ids = Vec::with_capacity(descriptors.len());
+    let mut bypass = None;
+    for &(id, flags) in descriptors {
+        if id == kNoParamId || ids.contains(&id) {
+            return Err("Invalid or duplicate VST3 parameter ID".into());
+        }
+        ids.push(id);
+        if flags & ParameterInfo_::ParameterFlags_::kIsBypass != 0 && bypass.replace(id).is_some() {
+            return Err("Multiple VST3 bypass parameters".into());
+        }
+    }
+    Ok((ids, bypass.ok_or("Missing VST3 bypass parameter")?))
+}
+
 impl Instance {
+    unsafe fn parameters(&self) -> Result<(Vec<ParamID>, ParamID), String> {
+        // SAFETY: this instance/controller remains live while its metadata is enumerated.
+        unsafe {
+            let count = self.controller.getParameterCount();
+            if count < 0 {
+                return Err("Invalid VST3 parameter count".into());
+            }
+            let mut descriptors = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let mut info: ParameterInfo = mem::zeroed();
+                if self.controller.getParameterInfo(index, &mut info) != kResultOk {
+                    return Err("Cannot enumerate VST3 parameter".into());
+                }
+                descriptors.push((info.id, info.flags));
+            }
+            identify_parameters(&descriptors)
+        }
+    }
+
     unsafe fn bypass(&self, enabled: bool) {
         unsafe {
-            assert_eq!(self.controller.getParameterCount(), 1);
-            let mut info: ParameterInfo = mem::zeroed();
-            assert_eq!(self.controller.getParameterInfo(0, &mut info), kResultOk);
-            let end = info.title.iter().position(|&unit| unit == 0).unwrap();
-            assert_eq!(String::from_utf16_lossy(&info.title[..end]), "Bypass");
+            let (_, id) = self.parameters().unwrap();
             let normalized = if enabled { 1.0 } else { 0.0 };
             assert_eq!(
-                self.controller.setParamNormalized(info.id, normalized),
+                self.controller.setParamNormalized(id, normalized),
                 kResultOk
             );
-            assert_eq!(self.controller.getParamNormalized(info.id), normalized);
+            assert_eq!(self.controller.getParamNormalized(id), normalized);
         }
     }
     unsafe fn state_round_trip(&self, gate: bool) {
@@ -444,4 +476,36 @@ fn main() {
     println!(
         "PASS: Gate/probe VST3 IDs coexist; independent state round trips; Gate bypass, mono/stereo, 44.1/48/96 kHz, realtime/offline, exact unity and zero latency; editor contract only."
     );
+}
+
+#[cfg(test)]
+mod parameter_tests {
+    use super::*;
+
+    #[test]
+    fn sdk_bypass_identity_accepts_old_and_extended_parameter_sets() {
+        let flag = ParameterInfo_::ParameterFlags_::kIsBypass;
+        for descriptors in [vec![(7, flag)], vec![(9, 1), (7, flag), (11, 1)]] {
+            let (ids, bypass) = identify_parameters(&descriptors).unwrap();
+            assert_eq!(bypass, 7);
+            assert_eq!(
+                ids,
+                descriptors.iter().map(|entry| entry.0).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_or_invalid_sdk_parameter_metadata_is_rejected() {
+        let flag = ParameterInfo_::ParameterFlags_::kIsBypass;
+        for descriptors in [
+            vec![],
+            vec![(7, 0)],
+            vec![(7, flag), (9, flag)],
+            vec![(7, flag), (7, 1)],
+            vec![(kNoParamId, flag)],
+        ] {
+            assert!(identify_parameters(&descriptors).is_err());
+        }
+    }
 }

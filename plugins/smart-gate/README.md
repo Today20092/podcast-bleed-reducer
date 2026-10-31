@@ -113,6 +113,11 @@ any host execution, checks the loaded SHA256 against that same inventory, and re
 without the staged DirectML sidecars to fail. Fixtures and child logs are retained.
 The host reports the four imported MSVC CRT modules already loaded at startup,
 including their actual paths; these may mask candidate CRT sidecars.
+Host parameter compatibility follows the SDK's unique bypass flag rather than
+a fixed parameter count or display position. The native adapter forwards real
+GUI edits for every declared parameter ID through VST3 parameter changes. This
+compatibility continuation is prepared but not yet compiled/tested; old/new
+candidate checks must retain their exact artifact identities.
 `scripts/test-smart-gate-loader-preflight.ps1` verifies a same-length tampered
 runtime is rejected before any host process starts, using only a disposable file.
 
