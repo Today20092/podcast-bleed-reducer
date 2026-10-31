@@ -22,6 +22,18 @@ Acceptance:
 
 ## Results
 
+### Sustained realtime observation preparation — 2026-10-31
+
+Claimed scoped measurement worktree `codex/gate-realtime-measurement` from
+`54dfcf5`. Reuse the existing prepared SmartGate Rust callback/allocation harness,
+not a private format/arming hook. One ignored opt-in measurement will pace
+48 kHz mono/stereo128/256/1024-frame callbacks for about five seconds per case,
+report callback/guard duration separately from buffer wrapping and wake lateness,
+and assert marked audio integrity plus injected NaN/fault/reset fallback after
+sustained processing. Timing distributions/misses are observations, not universal
+deadline acceptance. No production/dependency/OS timer change. Source preparation
+only while the preview/delivery actors own execution; no compile/run yet.
+
 ### Native VST3 consent verification preparation — 2026-10-30
 
 Claimed on `codex/gate-native-runtime` after callback evidence `25d384b`.

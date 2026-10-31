@@ -1042,7 +1042,174 @@ fn armed_offline_stereo_markers_stay_at_their_source_sample_at_supported_rates()
     }
 }
 
+#[test]
+#[ignore = "Sustained realtime observation: run alone with --ignored --test-threads=1"]
+fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
+    use std::time::{Duration, Instant};
+
+    const RATE: usize = 48_000;
+    const REFERENCE: f32 = 1.0 / 8192.0;
+    let micros = |duration: Duration| duration.as_secs_f64() * 1_000_000.0;
+    let percentiles = |rows: &[[f64; 4]], column: usize| {
+        let mut values: Vec<_> = rows.iter().map(|row| row[column]).collect();
+        values.sort_by(f64::total_cmp);
+        [0.5, 0.95, 0.99, 1.0].map(|p| values[((values.len() - 1) as f64 * p).ceil() as usize])
+    };
+    for channels in [1, 2] {
+        for frames in [128, 256, 1024] {
+            let mut gate = SmartGate::default();
+            Arc::get_mut(&mut gate.params).unwrap().bypass =
+                BoolParam::new("Bypass", false).make_bypass();
+            let prepared = Instant::now();
+            assert!(gate.activate(
+                &SmartGate::AUDIO_IO_LAYOUTS[if channels == 1 { 1 } else { 0 }],
+                &BufferConfig {
+                    sample_rate: RATE as f32,
+                    min_buffer_size: None,
+                    max_buffer_size: frames as u32,
+                    process_mode: ProcessMode::Realtime,
+                },
+                &mut ActivationHost
+            ));
+            let preparation_ms = prepared.elapsed().as_secs_f64() * 1000.0;
+            gate.arm_experimental();
+            let callbacks = (RATE * 5).div_ceil(frames);
+            let warmup_callbacks = (RATE / 2).div_ceil(frames);
+            let period = Duration::from_secs_f64(frames as f64 / RATE as f64);
+            let budget_us = micros(period);
+            let mut original = vec![vec![REFERENCE; frames]; channels];
+            let mut audio = original.clone();
+            let mut samples = Vec::with_capacity(callbacks);
+            let mut state_counts = [0_u64; 3]; // Waiting, Current, Failed published feedback.
+            let mut attenuated_samples = 0_u64;
+            let mut min_gain = 1.0_f32;
+            let began = Instant::now();
+            for callback in 0..callbacks {
+                if channels == 2 {
+                    for (frame, sample) in original[1].iter_mut().enumerate() {
+                        let position = callback * frames + frame;
+                        *sample = if position % 257 == 0 {
+                            REFERENCE / 2.0
+                        } else if position % 251 == 0 {
+                            -REFERENCE / 4.0
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+                audio.clone_from(&original);
+                let scheduled =
+                    began + Duration::from_secs_f64((callback * frames) as f64 / RATE as f64);
+                if let Some(delay) = scheduled.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(delay);
+                }
+                let woke = Instant::now();
+                let guard = timed_process_test_block(&mut gate, &mut audio);
+                let finished = Instant::now();
+                samples.push([
+                    micros(guard),
+                    micros(finished.duration_since(woke)),
+                    micros(woke.saturating_duration_since(scheduled)),
+                    micros(finished.saturating_duration_since(scheduled + period)),
+                ]);
+                for frame in 0..frames {
+                    let gain = audio[0][frame] / REFERENCE;
+                    assert!(gain.is_finite() && (0.50..=1.0).contains(&gain));
+                    if channels == 2 {
+                        assert_eq!(
+                            audio[1][frame].to_bits(),
+                            (original[1][frame] * gain).to_bits(),
+                            "Sustained stereo marker shifted at callback {callback}, frame {frame}"
+                        );
+                    }
+                    min_gain = min_gain.min(gain);
+                    attenuated_samples += u64::from(gain < 1.0);
+                }
+                let state = gate.detection_state.load(Ordering::Acquire);
+                let index = if state == DetectionState::Waiting as u8 {
+                    0
+                } else if state == DetectionState::Current as u8 {
+                    1
+                } else {
+                    assert_eq!(state, DetectionState::Failed as u8);
+                    2
+                };
+                state_counts[index] += 1;
+            }
+            let wall_seconds = began.elapsed().as_secs_f64();
+
+            // Exercise fallback after sustained operation, not only before the
+            // detector has produced evidence. Preserve the exact NaN payload.
+            audio.clone_from(&original);
+            audio[0][frames / 2] = f32::from_bits(0x7fc0_1234);
+            let invalid_bits: Vec<Vec<_>> = audio
+                .iter()
+                .map(|channel| channel.iter().map(|sample| sample.to_bits()).collect())
+                .collect();
+            let fault_us = micros(timed_process_test_block(&mut gate, &mut audio));
+            for (channel, expected) in audio.iter().zip(&invalid_bits) {
+                assert_eq!(
+                    channel
+                        .iter()
+                        .map(|sample| sample.to_bits())
+                        .collect::<Vec<_>>(),
+                    *expected
+                );
+            }
+            assert_eq!(
+                gate.detection_state.load(Ordering::Acquire),
+                DetectionState::Failed as u8
+            );
+            audio.clone_from(&original);
+            let latched_fault_us = micros(timed_process_test_block(&mut gate, &mut audio));
+            assert_eq!(audio, original, "A latched fault must preserve later input");
+            gate.reset();
+            assert!(!gate.experimental_armed(), "Reset must revoke consent");
+            audio.clone_from(&original);
+            process_test_block(&mut gate, &mut audio);
+            assert_eq!(audio, original, "Reset must preserve input before rearming");
+            gate.arm_experimental();
+            let rearmed_first_us = micros(timed_process_test_block(&mut gate, &mut audio));
+            assert_eq!(
+                audio, original,
+                "A new epoch starts without old attenuation"
+            );
+            let teardown = Instant::now();
+            gate.deactivate();
+            let teardown_ms = teardown.elapsed().as_secs_f64() * 1000.0;
+
+            let warm = &samples[warmup_callbacks..];
+            eprintln!(
+                "GATE_REALTIME_OBSERVATION {}",
+                serde_json::json!({
+                    "schema_version": 1, "rate": RATE, "channels": channels, "block_frames": frames,
+                    "callbacks": callbacks, "source_frames": callbacks * frames,
+                    "warmup_callbacks": warmup_callbacks, "buffer_budget_us": budget_us,
+                    "wall_seconds": wall_seconds, "preparation_ms": preparation_ms, "teardown_ms": teardown_ms,
+                    "span": "actual Rust process + debug allocation guard; buffer wrapping excluded",
+                    "raw_columns": ["guard_us", "helper_total_us", "wake_late_us", "finish_late_us"],
+                    "cold": samples[0], "warm_guard_us_p50_p95_p99_max": percentiles(warm, 0),
+                    "warm_helper_us_p50_p95_p99_max": percentiles(warm, 1),
+                    "warm_wake_late_us_p50_p95_p99_max": percentiles(warm, 2),
+                    "warm_finish_late_us_p50_p95_p99_max": percentiles(warm, 3),
+                    "warm_compute_budget_exceedances": warm.iter().filter(|row| row[0] > budget_us).count(),
+                    "warm_scheduled_finish_misses": warm.iter().filter(|row| row[3] > 0.0).count(),
+                    "published_state_callbacks_waiting_current_failed": state_counts,
+                    "attenuated_samples": attenuated_samples, "min_gain": min_gain,
+                    "fault_guard_us": fault_us, "latched_fault_guard_us": latched_fault_us,
+                    "rearmed_first_guard_us": rearmed_first_us, "samples": samples,
+                    "qualification": "observed fixture only; no universal realtime deadline or speech-quality proof"
+                })
+            );
+        }
+    }
+}
+
 fn process_test_block(gate: &mut SmartGate, audio: &mut [Vec<f32>]) {
+    let _ = timed_process_test_block(gate, audio);
+}
+
+fn timed_process_test_block(gate: &mut SmartGate, audio: &mut [Vec<f32>]) -> std::time::Duration {
     let allocation_checks_enabled = cfg!(debug_assertions);
     assert!(
         allocation_checks_enabled,
@@ -1058,6 +1225,7 @@ fn process_test_block(gate: &mut SmartGate, audio: &mut [Vec<f32>]) {
     }
     // The existing nice-plug allocator guards only this callback thread.
     // Buffer setup, assertions, model preparation and teardown stay outside.
+    let started = std::time::Instant::now();
     let status = nice_assert_no_alloc::assert_no_alloc(|| {
         gate.process(
             &mut buffer,
@@ -1068,7 +1236,9 @@ fn process_test_block(gate: &mut SmartGate, audio: &mut [Vec<f32>]) {
             &mut UnusedHost,
         )
     });
+    let elapsed = started.elapsed();
     assert!(matches!(status, ProcessStatus::Normal));
+    elapsed
 }
 
 struct ActivationHost;
