@@ -1243,42 +1243,46 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
                         && row[5] == f64::from(DetectionState::Failed as u8)
                 })
                 .collect();
-            eprintln!(
-                "GATE_REALTIME_OBSERVATION {}",
-                serde_json::json!({
-                    "schema_version": 2, "rate": RATE, "channels": channels, "block_frames": frames,
-                    "callbacks": callbacks, "source_frames": callbacks * frames,
-                    "warmup_callbacks": warmup_callbacks, "buffer_budget_us": budget_us,
-                    "wall_seconds": wall_seconds, "preparation_ms": preparation_ms, "teardown_ms": teardown_ms,
-                    "span": "actual Rust process + debug allocation guard; buffer wrapping excluded",
-                    "raw_columns": ["guard_us", "helper_plus_observer_us", "wake_late_us", "finish_late_us", "state_before", "state_after"],
-                    "state_codes": { "waiting": DetectionState::Waiting as u8, "current": DetectionState::Current as u8, "failed": DetectionState::Failed as u8 },
-                    "observer": "cfg(test) read-only existing flags; before-callback snapshot outside guard; fields are not transactional",
-                    "cold": samples[0], "warm_guard_us_p50_p95_p99_max": percentiles(warm, 0),
-                    "warm_helper_us_p50_p95_p99_max": percentiles(warm, 1),
-                    "warm_wake_late_us_p50_p95_p99_max": percentiles(warm, 2),
-                    "warm_finish_late_us_p50_p95_p99_max": percentiles(warm, 3),
-                    "warm_compute_budget_exceedances": warm.iter().filter(|row| row[0] > budget_us).count(),
-                    "warm_scheduled_finish_misses": warm.iter().filter(|row| row[3] > 0.0).count(),
-                    "warm_current_callbacks": warm_current.len(),
-                    "warm_current_guard_us_p50_p95_p99_max": percentiles(&warm_current, 0),
-                    "warm_waiting_callbacks": warm_waiting.len(),
-                    "warm_waiting_guard_us_p50_p95_p99_max": percentiles(&warm_waiting, 0),
-                    "warm_failed_early_return_callbacks": warm_failed.len(),
-                    "warm_failed_guard_us_p50_p95_p99_max": percentiles(&warm_failed, 0),
-                    "first_failure": first_failure.map(|(callback, before, after)| serde_json::json!({
-                        "callback": callback, "before": snapshot_json(&before), "after": snapshot_json(&after)
-                    })),
-                    "published_state_callbacks_waiting_current_failed": state_counts,
-                    "attenuated_samples": attenuated_samples, "min_gain": min_gain,
-                    "fault_guard_us": fault_us, "latched_fault_guard_us": latched_fault_us,
-                    "rearmed_first_guard_us": rearmed_first_us, "samples": samples,
-                    "recovered_current_before_nan": recovered_current, "recovery_callbacks": recovery_callbacks,
-                    "nan_phase_qualified_for_new_detection": recovered_current && !nan_before.callback_fault && !nan_before.worker.failed,
-                    "nan_before": snapshot_json(&nan_before), "nan_after": snapshot_json(&nan_after),
-                    "qualification": "observed fixture only; no universal realtime deadline or speech-quality proof"
-                })
-            );
+            let mut observation = serde_json::json!({
+                "schema_version": 2, "rate": RATE, "channels": channels, "block_frames": frames,
+                "callbacks": callbacks, "source_frames": callbacks * frames,
+                "warmup_callbacks": warmup_callbacks, "buffer_budget_us": budget_us,
+                "wall_seconds": wall_seconds, "preparation_ms": preparation_ms, "teardown_ms": teardown_ms,
+                "span": "actual Rust process + debug allocation guard; buffer wrapping excluded",
+                "raw_columns": ["guard_us", "helper_plus_observer_us", "wake_late_us", "finish_late_us", "state_before", "state_after"],
+                "state_codes": { "waiting": DetectionState::Waiting as u8, "current": DetectionState::Current as u8, "failed": DetectionState::Failed as u8 },
+                "observer": "cfg(test) read-only existing flags; before-callback snapshot outside guard; fields are not transactional",
+                "cold": samples[0], "warm_guard_us_p50_p95_p99_max": percentiles(warm, 0),
+                "warm_helper_us_p50_p95_p99_max": percentiles(warm, 1),
+                "warm_wake_late_us_p50_p95_p99_max": percentiles(warm, 2),
+                "warm_finish_late_us_p50_p95_p99_max": percentiles(warm, 3),
+                "warm_compute_budget_exceedances": warm.iter().filter(|row| row[0] > budget_us).count(),
+                "warm_scheduled_finish_misses": warm.iter().filter(|row| row[3] > 0.0).count(),
+                "qualification": "observed fixture only; no universal realtime deadline or speech-quality proof"
+            });
+            let diagnostic = serde_json::json!({
+                "warm_current_callbacks": warm_current.len(),
+                "warm_current_guard_us_p50_p95_p99_max": percentiles(&warm_current, 0),
+                "warm_waiting_callbacks": warm_waiting.len(),
+                "warm_waiting_guard_us_p50_p95_p99_max": percentiles(&warm_waiting, 0),
+                "warm_failed_early_return_callbacks": warm_failed.len(),
+                "warm_failed_guard_us_p50_p95_p99_max": percentiles(&warm_failed, 0),
+                "first_failure": first_failure.map(|(callback, before, after)| serde_json::json!({
+                    "callback": callback, "before": snapshot_json(&before), "after": snapshot_json(&after)
+                })),
+                "published_state_callbacks_waiting_current_failed": state_counts,
+                "attenuated_samples": attenuated_samples, "min_gain": min_gain,
+                "fault_guard_us": fault_us, "latched_fault_guard_us": latched_fault_us,
+                "rearmed_first_guard_us": rearmed_first_us, "samples": samples,
+                "recovered_current_before_nan": recovered_current, "recovery_callbacks": recovery_callbacks,
+                "nan_phase_qualified_for_new_detection": recovered_current && !nan_before.callback_fault && !nan_before.worker.failed,
+                "nan_before": snapshot_json(&nan_before), "nan_after": snapshot_json(&nan_after),
+            });
+            observation
+                .as_object_mut()
+                .unwrap()
+                .extend(diagnostic.as_object().unwrap().clone());
+            eprintln!("GATE_REALTIME_OBSERVATION {observation}");
         }
     }
 }
