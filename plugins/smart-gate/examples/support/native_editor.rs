@@ -103,6 +103,13 @@ unsafe extern "system" {
     fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn FrameRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
+    fn MsgWaitForMultipleObjectsEx(
+        count: u32,
+        handles: *const Handle,
+        milliseconds: u32,
+        wake_mask: u32,
+        flags: u32,
+    ) -> u32;
 }
 #[link(name = "gdi32")]
 unsafe extern "system" {
@@ -186,7 +193,6 @@ pub struct Window {
     handle: Handle,
     instance: Handle,
     class: Vec<u16>,
-    background: Handle,
 }
 
 impl Window {
@@ -196,6 +202,9 @@ impl Window {
             let instance = GetModuleHandleW(ptr::null());
             let class = wide(&format!("CleanSlateGateNativeCheck{}", std::process::id()));
             let background = CreateSolidBrush(0x24201b);
+            if background.is_null() {
+                return Err("Cannot create preview background brush".into());
+            }
             let definition = WindowClass {
                 style: 0,
                 procedure,
@@ -234,7 +243,6 @@ impl Window {
             );
             if handle.is_null() {
                 UnregisterClassW(class.as_ptr(), instance);
-                DeleteObject(background);
                 return Err("Cannot create native check window".into());
             }
             let button = CreateWindowExW(
@@ -264,7 +272,6 @@ impl Window {
                 handle,
                 instance,
                 class,
-                background,
             };
             if button.is_null() || !resize(handle as usize, 1000, 620) {
                 return Err("Cannot prepare native render button".into());
@@ -275,6 +282,19 @@ impl Window {
     }
     pub fn handle(&self) -> Handle {
         self.handle
+    }
+    pub fn wait_for_events(&self) -> Result<(), String> {
+        // SAFETY: no handles are supplied; QS_ALLINPUT/MWMO_INPUTAVAILABLE wake on
+        // queued GUI work. The 50 ms bound also services worker results/deadlines.
+        let result = unsafe { MsgWaitForMultipleObjectsEx(0, ptr::null(), 50, 0x04ff, 0x0004) };
+        if result == u32::MAX {
+            Err(format!(
+                "Native event wait failed: {}",
+                std::io::Error::last_os_error()
+            ))
+        } else {
+            Ok(())
+        }
     }
     pub fn title(&self, title: &str) {
         // SAFETY: HWND and null-terminated text are valid for the synchronous call.
@@ -314,7 +334,6 @@ impl Drop for Window {
         unsafe {
             DestroyWindow(self.handle);
             UnregisterClassW(self.class.as_ptr(), self.instance);
-            DeleteObject(self.background);
         }
     }
 }

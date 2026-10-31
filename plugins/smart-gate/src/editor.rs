@@ -783,7 +783,10 @@ impl Panel {
             setter.set_parameter(&self.params.range, range);
             self.range_gesture = true;
         }
-        if !held || self.range_cancelled {
+        if !held {
+            self.range_cancelled = false;
+            self.end_range_gesture();
+        } else if self.range_cancelled {
             self.end_range_gesture();
         }
         entry.on_hover_text("Click to enter an exact value. Enter confirms; Escape cancels. Drag for fine adjustment.");
@@ -1112,6 +1115,10 @@ mod tests {
             "motion after Escape cannot reopen the gesture"
         );
         draw(&ctx, &mut panel, 0.6, pointer(start, false));
+        assert!(
+            !panel.range_cancelled,
+            "release restores normal gesture ownership for the next value drag"
+        );
         assert_eq!(
             host.events
                 .lock()

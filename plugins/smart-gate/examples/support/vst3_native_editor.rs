@@ -669,7 +669,7 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
-            std::thread::sleep(Duration::from_millis(8));
+            parent.wait_for_events()?;
         }
         if preview || passed {
             Ok(())

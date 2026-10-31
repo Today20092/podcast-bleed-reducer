@@ -84,6 +84,15 @@ foreach ($notice in @('embedded-model-runtime.txt', 'bundled-dependencies.txt', 
     Copy-Item -LiteralPath (Join-Path $root "docs/licenses/$notice") -Destination $licenses
     Copy-Item -LiteralPath (Join-Path $root "docs/licenses/$notice") -Destination $bundleLicenses
 }
+foreach ($notice in @(
+    @{ Source = 'nice-plug-egui/LICENSE'; Name = 'nice-plug-egui-ISC.txt' },
+    @{ Source = 'baseview/LICENSE-MIT'; Name = 'baseview-MIT.txt' },
+    @{ Source = 'baseview/LICENSE-APACHE'; Name = 'baseview-Apache-2.0.txt' }
+)) {
+    $source = Join-Path $root "plugins/smart-gate/vendor/$($notice.Source)"
+    Copy-Item -LiteralPath $source -Destination (Join-Path $licenses $notice.Name)
+    Copy-Item -LiteralPath $source -Destination (Join-Path $bundleLicenses $notice.Name)
+}
 $inventory | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage 'runtime-receipt.json') -Encoding utf8
 $msvc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage 'msvc-runtime-receipt.json') -Encoding utf8
 $record = [ordered]@{
