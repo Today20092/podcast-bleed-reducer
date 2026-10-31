@@ -247,10 +247,11 @@ fn render(
 pub enum Mode {
     ConsentCheck,
     GuiPreview,
+    GuiPreviewCompact,
 }
 
 pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
-    let preview = mode == Mode::GuiPreview;
+    let preview = mode != Mode::ConsentCheck;
     let pending = [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))];
     // SAFETY: ParameterInfo is the SDK's plain integer/fixed-array output record.
     let mut info: ParameterInfo = unsafe { mem::zeroed() };
@@ -375,13 +376,24 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                 right: 0,
                 bottom: 0,
             };
-            if editor.getSize(&mut size) != kResultOk
-                || !native_editor::resize(
-                    parent.handle() as usize,
-                    size.right - size.left,
-                    size.bottom - size.top,
-                )
-                || editor.onSize(&mut size) != kResultOk
+            if editor.getSize(&mut size) != kResultOk {
+                return Err("Cannot read real editor size".into());
+            }
+            if mode == Mode::GuiPreviewCompact {
+                size.right = size.left + 640;
+                size.bottom = size.top + 440;
+                if editor.checkSizeConstraint(&mut size) != kResultOk
+                    || size.right - size.left != 640
+                    || size.bottom - size.top != 440
+                {
+                    return Err("Real editor does not accept 640x440 compact preview".into());
+                }
+            }
+            if !native_editor::resize(
+                parent.handle() as usize,
+                size.right - size.left,
+                size.bottom - size.top,
+            ) || editor.onSize(&mut size) != kResultOk
             {
                 return Err("Cannot size the host to the real editor".into());
             }

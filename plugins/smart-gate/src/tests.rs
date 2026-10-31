@@ -344,7 +344,12 @@ fn draw_gate_panel(
 
 #[test]
 fn actual_gate_editor_states_remain_visible_at_declared_size() {
-    for (width, height) in [(640, 440), (1000, 620)] {
+    for (width, height, scale) in [
+        (640, 440, 1.0),
+        (1000, 620, 1.0),
+        (640, 440, 1.5),
+        (1000, 620, 1.5),
+    ] {
         for (name, expected) in [
             ("unprepared", "Not prepared · original audio"),
             ("bypassed", "Bypassed · original audio"),
@@ -353,11 +358,13 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
                 "Waiting for current detection data · original audio",
             ),
             ("current", "Last block · current detection data"),
+            ("stopped", "Last block · current detection data"),
+            ("frozen", "Last block · current detection data"),
             ("faulted", "Processing unavailable · original audio"),
         ] {
             let mut gate = SmartGate::default();
             if name != "unprepared" {
-                if matches!(name, "armed" | "current" | "faulted") {
+                if matches!(name, "armed" | "current" | "stopped" | "frozen" | "faulted") {
                     Arc::get_mut(&mut gate.params).unwrap().bypass =
                         BoolParam::new("Bypass", false).make_bypass();
                 }
@@ -371,7 +378,7 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
                     },
                     &mut ActivationHost
                 ));
-                if matches!(name, "armed" | "current" | "faulted") {
+                if matches!(name, "armed" | "current" | "stopped" | "frozen" | "faulted") {
                     gate.arm_experimental();
                 }
                 if name == "faulted" {
@@ -379,7 +386,7 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
                     process_test_block(&mut gate, &mut audio);
                     assert_eq!(audio[0][0].to_bits(), 0x7fc0_1234);
                 }
-                if name == "current" {
+                if matches!(name, "current" | "stopped" | "frozen") {
                     for block in 0..120 {
                         let mut audio = vec![
                             (0..1536)
@@ -413,6 +420,16 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
                         egui::Pos2::ZERO,
                         egui::vec2(width as f32, height as f32),
                     )),
+                    time: Some(0.0),
+                    viewports: [(
+                        egui::ViewportId::ROOT,
+                        egui::ViewportInfo {
+                            native_pixels_per_point: Some(scale),
+                            ..Default::default()
+                        },
+                    )]
+                    .into_iter()
+                    .collect(),
                     ..Default::default()
                 },
                 |ui| {
@@ -420,11 +437,72 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
                     content = ui.min_rect();
                 },
             );
+            if matches!(name, "stopped" | "frozen") {
+                let freeze = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == "Freeze" => {
+                            Some(t.pos + t.galley.size() / 2.0)
+                        }
+                        _ => None,
+                    })
+                    .expect("real Freeze control");
+                for (time, pressed) in [(0.1, true), (0.15, false), (0.4, false)] {
+                    if name == "frozen" && time > 0.2 {
+                        let mut audio = vec![vec![0.0001; 1536]];
+                        process_test_block(&mut gate, &mut audio);
+                    }
+                    let events = if name == "frozen" && time < 0.2 {
+                        vec![
+                            egui::Event::PointerMoved(freeze),
+                            egui::Event::PointerButton {
+                                pos: freeze,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ]
+                    } else {
+                        Vec::new()
+                    };
+                    output.append(
+                        context.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width as f32, height as f32),
+                                )),
+                                time: Some(time),
+                                viewports: [(
+                                    egui::ViewportId::ROOT,
+                                    egui::ViewportInfo {
+                                        native_pixels_per_point: Some(scale),
+                                        ..Default::default()
+                                    },
+                                )]
+                                .into_iter()
+                                .collect(),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                panel.show(ui);
+                                content = ui.min_rect();
+                            },
+                        ),
+                    );
+                }
+                let edge = if name == "frozen" { "Held" } else { "Last" };
+                assert!(output.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == edge)
+                ));
+            }
             let status = panel.status() == expected;
             assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if ["CleanSlate Smart Gate", "Experimental speech gate", "Reduction", "Fixed:", "Mono / stereo"]
+                egui::Shape::Text(text) if ["CleanSlate Smart Gate", "Smart Gate", "Experimental speech gate", "Reduction", "Fixed:", "Mono / stereo"]
                     .iter().any(|prefix| text.galley.job.text.starts_with(prefix)))),
-                "the signal view must not regain the removed header or footer copy");
+                "the signal view must not regain obsolete experimental/timing copy");
             let graph = output
                 .shapes
                 .iter()
@@ -456,19 +534,33 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
             );
             if let Ok(directory) = std::env::var("CLEANSLATE_PLUGIN_CAPTURES") {
                 std::fs::create_dir_all(&directory).unwrap();
+                // The shared CPU writer consumes physical coordinates at scale 1.
+                // Scale the actual egui geometry; retain the DPI-specific font atlas.
+                for shape in &mut output.shapes {
+                    shape.clip_rect =
+                        egui::emath::TSTransform::from_scaling(scale) * shape.clip_rect;
+                    shape.shape.scale(scale);
+                }
                 crate::editor_capture::write_capture(
                     &context,
                     &mut output,
-                    &std::path::Path::new(&directory)
-                        .join(format!("gate-{name}-{width}x{height}.ppm")),
-                    width,
-                    height,
+                    &std::path::Path::new(&directory).join(format!(
+                        "gate-{name}-{width}x{height}-{}.ppm",
+                        (scale * 100.0) as u32
+                    )),
+                    (width as f32 * scale) as usize,
+                    (height as f32 * scale) as usize,
                 )
                 .unwrap();
             } else {
                 output.textures_delta.clear();
             }
-            assert!(content.right() <= width as f32 && content.bottom() <= height as f32);
+            let pixel = 1.0 / scale;
+            assert!(
+                content.right() <= width as f32 + pixel
+                    && content.bottom() <= height as f32 + pixel,
+                "{name} {width}x{height} at {scale}x: {content:?}"
+            );
             assert!(
                 status,
                 "{name} status must remain available in the gate-control hint"

@@ -348,19 +348,21 @@ unsafe fn process_audio(
 
 fn main() {
     let mut paths: Vec<_> = std::env::args().skip(1).collect();
-    if paths
-        .first()
-        .is_some_and(|arg| matches!(arg.as_str(), "--native-editor" | "--gui-preview"))
-    {
+    if paths.first().is_some_and(|arg| {
+        matches!(
+            arg.as_str(),
+            "--native-editor" | "--gui-preview" | "--gui-preview-compact"
+        )
+    }) {
         assert_eq!(
             paths.len(),
             2,
-            "--native-editor/--gui-preview <Gate binary>"
+            "--native-editor/--gui-preview/--gui-preview-compact <Gate binary>"
         );
         #[cfg(windows)]
         {
             candidate_loader::configure(&paths[1]);
-            let preview = paths[0] == "--gui-preview";
+            let preview = paths[0].starts_with("--gui-preview");
             // SAFETY: the engineering candidate remains loaded until editor/audio teardown completes.
             unsafe {
                 let gate = Bundle::load(&paths[1], *b"CleanSlateGate01", true);
@@ -368,7 +370,9 @@ fn main() {
                     candidate_loader::verify(&paths[1]);
                 }
                 let instance = gate.create();
-                let mode = if preview {
+                let mode = if paths[0] == "--gui-preview-compact" {
+                    vst3_native_editor::Mode::GuiPreviewCompact
+                } else if preview {
                     vst3_native_editor::Mode::GuiPreview
                 } else {
                     vst3_native_editor::Mode::ConsentCheck
