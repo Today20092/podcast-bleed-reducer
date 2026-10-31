@@ -357,12 +357,17 @@ fn main() {
                 | "--gui-preview-live"
                 | "--gui-preview-reopen-check"
                 | "--gui-preview-scale-150"
+                | "--gui-preview-wav"
         )
     }) {
         assert_eq!(
             paths.len(),
-            2,
-            "--native-editor/--gui-preview/--gui-preview-compact <Gate binary>"
+            if paths[0] == "--gui-preview-wav" {
+                3
+            } else {
+                2
+            },
+            "--gui-preview-wav <Gate binary> <48k float mono WAV>, or other preview mode <Gate binary>"
         );
         #[cfg(windows)]
         {
@@ -375,7 +380,9 @@ fn main() {
                     candidate_loader::verify(&paths[1]);
                 }
                 let instance = gate.create();
-                let mode = if paths[0] == "--gui-preview-scale-150" {
+                let mode = if paths[0] == "--gui-preview-wav" {
+                    vst3_native_editor::Mode::GuiPreviewWav
+                } else if paths[0] == "--gui-preview-scale-150" {
                     vst3_native_editor::Mode::GuiPreviewScale150
                 } else if paths[0] == "--gui-preview-reopen-check" {
                     vst3_native_editor::Mode::GuiPreviewReopenCheck
@@ -388,7 +395,8 @@ fn main() {
                 } else {
                     vst3_native_editor::Mode::ConsentCheck
                 };
-                let result = vst3_native_editor::run(&instance, mode);
+                let result =
+                    vst3_native_editor::run(&instance, mode, paths.get(2).map(String::as_str));
                 if !preview {
                     candidate_loader::verify(&paths[1]);
                 }

@@ -17,6 +17,33 @@ use vst3::{
     Class, ComPtr, ComRef, ComWrapper,
     Steinberg::{Vst::*, *},
 };
+#[path = "wav_preview.rs"]
+mod wav_preview;
+use wav_preview::WavInput;
+
+enum Command {
+    Run,
+    Restart,
+    Stop,
+}
+struct PreviewStatus {
+    playing: bool,
+    label: String,
+}
+struct PreviewInput {
+    wav: Option<WavInput>,
+    status: mpsc::SyncSender<PreviewStatus>,
+    file_name: String,
+}
+fn file_clock(frames: u64) -> String {
+    let tenths = frames * 10 / 48_000;
+    format!(
+        "{:02}:{:02}.{}",
+        tenths / 600,
+        tenths % 600 / 10,
+        tenths % 10
+    )
+}
 
 struct Frame(usize);
 impl Class for Frame {
@@ -254,15 +281,22 @@ pub enum Mode {
     GuiPreviewLive,
     GuiPreviewReopenCheck,
     GuiPreviewScale150,
+    GuiPreviewWav,
 }
 
 fn live_preview(
     processor: &ComPtr<IAudioProcessor>,
     ids: [ParamID; 2],
     pending: &[Arc<AtomicU64>; 2],
-    requests: &mpsc::Receiver<bool>,
+    requests: &mpsc::Receiver<Command>,
     mut playing: bool,
+    source: PreviewInput,
 ) -> Result<(), String> {
+    let PreviewInput {
+        mut wav,
+        status,
+        file_name,
+    } = source;
     let mut sample = 0_u64;
     let mut deadline = Instant::now();
     let period = Duration::from_secs_f64(256.0 / 48_000.0);
@@ -271,31 +305,104 @@ fn live_preview(
     let mut callback_intervals = Vec::with_capacity(4096);
     let mut callback_work = Vec::with_capacity(4096);
     let mut last_callback: Option<Instant> = None;
+    let mut status_at = Instant::now();
+    let mut last_status = None;
     loop {
-        match requests.try_recv() {
-            Ok(false) | Err(mpsc::TryRecvError::Disconnected) => break,
-            Ok(true) => {
+        let command = if playing {
+            match requests.try_recv() {
+                Ok(command) => Some(command),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Command::Stop),
+            }
+        } else {
+            match requests.recv_timeout(Duration::from_millis(100)) {
+                Ok(command) => Some(command),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Stop),
+            }
+        };
+        match command {
+            Some(Command::Stop) => break,
+            Some(Command::Run) => {
+                if !playing
+                    && let Some(source) = &mut wav
+                    && source.position == source.frames
+                {
+                    source.restart()?;
+                }
                 playing = !playing;
                 deadline = Instant::now();
                 last_callback = None;
             }
-            Err(mpsc::TryRecvError::Empty) => {}
+            Some(Command::Restart) => {
+                if let Some(source) = &mut wav {
+                    source.restart()?;
+                }
+                sample = 0;
+                deadline = Instant::now();
+                last_callback = None;
+            }
+            None => {}
+        }
+        if status_at.elapsed() >= Duration::from_millis(100) {
+            if let Some(source) = &wav
+                && last_status != Some((playing, source.position))
+            {
+                let state = if source.position == source.frames {
+                    "Ended"
+                } else if playing {
+                    "Playing"
+                } else {
+                    "Paused"
+                };
+                if status
+                    .try_send(PreviewStatus {
+                        playing,
+                        label: format!(
+                            "{} / {} · {state} · {file_name}",
+                            file_clock(source.position),
+                            file_clock(source.frames)
+                        ),
+                    })
+                    .is_ok()
+                {
+                    last_status = Some((playing, source.position));
+                }
+            }
+            status_at = Instant::now();
         }
         if !playing {
-            std::thread::sleep(Duration::from_millis(8));
             continue;
         }
-        let (left, right) = input.split_at_mut(1);
-        for (i, (left, right)) in left[0].iter_mut().zip(&mut right[0]).enumerate() {
-            let t = (sample + i as u64) as f64 / 48_000.0;
-            // Explicit local UI fixture: shaped tones, never speech-quality evidence.
-            let envelope = if t % 4.0 < 2.7 {
-                ((t * 2.2).sin().abs() * 0.7 + 0.1) as f32
-            } else {
-                0.0001
-            };
-            *left = (t * std::f64::consts::TAU * 173.0).sin() as f32 * envelope;
-            *right = (t * std::f64::consts::TAU * 229.0).sin() as f32 * envelope * 0.8;
+        for channel in input.iter_mut().chain(&mut output) {
+            channel.resize(256, 0.0);
+        }
+        if let Some(source) = &mut wav {
+            let count = source.read_block(&mut input[0])?;
+            if count == 0 {
+                playing = false;
+                continue;
+            }
+            input[0].truncate(count);
+            let (left, right) = input.split_at_mut(1);
+            right[0].clear();
+            right[0].extend_from_slice(&left[0]);
+            for channel in &mut output {
+                channel.truncate(count);
+            }
+        } else {
+            let (left, right) = input.split_at_mut(1);
+            for (i, (left, right)) in left[0].iter_mut().zip(&mut right[0]).enumerate() {
+                let t = (sample + i as u64) as f64 / 48_000.0;
+                // Explicit local UI fixture: shaped tones, never speech-quality evidence.
+                let envelope = if t % 4.0 < 2.7 {
+                    ((t * 2.2).sin().abs() * 0.7 + 0.1) as f32
+                } else {
+                    0.0001
+                };
+                *left = (t * std::f64::consts::TAU * 173.0).sin() as f32 * envelope;
+                *right = (t * std::f64::consts::TAU * 229.0).sin() as f32 * envelope * 0.8;
+            }
         }
         let points: Vec<_> = ids
             .iter()
@@ -337,8 +444,12 @@ fn live_preview(
         if result != kResultOk || output.iter().flatten().any(|x| !x.is_finite()) {
             return Err("Local UI test-signal callback failed".into());
         }
-        sample += 256;
-        deadline += period;
+        sample += input[0].len() as u64;
+        deadline += if input[0].len() == 256 {
+            period
+        } else {
+            Duration::from_secs_f64(input[0].len() as f64 / 48_000.0)
+        };
         if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             std::thread::sleep(remaining);
         } else {
@@ -363,8 +474,16 @@ fn live_preview(
     Ok(())
 }
 
-pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
+pub fn run(instance: &Instance, mode: Mode, wav_path: Option<&str>) -> Result<(), String> {
     let preview = mode != Mode::ConsentCheck;
+    let wav = wav_path
+        .map(|path| WavInput::open(std::path::Path::new(path)))
+        .transpose()?;
+    let source_frames = wav.as_ref().map_or(0, |source| source.frames);
+    let file_name = wav_path
+        .and_then(|path| std::path::Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let pending = [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))];
     // SAFETY: ParameterInfo is the SDK's plain integer/fixed-array output record.
     let mut info: ParameterInfo = unsafe { mem::zeroed() };
@@ -392,7 +511,8 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
     })
     .to_com_ptr::<IComponentHandler>()
     .unwrap();
-    let (commands, requests) = mpsc::channel::<bool>();
+    let (commands, requests) = mpsc::channel::<Command>();
+    let (status_sender, status_receiver) = mpsc::sync_channel::<PreviewStatus>(1);
     let (reports, results) = mpsc::channel();
     let mut worker = None;
     let mut window = None;
@@ -439,6 +559,7 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
         {
             let processor = instance.processor.clone();
             let pending = pending.clone();
+            let file_name = file_name.clone();
             worker = Some(std::thread::spawn(move || {
                 // SAFETY: this sole processing thread owns all process/start/stop calls.
                 unsafe {
@@ -454,6 +575,11 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                         &pending,
                         &requests,
                         mode == Mode::GuiPreviewLive,
+                        PreviewInput {
+                            wav,
+                            status: status_sender,
+                            file_name,
+                        },
                     ) {
                         let _ = reports.send(Err(error));
                     }
@@ -464,9 +590,11 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                         &pending,
                         false,
                     ));
-                    while let Ok(run) = requests.recv() {
-                        if !run {
-                            break;
+                    while let Ok(command) = requests.recv() {
+                        match command {
+                            Command::Stop => break,
+                            Command::Restart => continue,
+                            Command::Run => {}
                         }
                         let _ = reports.send(render(
                             &processor,
@@ -490,8 +618,18 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
         }
         window = Some(Window::new(!preview)?);
         let parent = window.as_ref().unwrap();
+        if mode == Mode::GuiPreviewWav {
+            parent.configure_wav(&format!(
+                "00:00.0 / {} · Paused · {file_name}",
+                file_clock(source_frames)
+            ))?;
+        }
         if preview {
-            parent.title("CleanSlate Smart Gate — Preview · local test signal");
+            if mode == Mode::GuiPreviewWav {
+                parent.title(&format!("Smart Gate — WAV preview · {file_name}"));
+            } else {
+                parent.title("CleanSlate Smart Gate — Preview · local test signal");
+            }
         }
         // SAFETY: the real editor, host frame and parent survive until explicit detach below.
         unsafe {
@@ -512,6 +650,24 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
             };
             if editor.getSize(&mut size) != kResultOk {
                 return Err("Cannot read real editor size".into());
+            }
+            if mode == Mode::GuiPreviewReopenCheck || mode == Mode::ConsentCheck {
+                let mut minimum = ViewRect {
+                    left: 0,
+                    top: 0,
+                    right: 100,
+                    bottom: 100,
+                };
+                if editor.checkSizeConstraint(&mut minimum) != kResultOk
+                    || minimum.right - minimum.left != 640
+                    || minimum.bottom - minimum.top != 440
+                {
+                    return Err(
+                        "Attached editor failed below-minimum 100x100 -> 640x440 constraint check"
+                            .into(),
+                    );
+                }
+                println!("NATIVE_MINIMUM_ADJUSTED: 100x100 -> 640x440");
             }
             if mode == Mode::GuiPreviewScale150 {
                 let scale = editor
@@ -550,7 +706,11 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
             }
         }
         attached = true;
-        if preview {
+        if mode == Mode::GuiPreviewWav {
+            println!(
+                "WAV_PREVIEW_READY: read-only {file_name}; PAUSED; mono duplicated to host stereo; waveform/meters only, no audio device/output. Play/Pause and Start over are host-only controls; default bypass/unarmed preserved."
+            );
+        } else if preview {
             println!(
                 "GUI_PREVIEW_READY: default bypass on, unarmed; LOCAL UI TEST SIGNAL via realtime callback, no audio device, not speech qualification. Start/stop with host button."
             );
@@ -639,16 +799,24 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                     println!("NATIVE_RESIZE_ACCEPTED: {}x{}", size.right, size.bottom);
                 }
                 Some(Action::Run) if preview => {
-                    commands.send(true).map_err(|e| e.to_string())?;
-                    println!("LOCAL_UI_TEST_SIGNAL_TOGGLED");
+                    commands.send(Command::Run).map_err(|e| e.to_string())?;
+                    println!("PREVIEW_PLAY_PAUSE_REQUESTED");
                 }
                 Some(Action::Run) if !preview && !busy => {
-                    commands.send(true).map_err(|error| error.to_string())?;
+                    commands
+                        .send(Command::Run)
+                        .map_err(|error| error.to_string())?;
                     busy = true;
+                }
+                Some(Action::Restart) if mode == Mode::GuiPreviewWav => {
+                    commands.send(Command::Restart).map_err(|e| e.to_string())?;
                 }
                 _ => {}
             }
             if preview {
+                while let Ok(status) = status_receiver.try_recv() {
+                    parent.wav_status(status.playing, &status.label);
+                }
                 if let Ok(Err(error)) = results.try_recv() {
                     return Err(error);
                 }
@@ -677,7 +845,7 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
             Err("No qualified real-editor armed render completed before close/timeout".into())
         }
     })();
-    let _ = commands.send(false);
+    let _ = commands.send(Command::Stop);
     let mut teardown_ok = true;
     if let Some(worker) = worker
         && worker.join().is_err()

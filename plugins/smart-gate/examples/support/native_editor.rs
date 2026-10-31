@@ -7,6 +7,7 @@ type Handle = *mut c_void;
 const RUN: u32 = 0x8001;
 const CLOSE: u32 = 0x8002;
 const RESIZE: u32 = 0x8003;
+const RESTART: u32 = 0x8004;
 const STYLE: u32 = 0x00cf0000;
 
 #[repr(C)]
@@ -100,6 +101,8 @@ unsafe extern "system" {
     ) -> i32;
     fn GetDlgItem(parent: Handle, id: i32) -> Handle;
     fn SetWindowTextW(window: Handle, text: *const u16) -> i32;
+    fn GetWindowTextW(window: Handle, text: *mut u16, capacity: i32) -> i32;
+    fn GetClientRect(window: Handle, rect: *mut Rect) -> i32;
     fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn FrameRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
@@ -157,12 +160,27 @@ unsafe extern "system" fn procedure(
             DeleteObject(edge);
             SetBkMode(item.dc, 1);
             SetTextColor(item.dc, 0xebe7e4);
-            let label = wide("Start / stop local test signal");
-            DrawTextW(item.dc, label.as_ptr(), -1, &mut item.rect, 0x25);
+            let mut label = [0_u16; 512];
+            GetWindowTextW(item.window, label.as_mut_ptr(), label.len() as i32);
+            DrawTextW(
+                item.dc,
+                label.as_ptr(),
+                -1,
+                &mut item.rect,
+                if item.control_id == 1003 {
+                    0x8024
+                } else {
+                    0x25
+                },
+            );
             return 1;
         }
         if message == 0x111 && wparam & 0xffff == 1001 {
             PostMessageW(window, RUN, 0, 0);
+            return 0;
+        }
+        if message == 0x111 && wparam & 0xffff == 1002 {
+            PostMessageW(window, RESTART, 0, 0);
             return 0;
         }
         if message == 5 && wparam != 1 {
@@ -188,6 +206,7 @@ pub enum Action {
     Run,
     Close,
     Resize(i32, i32),
+    Restart,
 }
 pub struct Window {
     handle: Handle,
@@ -302,6 +321,47 @@ impl Window {
             SetWindowTextW(self.handle, wide(title).as_ptr());
         }
     }
+    pub fn configure_wav(&self, label: &str) -> Result<(), String> {
+        // SAFETY: all children belong to this retained parent on its owning thread.
+        unsafe {
+            SetWindowTextW(GetDlgItem(self.handle, 1001), wide("Play").as_ptr());
+            for (id, class, text, style) in [
+                (1002, "BUTTON", "Start over", 0x5001000b),
+                (1003, "STATIC", label, 0x5000000d),
+            ] {
+                if CreateWindowExW(
+                    0,
+                    wide(class).as_ptr(),
+                    wide(text).as_ptr(),
+                    style,
+                    0,
+                    0,
+                    100,
+                    28,
+                    self.handle,
+                    id as usize as Handle,
+                    self.instance,
+                    ptr::null_mut(),
+                )
+                .is_null()
+                {
+                    return Err("Cannot create WAV preview transport".into());
+                }
+            }
+        }
+        layout_footer(self.handle as usize, 620);
+        Ok(())
+    }
+    pub fn wav_status(&self, playing: bool, label: &str) {
+        // SAFETY: only this host's live child controls are updated synchronously.
+        unsafe {
+            SetWindowTextW(
+                GetDlgItem(self.handle, 1001),
+                wide(if playing { "Pause" } else { "Play" }).as_ptr(),
+            );
+            SetWindowTextW(GetDlgItem(self.handle, 1003), wide(label).as_ptr());
+        }
+    }
     pub fn pump(&self) -> Option<Action> {
         // SAFETY: message storage is initialized and used only by its owning GUI thread.
         unsafe {
@@ -313,6 +373,9 @@ impl Window {
                 }
                 if message.message == RUN {
                     return Some(Action::Run);
+                }
+                if message.message == RESTART {
+                    return Some(Action::Restart);
                 }
                 if message.message == RESIZE {
                     resized = Some(Action::Resize(
@@ -374,14 +437,37 @@ pub fn resize(parent: usize, width: i32, height: i32) -> bool {
 pub fn layout_footer(parent: usize, height: i32) {
     // SAFETY: caller owns the live parent and its footer child.
     unsafe {
+        let wav = !GetDlgItem(parent as Handle, 1002).is_null();
         SetWindowPos(
             GetDlgItem(parent as Handle, 1001),
             ptr::null_mut(),
             16,
             height + 8,
-            250,
+            if wav { 140 } else { 250 },
             28,
             0x14,
         );
+        if wav {
+            let mut bounds = Rect::default();
+            GetClientRect(parent as Handle, &mut bounds);
+            SetWindowPos(
+                GetDlgItem(parent as Handle, 1002),
+                ptr::null_mut(),
+                168,
+                height + 8,
+                100,
+                28,
+                0x14,
+            );
+            SetWindowPos(
+                GetDlgItem(parent as Handle, 1003),
+                ptr::null_mut(),
+                280,
+                height + 8,
+                (bounds.right - 296).max(100),
+                28,
+                0x14,
+            );
+        }
     }
 }
