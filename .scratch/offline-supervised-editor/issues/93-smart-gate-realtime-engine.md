@@ -22,6 +22,18 @@ Acceptance:
 
 ## Results
 
+### Deterministic realtime audio-queue overflow/recovery — 2026-10-31
+
+Source `f2178f4` adds one actual SmartGate-process regression with a cfg(test)-only
+consumer pause/ack/RAII seam:32 finite128-frame records fill the queue, the next
+block triggers Failed with original audio preserved, and release/drain/reset/
+explicit rearm recovers Waiting then fresh Current and real finite attenuation.
+Focused0.65s, full28/one ignored10.66s, strict lib/tests/examples Clippy/fmt pass.
+No production queue/capacity/policy or GUI change was needed. See the
+[separate evidence](../../../docs/research/gate93-sustained-realtime-2026-10-31.md#deterministic-audio-queue-overflow-and-recovery).
+The original scheduling incident remains causally unresolved; no general
+realtime or release acceptance is claimed.
+
 ### Sustained observation and diagnostic repeat — 2026-10-31
 
 Prepared source `ad64a7d` and diagnostic-only follow-up `c5dd012` are executed;

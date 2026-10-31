@@ -119,3 +119,43 @@ overflow, but the original lacks a first-cause record and this repeat does not
 reproduce it. No production fix or definitive causal claim is justified by
 these samples. The default-bypassed GUI prototype remains distinct from release
 qualification, listening/quality acceptance and sustained loaded-host evidence.
+
+## Deterministic audio-queue overflow and recovery
+
+Source `f2178f4` closes a narrower coverage gap. Existing tests reject an
+oversized8193-sample worker submission and overflow the result queue, recovering
+an offline event afterward. Neither fills the audio queue with actual128-frame
+realtime callbacks nor proves recovery to Current gain application.
+
+The new ordinary test runs the actual SmartGate process/allocation guard after
+fresh Current inference. A cfg(test)-only pause request/ack stops the consumer
+before its next pop. After observing an empty acknowledged pause, exactly32
+finite128-frame callback records are accepted and the observed queue depth is32.
+The next valid callback latches the worker generation fault and publishes Failed;
+its entire input and the next finite block remain unchanged. This controlled
+trigger needs no ambiguous first-cause marker or timing-dependent overload.
+
+The RAII pause guard releases during unwinding, and the worker also exits a
+pause on stop, allowing teardown even while a guard exists. All pause flags,
+waits and engine forwarding are compiled only for tests; allocation, waiting and
+logging are absent from the callback. After release, a bounded wait observes old
+faulted records drain. Reset revokes consent; explicit rearm first reports
+Waiting/unity, then real inference reaches fresh Current with positive finite
+gain below unity. Existing recovery works; no production behavior fix is needed.
+
+Focused test passes0.65s and the full functional suite passes28/one ignored
+in10.66s. Strict lib/tests/examples Clippy passes12.11s; rustfmt/diff pass.
+Compile/focused/functional/lint guards take26.97/1.57/11.41/15.68s respectively,
+all root0, no recorded remaining job PIDs, cleanup verified, and no recorded
+competing processes. No GUI/canonical/installed files were changed.
+
+Preserved exact executable and receipts:
+`%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/gate93/audio-overflow-023020307863477ea4ad34aa46d2f690/`.
+Executable SHA256:
+`e678a5a60d8b64db4ab9d14f9da0bd0cfc72b907eba64b81d35d7edafff02f7c`.
+
+This proves protected fallback and explicit recovery for a deliberately full
+audio queue. It does not retrospectively identify the original scheduling
+incident's cause, promise recovery without explicit reset, or qualify sustained
+loaded-host realtime performance. The original and controlled observational
+receipts remain separate and unchanged.
