@@ -152,6 +152,12 @@ The checked preview host is preserved under
 `aaf9f44`; selected build, strict example Clippy, formatting and normal coexistence
 regression pass. Use `host-artifact.json` there for its SHA256 and installed Gate
 argument. This worker has not launched the preview; root owns the UI handoff.
+The local Desktop and Start-menu entry **CleanSlate Smart Gate GUI Preview**
+launch that checked host directly against the global installed Gate bundle,
+independently of the tool session. Their target/arguments and binary hashes
+were verified. A coordinator-run launch logged READY and CLOSED with no stderr;
+native visible interaction has not yet been confirmed. The user can launch the
+shortcut directly when ready; it has not been repeatedly auto-relaunched.
 
 The Windows-only optional mode `smart_gate_vst3_check.exe --native-editor <candidate VST3 binary>`
 embeds the actual editor in a new host-owned parent. It first configures bypass

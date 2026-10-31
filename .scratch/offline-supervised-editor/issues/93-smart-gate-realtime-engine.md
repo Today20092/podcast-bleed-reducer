@@ -57,6 +57,26 @@ The worker did not launch a GUI window; root received the checked explicit
 Live preview presentation and user-close cleanup remain observational until
 that run occurs; no armed, realtime deadline or DAW PDC claim is added.
 
+The coordinator subsequently launched preview source `aaf9f44` outside the
+compiler mutex. Logs at
+`%LOCALAPPDATA%/CleanSlate/GuiPreviews/SmartGate/launches/896e2cc5a094469d8d466208a8588340/`
+contain verified runtime paths, `GUI_PREVIEW_READY`, then
+`GUI_PREVIEW_CLOSED`, with empty stderr. The process had exited before the next
+check. User close versus parent-console teardown could not be distinguished;
+visible native interaction/presentation is still unverified. No repeated
+automatic relaunch was performed pending user feedback.
+
+At the owner's request, Desktop and Start-menu shortcuts named
+`CleanSlate Smart Gate GUI Preview` now point directly to the preserved checked
+host with `--gui-preview` and the global installed Gate VST3 binary. They launch
+independently of the tool parent, retain the stable preview working directory
+and use normal window presentation. Both shortcuts were reloaded and checked
+for exact target/arguments/working directory, and host/plugin hashes matched
+their preserved identities. Full shortcut paths/hashes are recorded in
+`%LOCALAPPDATA%/CleanSlate/GuiPreviews/SmartGate/gui-preview-shortcuts.json`.
+No shortcut was launched by this worker; no compiler, security/global setting,
+installed-link, Probe or Podcast mutation was needed.
+
 ### Native VST3 consent verification preparation — 2026-10-30
 
 Claimed on `codex/gate-native-runtime` after callback evidence `25d384b`.
