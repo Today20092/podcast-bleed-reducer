@@ -1,6 +1,12 @@
 # Single-input gate DSP and actual-format checks
 
 Status: claimed
+2026-10-31 owner explicitly authorizes waveform/attenuation GUI, usable controls, native inspection and checked development install. Codex claims this bounded continuation; historical 94 dependency does not postpone this owner-requested engineering GUI. Full engine/performance/listening qualification remains separate.
+Current slice: Codex — owner-requested applied-reduction feedback and visible engineering controls, 2026-10-31. Full ticket 94 remains dependency-blocked; no native qualification implied.
+
+Final slice verification: 28/28 direct guarded tests pass (`20261031-000559-f0f12021b854427e8da308e2ab51004e.json`); final strict library/test Clippy passes (`20261031-000608-7e246b4d5d904a23ab303cc96d3b61ef.json`). Both guards completed normally. No installation/native qualification.
+
+2026-10-31 feedback slice: callback publishes coherent last-block minimum applied gain and generation in one atomic packet. The actual editor now shows reduction dB / meter / Attenuating, clears stale packets after 250 ms, exposes fixed policy values, and paints the charcoal background explicitly. Existing Bypass/Arm consent and fallback labels remain. All 28 library tests pass, including real mono/stereo callback-to-meter agreement, bypass unity, stale display and five 640×440 state renders. Strict library/test Clippy passes before the final fixture-only texture cleanup; final check recorded by the current session. CPU bypass render visually inspected in `%LOCALAPPDATA%/CleanSlate/GateFeedbackCaptures/`. Cargo compiler guards required explicit cancellation after successful tests because owned VCTIP remained; direct executable verification is separate. Source changes are uncommitted atop `2212416`; no plugin DLL build, installation or native acceptance. Adjustable controls, confidence/input/output displays and full 94 design remain pending. REA tools absent; doctor observed registration drift/missing native engines, without setup writes.
 Assignee: Codex (Gate realtime prototype; resumed arming/readiness slice)
 Readiness: ready-for-agent
 Type: task
@@ -58,6 +64,71 @@ and assert marked audio integrity plus injected NaN/fault/reset fallback after
 sustained processing. Timing distributions/misses are observations, not universal
 deadline acceptance. No production/dependency/OS timer change. Source preparation
 only while the preview/delivery actors own execution; no compile/run yet.
+
+### Local development delivery — 2026-10-30
+
+Follow-up `5f9e327` supports per-format delivery: actual temporary mixed-permission
+fixture passes (CLAP denied, VST3 succeeds; ACL restored). The global VST3 Gate
+junction is now installed/hash-verified at
+`C:/Program Files/Common Files/VST3/CleanSlate Smart Gate.vst3`, supplying FL's
+documented discovery location. User CLAP remains. User VST3 duplicate removal
+was rejected before execution by automatic approval review (`blocked by policy`),
+so the identical-target duplicate remains and is explicitly recorded in
+`effective-installation.json`. Probe/Podcast remain unchanged. No native host
+was launched or compiler run in this delivery step.
+
+Owner requested making Smart Gate locally usable. After merging verified
+native/preview source `54dfcf5`, reviewed helper `648f016` validated the immutable
+`2e3adbf` preview, full inventory and safe defaults. Global CLAP permission was
+denied; both formats were linked in official per-user plugin directories, with
+exact format SHA256 `274eb182915506a685389cc9f0ca19b86e055859ab406f8b318f44efe4568e31`.
+Probe/Podcast before/after links and bytes match; no host was closed/launched,
+no owner project saved or public release created. Parser, diff and filesystem
+delivery/rollback fixtures pass. [Exact installed paths, evidence, FL discovery
+caveat and link-only rollback](../../../docs/research/gate93-local-development-delivery-2026-10-30.md).
+The later installed-path no-build normal ABI pair passes at delivery source
+`be43fea`: user CLAP 2.24 s and global VST3 4.13 s. Receipts
+`installed-clap.json` / `installed-vst3.json` in the same delivery evidence folder
+record root 0, cleanup verified and no remaining PIDs; private caches and preserved
+Probe94cf0d were used. Both formats preserve identity/state/bypass/layout/rate/
+unity/latency behavior; VST3 covers realtime/offline. No GUI window or armed audio
+was exercised. Actual DAW discovery, native arming and realtime/listening
+acceptance remain open; 93 stays claimed.
+
+### User-requested standalone GUI preview — preparation
+
+The owner prioritized using Smart Gate for GUI work. Claimed a small
+`--gui-preview <Gate binary>` branch of the existing VST3 host on
+`codex/gate-native-runtime`, preserving the bounded `--native-editor` verification
+mode. Preview checks the actual default bypass on, leaves consent untouched,
+verifies loaded runtime paths before attachment, and opens the same real editor
+with a static host label. It activates the component but never starts processing,
+renders synthetic buffers or opens an audio device. Keeping processing stopped
+also lets the real GUI parameter setter update normally. Preview runs until user
+close and returns no armed PASS; normal teardown is shared.
+
+The Podcast actor explicitly released the next compiler slot before this work.
+No preview window will be opened by this worker; root owns the checked launch
+handoff. Interactive preview must run outside the global compiler mutex, with
+bounded startup/READY observation, so GUI editing and subsequent builds can
+coexist. Source remains unverified until the focused checks below run.
+
+Clean source `aaf9f44` subsequently compiled the selected VST3 host in 3.58
+seconds. Strict example Clippy, formatting and ordinary VST3 coexistence
+regression all pass, using the newly installed user Gate VST3 bundle and the
+preserved known Probe copy. Successful wrappers record exit 0, empty job PIDs
+and verified cleanup. The normal run opens no editor and confirms the original
+IDs/state/bypass/mono-stereo/rates/realtime-offline/unity/latency contract remains.
+
+Preserved host/receipts:
+`%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/gate93/20261030-gui-preview/`.
+Compiled source: `aaf9f44ac2ff4292580938efa7971a95a99817e1`.
+Host SHA256: `ad5b646877663d2dbd1e2192bf6ea422fe7cc215b35e9b1b7542e34777e8e65e`.
+`host-artifact.json` records the exact installed Gate path and both input hashes.
+The worker did not launch a GUI window; root received the checked explicit
+`--gui-preview` invocation and owns its bounded-startup/interactive handoff.
+Live preview presentation and user-close cleanup remain observational until
+that run occurs; no armed, realtime deadline or DAW PDC claim is added.
 
 ### Native VST3 consent verification preparation — 2026-10-30
 

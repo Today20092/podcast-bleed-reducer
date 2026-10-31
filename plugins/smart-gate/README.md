@@ -1,5 +1,23 @@
 # CleanSlate Smart Gate 0.0.1
 
+## Engineering waveform editor (2026-10-31)
+
+The editor shows 5.12 seconds of original (gray) and processed (teal) peak
+envelopes from real host audio. Purple is the maximum applied reduction in
+each matching 10 ms interval. IN/OUT meters are in dBFS; the header shows
+current reduction in dB. Stopped callbacks clear current meters after 250 ms;
+the retained history stays available to inspect. No input produces an empty
+display, not a demonstration waveform.
+
+Bypass preserves original audio. Arm is temporary and does not clear Bypass.
+Range sets the maximum reduction between 0 and 6 dB and is host automatable;
+restoring a saved project restores a valid Range while forcing safe Bypass.
+Freeze pauses only the history display; live meters and processing continue.
+Original/Processed toggle drawing independently. Fixed detector thresholds,
+hold/ramp timing and evidence expiry are described below the controls.
+
+The historical checkpoints below retain their original verification scope.
+
 The last checked native candidate is a pass-through prototype for one mono/stereo
 insert. Current ticket 93 source connects the embedded speech detector, bounded
 worker and finite gain policy. Current engineering source passes 25 library/editor
@@ -127,11 +145,40 @@ exit 43), with exact diagnostics; generic panics cannot pass. Earlier `80eac5c`
 negatives remain unqualified because its runner accepted any nonzero exit.
 See ticket 93 for the exact candidate, module paths, limits and receipts.
 
-Reserved future Windows links are `%COMMONPROGRAMFILES%/CLAP/CleanSlate Smart Gate.clap`
-and `%COMMONPROGRAMFILES%/VST3/CleanSlate Smart Gate.vst3`. They are distinct from
-probe and Podcast paths. This ticket/build script creates no installed links.
+The build script creates no installed links. The separate reviewed
+`scripts/link-smart-gate.ps1` can link a verified preview as a local development
+install. On this machine the global CLAP folder denied access, so the official
+user locations now contain Gate-only junctions: `%LOCALAPPDATA%/Programs/Common/CLAP/CleanSlate Smart Gate/`
+and `%LOCALAPPDATA%/Programs/Common/VST3/CleanSlate Smart Gate.vst3`.
+The follow-up per-format delivery also created the documented FL route at
+`%COMMONPROGRAMFILES%/VST3/CleanSlate Smart Gate.vst3`. The identical user VST3
+duplicate remains because automatic approval review rejected link-only cleanup;
+all three junctions target the same verified immutable preview.
+New/restored instances remain bypassed and unarmed. Probe/Podcast links are
+unchanged. [Exact paths, hashes, scan guidance and rollback](../../docs/research/gate93-local-development-delivery-2026-10-30.md).
+Actual host discovery and native/armed behavior remain separate acceptance.
 
 ### Prepared native VST3 consent check (unverified)
+
+For ordinary GUI development, the separate Windows mode
+`smart_gate_vst3_check.exe --gui-preview <Gate VST3 binary>` uses the plugin's
+actual default bypass on and fresh unarmed instance. It loads the real editor,
+shows a static preview label, and stays open until the user closes it. It does
+not start audio processing, render synthetic audio, open a device or claim armed
+acceptance. Real editor controls remain interactive. Use the checked preserved
+host with the separately prepared/installed GUI-preview plugin.
+
+Root performs a bounded startup watch for `GUI_PREVIEW_READY`, then leaves the
+interactive preview outside the global compiler mutex so GUI work does not block
+builds. Close produces `GUI_PREVIEW_CLOSED` after normal teardown. Do not run this
+user-close mode inside the bounded acceptance wrapper for a long GUI session.
+Compilation/normal regression must pass before the launch handoff; native
+presentation remains observational until that launch is inspected.
+The checked preview host is preserved under
+`%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/gate93/20261030-gui-preview/` from source
+`aaf9f44`; selected build, strict example Clippy, formatting and normal coexistence
+regression pass. Use `host-artifact.json` there for its SHA256 and installed Gate
+argument. This worker has not launched the preview; root owns the UI handoff.
 
 The Windows-only optional mode `smart_gate_vst3_check.exe --native-editor <candidate VST3 binary>`
 embeds the actual editor in a new host-owned parent. It first configures bypass
