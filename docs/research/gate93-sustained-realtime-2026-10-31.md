@@ -58,3 +58,64 @@ and raw logs plus parsed `summary.json`:
 Executable SHA256:
 `586a25a97358c4f0085c0b10a5d951ef22ed777d04997a93ae39e771ab0f6417`.
 The first run is immutable evidence for the diagnostic follow-up.
+
+## Controlled diagnostic follow-up
+
+Source `c5dd0120803b94541e19e0f4ad4c0863f1c0a768` adds only test-build
+observations. Existing engine/worker flags are read outside the timed callback;
+no production behavior, parameter/format API, GUI or installed artifact changes.
+Raw rows now include before/after published state, and warm timings separate
+Current, Waiting and already-Failed callbacks. A first-failure snapshot retains
+callback fault, worker latch/thread/stop state, queue depth/capacity, generation
+and processed/source progress. Its atomic fields are not a transactional view;
+they cannot uniquely identify a detector error after a queue has drained.
+
+The initial `fff690a` compile failed at the JSON macro recursion limit (exit101,
+cleanup verified). Serialization was split into two objects instead of changing
+crate recursion settings. The corrected compile passes in23.87 guarded seconds.
+The repeat-start inventory at2026-10-31T04:09:01.1476361Z contains no Cargo,
+rustc or Smart Gate host process. This is an observation, not exclusion of the
+owner's independent GUI work throughout the run.
+
+The six-case observation passes in31.60 seconds (33.28 guarded), with zero Failed
+states, compute-budget exceedances or scheduled finish misses. Therefore no
+first-failure snapshot was produced in this repeat. All warm callbacks were
+Current; no cheap Failed returns contribute to the following timings:
+
+| Channels | Frames | Warm Current callbacks | Guard p99 / max, us |
+| --- | --- | --- | --- |
+| 1 | 128 | 1687 | 19.346 / 202.540 |
+| 1 | 256 | 844 | 19.835 / 45.886 |
+| 1 | 1024 | 211 | 33.105 / 38.762 |
+| 2 | 128 | 1687 | 17.949 / 82.832 |
+| 2 | 256 | 844 | 19.346 / 58.247 |
+| 2 | 1024 | 211 | 33.664 / 35.549 |
+
+Maximum warm wake lateness across these cases is1.093ms, substantially below
+the original87.383ms. The callback span still excludes asynchronous inference;
+these observations do not prove universal realtime throughput or OS deadlines.
+Before each NaN phase, reset/rearm reaches a fresh Current epoch in13/7/3
+callbacks for128/256/1024 frames. Every case then changes callback_fault from
+false to true while worker_failed remains false, publishes Failed, preserves
+every original NaN/input bit, retains unity fallback on a later finite block,
+and verifies reset revokes consent followed by rearmed initial unity. This
+qualifies new nonfinite-input rejection separately from the original already-Failed
+mono128 NaN phase.
+
+Functional27 pass/one ignored (9.35s), strict library/tests/examples Clippy
+passes (1.84s), and affected-file rustfmt/diff checks pass. Corrected compile,
+measurement, functional and lint receipts all end root0, no recorded remaining
+job PIDs, cleanup verified; no owned-helper intervention was needed.
+
+Separate immutable evidence, raw rows, parsed summary, start inventories and
+exact executable:
+`%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/gate93/realtime-diagnostic-a0f1d08b4a2d4e1091a04a7bd50f1388/`.
+Executable SHA256:
+`4a69cb737d3a1a604650863fd306c00544cf5796119de27ff6d1885decc417df`.
+
+The original mono128 latched failure remains unresolved. Its late-wake/catch-up
+sequence and32-record effective85.33ms backlog are consistent with queue
+overflow, but the original lacks a first-cause record and this repeat does not
+reproduce it. No production fix or definitive causal claim is justified by
+these samples. The default-bypassed GUI prototype remains distinct from release
+qualification, listening/quality acceptance and sustained loaded-host evidence.

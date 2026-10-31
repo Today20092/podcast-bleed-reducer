@@ -22,6 +22,19 @@ Acceptance:
 
 ## Results
 
+### Sustained observation and diagnostic repeat — 2026-10-31
+
+Prepared source `ad64a7d` and diagnostic-only follow-up `c5dd012` are executed;
+see [immutable evidence and limits](../../../docs/research/gate93-sustained-realtime-2026-10-31.md).
+Original mono128 latched Failed after a large late wake remains an unresolved
+failure; queue overflow during catch-up fits the timing but is not established.
+The controlled repeat has all six cases Current after warmup, no Failed/misses,
+fresh-Current NaN rejection with exact input preservation, and reset/rearm
+fallback assertions. Functional27/one ignored, strict lib/tests/examples Clippy,
+fmt/diff pass. Read-only snapshots/state-split timing exist only in test builds;
+no production or GUI fix was made. This is fixture-specific evidence, not
+universal realtime, listening or release acceptance. Ticket remains claimed.
+
 ### Sustained realtime observation preparation — 2026-10-31
 
 Claimed scoped measurement worktree `codex/gate-realtime-measurement` from
