@@ -31,6 +31,13 @@ pub struct Panel {
     range_gesture: bool,
     meter_levels: [f32; 2],
     last_frame: f64,
+    range_start: f32,
+    range_cancelled: bool,
+    resize_start: Option<egui::Vec2>,
+    display_sequence: f64,
+    history_offset: f32,
+    reduced_motion: bool,
+    observation: Option<crate::ui_observation::Observation>,
 }
 impl Panel {
     pub fn new(
@@ -54,6 +61,13 @@ impl Panel {
             range_gesture: false,
             meter_levels: [0.0; 2],
             last_frame: 0.0,
+            range_start: 6.0,
+            range_cancelled: false,
+            resize_start: None,
+            display_sequence: 0.0,
+            history_offset: 0.0,
+            reduced_motion: !system_animations_enabled(),
+            observation: None,
         }
     }
 }
@@ -66,15 +80,71 @@ impl NiceEguiApp for Panel {
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         style(&context);
         self.context = Some(gui);
+        self.observation = crate::ui_observation::Observation::from_environment();
         Ok(())
     }
     fn editor_closed(&mut self) {
         self.end_range_gesture();
         self.context = None;
+        if let Some(observation) = self.observation.take() {
+            observation.finish();
+        }
+        println!("SMART_GATE_EDITOR_CLOSED: gestures retired");
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut nice_plug_egui::Frame) {
+        let started = std::time::Instant::now();
         self.show(ui);
+        let rect = Rect::from_min_size(
+            ui.max_rect().right_bottom() - egui::vec2(16.0, 16.0),
+            egui::vec2(16.0, 16.0),
+        );
+        let response = ui.interact(rect, ui.scope_id().with("resize"), egui::Sense::drag());
+        if response.drag_started() {
+            self.resize_start = Some(ui.max_rect().size());
+        }
+        if response.dragged()
+            && let Some(start) = self.resize_start
+        {
+            let size = (start + response.total_drag_delta().unwrap_or_default())
+                .max(egui::vec2(640.0, 440.0));
+            ui.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
+        if response.drag_stopped() {
+            self.resize_start = None;
+        }
+        nice_plug_egui::resizable_window::paint_resize_corner(ui, &response);
+        if let Some(observation) = &mut self.observation {
+            observation.record(started);
+        }
     }
+    fn resized(&mut self, size: nice_plug_egui::baseview::WindowSize) {
+        println!(
+            "SMART_GATE_EDITOR_RESIZED: logical={}x{}, physical={}x{}, scale={}",
+            size.logical.width,
+            size.logical.height,
+            size.physical.width,
+            size.physical.height,
+            size.scale_factor
+        );
+    }
+}
+
+fn system_animations_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
+        }
+        let mut enabled = 1_i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into valid stack storage.
+        unsafe {
+            if SystemParametersInfoW(4162, 0, &mut enabled, 0) != 0 {
+                return enabled != 0;
+            }
+        }
+    }
+    true
 }
 pub(crate) fn style(context: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -98,6 +168,136 @@ pub(crate) fn style(context: &egui::Context) {
             .insert(egui::TextStyle::Button, FontId::proportional(13.0));
     });
 }
+
+fn tonal_surface(p: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::epaint::Mesh::default();
+    for (point, color) in [
+        (rect.left_top(), top),
+        (rect.right_top(), top),
+        (rect.right_bottom(), bottom),
+        (rect.left_bottom(), bottom),
+    ] {
+        mesh.colored_vertex(point, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+fn switch(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+    color: Color32,
+    width: f32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+    let duration = ui.style().animation_time;
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered() || response.has_focus(),
+        duration,
+    );
+    let active = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("selected"), selected, duration);
+    let color = if ui.is_enabled() {
+        color
+    } else {
+        MUTED.gamma_multiply(0.45)
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, Color32::from_rgb(24, 28, 33));
+    p.rect_filled(
+        rect.shrink(1.0),
+        3.0,
+        color.gamma_multiply(
+            active * 0.13
+                + hover * 0.08
+                + if response.is_pointer_button_down_on() {
+                    0.10
+                } else {
+                    0.0
+                },
+        ),
+    );
+    p.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(
+            if selected { 2.0 } else { 1.0 },
+            if selected {
+                color
+            } else {
+                Color32::from_rgb(65, 72, 81)
+            },
+        ),
+    );
+    if response.has_focus() {
+        p.rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0, Color32::from_rgb(154, 197, 255)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let icon = rect.left_center() + egui::vec2(13.0, 0.0);
+    let stroke = Stroke::new(1.3, if selected { color } else { MUTED });
+    if label == "Freeze" {
+        for x in [-2.0, 2.0] {
+            p.line_segment(
+                [icon + egui::vec2(x, -4.0), icon + egui::vec2(x, 4.0)],
+                stroke,
+            );
+        }
+    } else if label == "Bypass" {
+        let points = (0..=20)
+            .map(|i| {
+                let a = 0.6 + i as f32 / 20.0 * (std::f32::consts::TAU - 1.2);
+                icon + egui::vec2(a.sin(), -a.cos()) * 4.5
+            })
+            .collect();
+        p.add(egui::Shape::line(points, stroke));
+        p.line_segment([icon + egui::vec2(0.0, -6.0), icon], stroke);
+    } else if label.ends_with("gate") {
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                icon + egui::vec2(-3.0, -4.0),
+                icon + egui::vec2(4.0, 0.0),
+                icon + egui::vec2(-3.0, 4.0),
+            ],
+            stroke.color,
+            Stroke::NONE,
+        ));
+    } else {
+        let points = [
+            (-5.0, 0.0),
+            (-3.0, 0.0),
+            (-1.0, -4.0),
+            (1.0, 4.0),
+            (3.0, -2.0),
+            (5.0, 0.0),
+        ]
+        .into_iter()
+        .map(|(x, y)| icon + egui::vec2(x, y))
+        .collect();
+        p.add(egui::Shape::line(points, stroke));
+    }
+    p.text(
+        rect.center() + egui::vec2(6.0, 0.0),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.0),
+        if selected || hover > 0.0 {
+            Color32::from_rgb(231, 236, 240)
+        } else {
+            MUTED
+        },
+    );
+    response
+}
 fn reduction(gain: f32) -> f32 {
     if gain.is_finite() && gain > 0.0 {
         (-20.0 * gain.log10()).clamp(0.0, 6.0)
@@ -117,19 +317,20 @@ impl Panel {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(
                 ui.available_width(),
-                (ui.available_height() - 40.0).max(224.0),
+                (ui.available_height() - 126.0).max(190.0),
             ),
             egui::Sense::hover(),
         );
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 4.0, PLOT);
+        p.rect_filled(rect, 0.0, PLOT);
+        tonal_surface(&p, rect, PLOT, Color32::from_rgb(29, 32, 38));
         let left = rect.left() + 14.0;
         let right = rect.right() - 120.0;
         let width = right - left;
-        let bottom = rect.bottom() - 82.0;
+        let bottom = rect.bottom() - 30.0;
         let gain_top = rect.top() + 25.0;
-        let gain_height = 40.0;
-        let wave_top = gain_top + gain_height + 46.0;
+        let gain_height = 26.0;
+        let wave_top = gain_top + gain_height + 32.0;
         let wave_height = bottom - wave_top;
         let text = |position, align, label: &str, color| {
             p.text(position, align, label, FontId::proportional(12.0), color);
@@ -199,15 +400,25 @@ impl Panel {
                 continue;
             }
             let mut mesh = egui::epaint::Mesh::default();
+            let mut outline = Vec::with_capacity(BINS);
             let mut previous: Option<Pos2> = None;
             for (i, bin) in self.bins.iter().enumerate() {
                 let Some(bin) = bin else {
                     previous = None;
+                    if !outline.is_empty() {
+                        p.add(egui::Shape::line(
+                            std::mem::take(&mut outline),
+                            Stroke::new(1.0, color),
+                        ));
+                    }
                     continue;
                 };
                 let peak = if input { bin.input } else { bin.output };
                 let y = bottom - ((db(peak) + 90.0) / 90.0).clamp(0.0, 1.0) * wave_height;
-                let point = Pos2::new(left + i as f32 * step, y);
+                let point = Pos2::new(
+                    (left + (i as f32 + self.history_offset) * step).min(right),
+                    y,
+                );
                 if let Some(old) = previous {
                     let base = mesh.vertices.len() as u32;
                     let top_color = Color32::from_rgba_unmultiplied(
@@ -224,27 +435,37 @@ impl Panel {
                     mesh.colored_vertex(Pos2::new(old.x, bottom), base_color);
                     mesh.add_triangle(base, base + 1, base + 2);
                     mesh.add_triangle(base, base + 2, base + 3);
-                    p.line_segment([old, point], Stroke::new(1.0, color));
                 }
+                outline.push(point);
                 previous = Some(point);
             }
             p.add(egui::Shape::mesh(mesh));
+            p.add(egui::Shape::line(outline, Stroke::new(1.0, color)));
         }
-        let mut previous = None;
+        let mut previous: Option<Pos2> = None;
         let mut peak_reduction = (0.0_f32, Pos2::ZERO);
         let mut gain_mesh = egui::epaint::Mesh::default();
+        let mut gain_outline = Vec::with_capacity(BINS);
         for (i, bin) in self.bins.iter().enumerate() {
             let Some(bin) = bin else {
                 previous = None;
+                if !gain_outline.is_empty() {
+                    p.add(egui::Shape::line(
+                        std::mem::take(&mut gain_outline),
+                        Stroke::new(1.7, REDUCTION),
+                    ));
+                }
                 continue;
             };
             let value = reduction(bin.gain);
-            let point = Pos2::new(left + i as f32 * step, gain_top + value / 6.0 * gain_height);
+            let point = Pos2::new(
+                (left + (i as f32 + self.history_offset) * step).min(right),
+                gain_top + value / 6.0 * gain_height,
+            );
             if value > peak_reduction.0 {
                 peak_reduction = (value, point);
             }
             if let Some(old) = previous {
-                p.line_segment([old, point], Stroke::new(1.7, REDUCTION));
                 let base = gain_mesh.vertices.len() as u32;
                 let shade = Color32::from_rgba_unmultiplied(191, 164, 244, 18);
                 for point in [
@@ -258,9 +479,11 @@ impl Panel {
                 gain_mesh.add_triangle(base, base + 1, base + 2);
                 gain_mesh.add_triangle(base, base + 2, base + 3);
             }
+            gain_outline.push(point);
             previous = Some(point);
         }
         p.add(egui::Shape::mesh(gain_mesh));
+        p.add(egui::Shape::line(gain_outline, Stroke::new(1.7, REDUCTION)));
         if peak_reduction.0 >= 0.1 {
             let position = Pos2::new(
                 peak_reduction.1.x.clamp(left + 35.0, right - 35.0),
@@ -371,44 +594,185 @@ impl Panel {
             );
         }
         text(
-            Pos2::new(rect.right() - 74.0, bottom + 39.0),
+            Pos2::new(rect.right() - 74.0, bottom + 30.0),
             Align2::CENTER_BOTTOM,
             "dBFS",
             MUTED,
         );
         text(
-            Pos2::new(rect.right() - 23.0, bottom + 39.0),
+            Pos2::new(rect.right() - 23.0, bottom + 30.0),
             Align2::CENTER_BOTTOM,
             "dB",
             MUTED,
         );
-        let pod = Rect::from_min_size(
-            Pos2::new(left, rect.bottom() - 47.0),
-            egui::vec2(width, 39.0),
+        ui.advance_cursor_after_rect(rect);
+    }
+
+    fn range(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let center = rect.left_center() + egui::vec2(58.0, 0.0);
+        let dial = Rect::from_center_size(center, egui::vec2(102.0, 102.0));
+        let response = ui.interact(
+            dial,
+            ui.scope_id().with("range-dial"),
+            egui::Sense::click_and_drag(),
         );
-        p.line_segment(
-            [pod.left_top(), pod.right_top()],
-            Stroke::new(1.0, Color32::from_rgb(45, 52, 60)),
+        response.widget_info(|| {
+            egui::WidgetInfo::slider(ui.is_enabled(), self.params.range.value() as f64, "Range")
+        });
+        let mut range = self.params.range.value();
+        if response.drag_started() {
+            self.range_start = range;
+            self.range_cancelled = false;
+            response.request_focus();
+        }
+        if response.dragged() && !self.range_cancelled {
+            let delta = ui.input(|i| i.pointer.delta());
+            let precision = ui.input(|i| if i.modifiers.shift { 0.005 } else { 0.04 });
+            range = (range + (delta.x - delta.y) * precision).clamp(0.0, 6.0);
+        }
+        if response.has_focus() {
+            let step = ui.input(|i| if i.modifiers.shift { 0.01 } else { 0.1 });
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowRight)
+            }) {
+                range = (range + step).min(6.0);
+            }
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowLeft)
+            }) {
+                range = (range - step).max(0.0);
+            }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.range_gesture {
+            range = self.range_start;
+            self.range_cancelled = true;
+        }
+        if response.hovered() && !ui.input(|i| i.pointer.any_down()) {
+            let wheel: f32 = ui.input(|i| {
+                i.raw
+                    .events
+                    .iter()
+                    .filter_map(|event| {
+                        if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                            Some(
+                                delta.y
+                                    * match unit {
+                                        egui::MouseWheelUnit::Point => 1.0,
+                                        egui::MouseWheelUnit::Line => 40.0,
+                                        egui::MouseWheelUnit::Page => 100.0,
+                                    },
+                            )
+                        } else {
+                            None
+                        }
+                    })
+                    .sum()
+            });
+            let step = ui.input(|i| if i.modifiers.shift { 0.001 } else { 0.01 });
+            range = (range + wheel * step).clamp(0.0, 6.0);
+        }
+        if response.double_clicked() {
+            range = 6.0;
+        }
+        let p = ui.painter();
+        let hover = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            response.hovered() || response.has_focus(),
+            ui.style().animation_time,
         );
-        text(
-            Pos2::new(pod.left(), pod.center().y),
-            Align2::LEFT_CENTER,
+        p.circle_filled(
+            center + egui::vec2(0.0, 3.0),
+            46.0,
+            Color32::from_black_alpha(90),
+        );
+        p.circle_filled(center, 45.0, Color32::from_rgb(13, 17, 21));
+        p.circle_stroke(
+            center,
+            44.0,
+            Stroke::new(1.0 + hover, Color32::from_rgb(89, 107, 113)),
+        );
+        p.circle_filled(
+            center - egui::vec2(0.0, 0.7),
+            39.0,
+            Color32::from_rgb(78, 86, 93),
+        );
+        p.circle_filled(
+            center + egui::vec2(0.0, 0.8),
+            38.0,
+            Color32::from_rgb(16, 20, 25),
+        );
+        p.circle_filled(center, 37.0, Color32::from_rgb(42, 47, 52));
+        p.circle_filled(
+            center + egui::vec2(0.0, 1.5),
+            35.0,
+            Color32::from_rgb(32, 36, 42),
+        );
+        let arc = |value: f32| {
+            (0..=64)
+                .map(|i| {
+                    let angle = std::f32::consts::PI * (0.75 + 1.5 * value * i as f32 / 64.0);
+                    center + egui::vec2(angle.cos(), angle.sin()) * 43.0
+                })
+                .collect::<Vec<_>>()
+        };
+        p.add(egui::Shape::line(
+            arc(1.0),
+            Stroke::new(3.0, Color32::from_rgb(57, 65, 72)),
+        ));
+        p.add(egui::Shape::line(
+            arc(range / 6.0),
+            Stroke::new(3.0, OUTPUT),
+        ));
+        let angle = std::f32::consts::PI * (0.75 + 1.5 * range / 6.0);
+        p.circle_filled(
+            center + egui::vec2(angle.cos(), angle.sin()) * 33.0,
+            2.0,
+            OUTPUT,
+        );
+        p.text(
+            center + egui::vec2(0.0, -15.0),
+            Align2::CENTER_CENTER,
             "Range",
+            FontId::proportional(12.0),
             MUTED,
         );
-        let mut range = self.params.range.value();
-        let response = ui.put(
-            Rect::from_min_size(
-                Pos2::new(pod.left() + 56.0, pod.top() + 7.0),
-                egui::vec2(250.0, 28.0),
-            ),
-            egui::Slider::new(&mut range, 0.0..=6.0)
-                .fixed_decimals(2)
-                .update_while_editing(false)
-                .suffix(" dB"),
+        let entry = ui
+            .scope(|ui| {
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+                ui.put(
+                    Rect::from_center_size(center + egui::vec2(0.0, 5.0), egui::vec2(59.0, 25.0)),
+                    egui::DragValue::new(&mut range)
+                        .range(0.0..=6.0)
+                        .speed(0.01)
+                        .fixed_decimals(2)
+                        .update_while_editing(false),
+                )
+            })
+            .inner;
+        ui.painter().text(
+            center + egui::vec2(0.0, 24.0),
+            Align2::CENTER_CENTER,
+            "dB",
+            FontId::proportional(11.0),
+            MUTED,
+        );
+        ui.painter().text(
+            Pos2::new(rect.left() + 124.0, center.y - 13.0),
+            Align2::LEFT_CENTER,
+            "Maximum attenuation",
+            FontId::proportional(14.0),
+            Color32::from_rgb(229, 232, 236),
+        );
+        ui.painter().text(
+            Pos2::new(rect.left() + 124.0, center.y + 12.0),
+            Align2::LEFT_CENTER,
+            "0 — 6 dB",
+            FontId::proportional(12.0),
+            MUTED,
         );
         let held = ui.input(|input| input.pointer.any_down() && input.focused);
-        if response.changed()
+        if range != self.params.range.value()
             && range.is_finite()
             && let Some(context) = &self.context
         {
@@ -419,21 +783,13 @@ impl Panel {
             setter.set_parameter(&self.params.range, range);
             self.range_gesture = true;
         }
-        if !held {
+        if !held || self.range_cancelled {
             self.end_range_gesture();
         }
-        if width > 590.0 {
-            text(
-                Pos2::new(pod.right(), pod.center().y),
-                Align2::RIGHT_CENTER,
-                "Maximum attenuation",
-                MUTED,
-            );
-        }
+        entry.on_hover_text("Click to enter an exact value. Enter confirms; Escape cancels. Drag for fine adjustment.");
         response.on_hover_text(
-            "Maximum reduction, 0–6 dB. Drag the slider or value; Shift-drag for precision. Click the number to type; Enter confirms, Escape cancels. Tab and arrow keys also adjust the slider.",
+            "Maximum reduction, 0–6 dB. Drag the dial vertically or horizontally; Shift for precision. Wheel and arrow keys adjust. Double-click the dial to reset to 6 dB. Click the number to type; Enter confirms, Escape cancels.",
         );
-        ui.advance_cursor_after_rect(rect);
     }
     fn end_range_gesture(&mut self) {
         if self.range_gesture {
@@ -464,6 +820,10 @@ impl Panel {
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         style(ui.ctx());
+        if self.reduced_motion {
+            ui.ctx()
+                .style_mut_of(egui::Theme::Dark, |s| s.animation_time = 0.0);
+        }
         ui.painter().rect_filled(ui.max_rect(), 0.0, PANEL);
         let now = ui.input(|input| input.time);
         let packet = self.params.meter.load(Ordering::Relaxed);
@@ -499,6 +859,16 @@ impl Panel {
         let current = self.params.history.read(latest);
         let elapsed = (now - self.last_frame).clamp(0.0, 0.25) as f32;
         self.last_frame = now;
+        if !self.frozen && fresh && !self.reduced_motion {
+            if (latest as f64 - self.display_sequence).abs() > 4.0 {
+                self.display_sequence = latest as f64;
+            }
+            self.display_sequence =
+                (self.display_sequence + elapsed as f64 * 100.0).min(latest as f64);
+            self.history_offset = (latest as f64 - self.display_sequence) as f32;
+        } else if !self.frozen {
+            self.history_offset = 0.0;
+        }
         for (i, peak) in [
             current.map_or(0.0, |b| b.input),
             current.map_or(0.0, |b| b.output),
@@ -515,10 +885,28 @@ impl Panel {
         }
         egui::Frame::NONE.inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+            let (header, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), egui::Sense::hover());
+            let p = ui.painter();
+            tonal_surface(p, header, Color32::from_rgb(45, 51, 57), PANEL);
+            let crest = vec![header.left_top(), header.left_top() + egui::vec2(232.0, 0.0), header.left_top() + egui::vec2(292.0, 46.0), header.left_bottom(), header.left_top()];
+            p.add(egui::Shape::convex_polygon(crest, Color32::from_rgb(37, 44, 49), Stroke::NONE));
+            p.text(header.left_top() + egui::vec2(16.0, 7.0), Align2::LEFT_TOP, "CleanSlate", FontId::proportional(14.0), OUTPUT);
+            p.text(header.left_top() + egui::vec2(15.0, 23.0), Align2::LEFT_TOP, "Smart Gate", FontId::proportional(25.0), Color32::from_rgb(238, 241, 244));
+            let controls = Rect::from_min_max(Pos2::new(header.right() - 306.0, header.top() + 13.0), header.right_bottom());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| { ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if switch(ui, "Original", self.show_original, INPUT, 98.0).on_hover_text("Show original peak history. Display only.").clicked() { self.show_original = !self.show_original; }
+                if switch(ui, "Processed", self.show_processed, OUTPUT, 108.0).on_hover_text("Show processed peak history. Display only.").clicked() { self.show_processed = !self.show_processed; }
+                if switch(ui, "Freeze", self.frozen, WAITING, 92.0).on_hover_text("Freeze history only. Audio and meters continue.").clicked() { self.frozen = !self.frozen; if !self.frozen { self.snapshot_sequence = None; } }
+            }); });
             self.graph(ui, current, fresh, applied);
-            ui.horizontal(|ui| {
+            let (deck, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.0), egui::Sense::hover());
+            tonal_surface(ui.painter(), deck, Color32::from_rgb(37, 42, 48), Color32::from_rgb(27, 31, 36));
+            self.range(ui, deck);
+            let action_rect = Rect::from_min_max(Pos2::new(deck.right() - 270.0, deck.top() + 19.0), deck.right_bottom());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(action_rect), |ui| { ui.horizontal(|ui| {
                 let mut bypass = self.params.bypass.value();
-                let response = ui.add(egui::Button::new("Bypass").selected(bypass));
+                let response = switch(ui, "Bypass", bypass, WAITING, 110.0);
                 if response.clicked() { bypass = !bypass; }
                 if response.clicked() && let Some(context) = &self.context {
                     let setter = context.param_setter();
@@ -531,8 +919,8 @@ impl Panel {
                 let armed = consent & CONSENT_MASK == Consent::Armed as u64;
                 let action = if armed { "Disable gate" } else { "Enable gate" };
                 let response = ui.push_id(consent & !CONSENT_MASK, |ui| {
-                    ui.add_enabled(consent & CONSENT_MASK != Consent::Unavailable as u64,
-                        egui::Button::new(action).selected(armed))
+                    ui.add_enabled_ui(consent & CONSENT_MASK != Consent::Unavailable as u64,
+                        |ui| switch(ui, action, armed, OUTPUT, 140.0)).inner
                 }).inner;
                 if response.clicked() {
                     let next = if armed { Consent::Ready } else { Consent::Armed };
@@ -540,29 +928,17 @@ impl Panel {
                 }
                 response.on_hover_text(format!("{}\nExperimental speech gating, up to the selected Range. Consent is temporary and is never restored from a project.\nFixed timing: 300 ms hold, 5 ms opening, 250 ms closing; evidence expires after 100 ms.", self.status()))
                     .on_disabled_hover_text("Gate unavailable. Activate the plugin at 44.1, 48 or 96 kHz; original audio is preserved.");
-                ui.separator();
-                if ui.add(egui::Button::new(egui::RichText::new("Freeze").color(if self.frozen { WAITING } else { MUTED })).selected(self.frozen)).on_hover_text("Freeze history only. Live meters and audio processing continue.").clicked() {
-                    self.frozen = !self.frozen;
-                    if !self.frozen { self.snapshot_sequence = None; }
-                }
-                ui.separator();
-                if ui.add(egui::Button::new(egui::RichText::new("Original").color(if self.show_original { Color32::from_rgb(228, 231, 235) } else { INPUT })).selected(self.show_original)).on_hover_text("Show original peak history. Display only; does not change audio.").clicked() {
-                    self.show_original = !self.show_original;
-                }
-                if ui.add(egui::Button::new(egui::RichText::new("Processed").color(OUTPUT)).selected(self.show_processed)).on_hover_text("Show processed peak history. Display only; does not change audio.").clicked() {
-                    self.show_processed = !self.show_processed;
-                }
-            });
+            }); });
+            let state = if self.params.bypass.value() { "Original audio · bypass saved" } else if !enabled { "Gate disabled · original audio" } else if self.detection_state.load(Ordering::Acquire) == DetectionState::Failed as u8 { "Gate unavailable · original audio" } else if !fresh { "Waiting for audio" } else { "Experimental gate enabled" };
+            ui.painter().text(Pos2::new(deck.right() - 270.0, deck.top() + 72.0), Align2::LEFT_CENTER, state, FontId::proportional(11.0), MUTED);
         });
-        let interval = if fresh && !self.frozen {
-            16
-        } else if fresh {
-            33
+        if fresh {
+            // The Windows adapter owns its paced redraw timer; a second delay halves cadence.
+            ui.ctx().request_repaint();
         } else {
-            250
-        };
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(interval));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+        }
     }
 }
 
@@ -630,11 +1006,22 @@ mod tests {
         time: f64,
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
+        draw_modifiers(ctx, panel, time, events, egui::Modifiers::NONE)
+    }
+    fn draw_modifiers(
+        ctx: &egui::Context,
+        panel: &mut Panel,
+        time: f64,
+        events: Vec<egui::Event>,
+        modifiers: egui::Modifiers,
+    ) -> egui::FullOutput {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 440.0))),
                 time: Some(time),
-                events,
+                events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
                 ..Default::default()
             },
             |ui| panel.show(ui),
@@ -688,22 +1075,98 @@ mod tests {
     }
 
     #[test]
-    fn range_drag_is_one_host_gesture_and_close_ends_it() {
+    fn dial_shift_rebases_and_escape_suppresses_the_remaining_drag() {
         let (ctx, mut panel, host) = fixture();
         let output = draw(&ctx, &mut panel, 0.0, vec![]);
-        let start = text_center(&output, "Range") + egui::vec2(78.0, 0.0);
+        let start = text_center(&output, "Range") + egui::vec2(-36.0, 0.0);
         draw(&ctx, &mut panel, 0.1, pointer(start, true));
         draw(
             &ctx,
             &mut panel,
             0.2,
-            vec![egui::Event::PointerMoved(start + egui::vec2(30.0, 0.0))],
+            vec![egui::Event::PointerMoved(start + egui::vec2(0.0, 20.0))],
+        );
+        let coarse = host.params.range.value();
+        draw_modifiers(
+            &ctx,
+            &mut panel,
+            0.3,
+            vec![egui::Event::PointerMoved(start + egui::vec2(0.0, 21.0))],
+            egui::Modifiers::SHIFT,
+        );
+        assert!(
+            (host.params.range.value() - (coarse - 0.005)).abs() < 0.001,
+            "Shift changes only the next delta, never the gesture origin"
+        );
+        draw(&ctx, &mut panel, 0.4, vec![key(egui::Key::Escape)]);
+        assert_eq!(host.params.range.value(), 6.0);
+        draw(
+            &ctx,
+            &mut panel,
+            0.5,
+            vec![egui::Event::PointerMoved(start + egui::vec2(0.0, 60.0))],
+        );
+        assert_eq!(
+            host.params.range.value(),
+            6.0,
+            "motion after Escape cannot reopen the gesture"
+        );
+        draw(&ctx, &mut panel, 0.6, pointer(start, false));
+        assert_eq!(
+            host.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| **e == "end")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn outer_dial_wheel_is_one_immediate_gesture() {
+        let (ctx, mut panel, host) = fixture();
+        let output = draw(&ctx, &mut panel, 0.0, vec![]);
+        let point = text_center(&output, "Range") + egui::vec2(-36.0, 0.0);
+        draw(
+            &ctx,
+            &mut panel,
+            0.1,
+            vec![egui::Event::PointerMoved(point)],
+        );
+        draw(
+            &ctx,
+            &mut panel,
+            0.2,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -10.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            }],
+        );
+        assert!((host.params.range.value() - 5.9).abs() < 0.001);
+        assert_eq!(*host.events.lock().unwrap(), ["begin", "set", "end"]);
+    }
+
+    #[test]
+    fn range_drag_is_one_host_gesture_and_close_ends_it() {
+        let (ctx, mut panel, host) = fixture();
+        let output = draw(&ctx, &mut panel, 0.0, vec![]);
+        let start = text_center(&output, "Range") + egui::vec2(-36.0, 0.0);
+        draw(&ctx, &mut panel, 0.1, pointer(start, true));
+        draw(
+            &ctx,
+            &mut panel,
+            0.2,
+            vec![egui::Event::PointerMoved(start + egui::vec2(-30.0, 0.0))],
         );
         draw(
             &ctx,
             &mut panel,
             0.3,
-            pointer(start + egui::vec2(30.0, 0.0), false),
+            pointer(start + egui::vec2(-30.0, 0.0), false),
         );
         let events = host.events.lock().unwrap().clone();
         assert_eq!(
@@ -715,6 +1178,12 @@ mod tests {
         assert!(host.params.range.value() < 6.0);
         host.events.lock().unwrap().clear();
         draw(&ctx, &mut panel, 0.4, pointer(start, true));
+        draw(
+            &ctx,
+            &mut panel,
+            0.5,
+            vec![egui::Event::PointerMoved(start + egui::vec2(0.0, 20.0))],
+        );
         panel.editor_closed();
         assert_eq!(
             host.events.lock().unwrap().last(),
@@ -756,6 +1225,21 @@ mod tests {
             "Escape cancels a draft"
         );
         assert_eq!(*host.events.lock().unwrap(), ["begin", "set", "end"]);
+        let output = draw(&ctx, &mut panel, 1.0, vec![]);
+        let value = text_center(&output, "2.75");
+        draw(&ctx, &mut panel, 1.1, pointer(value, true));
+        draw(&ctx, &mut panel, 1.2, pointer(value, false));
+        draw(
+            &ctx,
+            &mut panel,
+            1.3,
+            vec![egui::Event::Text("1.25".into())],
+        );
+        panel.editor_closed();
+        assert!(
+            (host.params.range.value() - 2.75).abs() < 0.001,
+            "closing never commits the exact-entry draft"
+        );
     }
 
     #[test]

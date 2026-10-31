@@ -11,6 +11,10 @@ crate-type = ["cdylib", "rlib"]
 # Separate product; never pull the desktop/trainer or legacy probe into this graph.
 [workspace]
 
+[patch.crates-io]
+baseview = { path = "vendor/baseview" }
+nice-plug-egui = { path = "vendor/nice-plug-egui" }
+
 [dependencies]
 cleanslate-gate-detector = { path = "../gate-detector" }
 nice-plug = { version = "=0.4.2", default-features = false, features = ["vst3", "editor", "assert_process_allocs"] }

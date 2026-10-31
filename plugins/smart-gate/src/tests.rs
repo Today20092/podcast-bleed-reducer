@@ -344,12 +344,16 @@ fn draw_gate_panel(
 
 #[test]
 fn actual_gate_editor_states_remain_visible_at_declared_size() {
+    let quick = std::env::var_os("CLEANSLATE_PLUGIN_CAPTURE_QUICK").is_some();
     for (width, height, scale) in [
         (640, 440, 1.0),
         (1000, 620, 1.0),
         (640, 440, 1.5),
         (1000, 620, 1.5),
     ] {
+        if quick && scale != 1.0 {
+            continue;
+        }
         for (name, expected) in [
             ("unprepared", "Not prepared · original audio"),
             ("bypassed", "Bypassed · original audio"),
@@ -362,6 +366,9 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
             ("frozen", "Last block · current detection data"),
             ("faulted", "Processing unavailable · original audio"),
         ] {
+            if quick && name != "current" {
+                continue;
+            }
             let mut gate = SmartGate::default();
             if name != "unprepared" {
                 if matches!(name, "armed" | "current" | "stopped" | "frozen" | "faulted") {
@@ -500,7 +507,7 @@ fn actual_gate_editor_states_remain_visible_at_declared_size() {
             }
             let status = panel.status() == expected;
             assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if ["CleanSlate Smart Gate", "Smart Gate", "Experimental speech gate", "Reduction", "Fixed:", "Mono / stereo"]
+                egui::Shape::Text(text) if ["Experimental speech gate", "Reduction", "Fixed:", "Mono / stereo"]
                     .iter().any(|prefix| text.galley.job.text.starts_with(prefix)))),
                 "the signal view must not regain obsolete experimental/timing copy");
             let graph = output

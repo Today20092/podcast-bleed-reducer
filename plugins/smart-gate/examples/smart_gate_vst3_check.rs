@@ -351,7 +351,12 @@ fn main() {
     if paths.first().is_some_and(|arg| {
         matches!(
             arg.as_str(),
-            "--native-editor" | "--gui-preview" | "--gui-preview-compact"
+            "--native-editor"
+                | "--gui-preview"
+                | "--gui-preview-compact"
+                | "--gui-preview-live"
+                | "--gui-preview-reopen-check"
+                | "--gui-preview-scale-150"
         )
     }) {
         assert_eq!(
@@ -370,7 +375,13 @@ fn main() {
                     candidate_loader::verify(&paths[1]);
                 }
                 let instance = gate.create();
-                let mode = if paths[0] == "--gui-preview-compact" {
+                let mode = if paths[0] == "--gui-preview-scale-150" {
+                    vst3_native_editor::Mode::GuiPreviewScale150
+                } else if paths[0] == "--gui-preview-reopen-check" {
+                    vst3_native_editor::Mode::GuiPreviewReopenCheck
+                } else if paths[0] == "--gui-preview-live" {
+                    vst3_native_editor::Mode::GuiPreviewLive
+                } else if paths[0] == "--gui-preview-compact" {
                     vst3_native_editor::Mode::GuiPreviewCompact
                 } else if preview {
                     vst3_native_editor::Mode::GuiPreview
@@ -424,6 +435,11 @@ fn main() {
             let mut rect = mem::zeroed();
             assert_eq!(view.getSize(&mut rect), kResultOk);
             assert!(rect.right - rect.left >= 1000 && rect.bottom - rect.top >= 620);
+            assert_eq!(view.canResize(), kResultOk);
+            rect.right = 100;
+            rect.bottom = 100;
+            assert_eq!(view.checkSizeConstraint(&mut rect), kResultOk);
+            assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (640, 440));
         }
         for channels in [1, 2] {
             for rate in [44100.0, 48000.0, 96000.0] {

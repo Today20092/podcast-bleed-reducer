@@ -141,8 +141,6 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "baseview"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4179c1b5e41cec78a6b000eaa8317ddbc2556124dabc7344ff1df89d566cc517"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -1364,8 +1362,6 @@ dependencies = [
 [[package]]
 name = "nice-plug-egui"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54dd608bf12c94c7bdab22cd41122cd0e910454a2e6e59bd6a46ca0fb000c90e"
 dependencies = [
  "crossbeam",
  "egui",

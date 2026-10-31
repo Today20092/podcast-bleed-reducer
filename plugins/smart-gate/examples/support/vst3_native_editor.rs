@@ -55,6 +55,7 @@ impl Class for Handler {
 }
 impl IComponentHandlerTrait for Handler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        println!("HOST_BEGIN_EDIT: {id}");
         if self.ids.contains(&id) {
             kResultOk
         } else {
@@ -69,9 +70,11 @@ impl IComponentHandlerTrait for Handler {
             return kInvalidArgument;
         }
         self.values[index].store(value.to_bits() | PENDING, Ordering::Release);
+        println!("HOST_PARAMETER_EDIT: {id}={value}");
         kResultOk
     }
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        println!("HOST_END_EDIT: {id}");
         if self.ids.contains(&id) {
             kResultOk
         } else {
@@ -248,6 +251,116 @@ pub enum Mode {
     ConsentCheck,
     GuiPreview,
     GuiPreviewCompact,
+    GuiPreviewLive,
+    GuiPreviewReopenCheck,
+    GuiPreviewScale150,
+}
+
+fn live_preview(
+    processor: &ComPtr<IAudioProcessor>,
+    ids: [ParamID; 2],
+    pending: &[Arc<AtomicU64>; 2],
+    requests: &mpsc::Receiver<bool>,
+    mut playing: bool,
+) -> Result<(), String> {
+    let mut sample = 0_u64;
+    let mut deadline = Instant::now();
+    let period = Duration::from_secs_f64(256.0 / 48_000.0);
+    let mut input = vec![vec![0.0; 256]; 2];
+    let mut output = input.clone();
+    let mut callback_intervals = Vec::with_capacity(4096);
+    let mut callback_work = Vec::with_capacity(4096);
+    let mut last_callback: Option<Instant> = None;
+    loop {
+        match requests.try_recv() {
+            Ok(false) | Err(mpsc::TryRecvError::Disconnected) => break,
+            Ok(true) => {
+                playing = !playing;
+                deadline = Instant::now();
+                last_callback = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        if !playing {
+            std::thread::sleep(Duration::from_millis(8));
+            continue;
+        }
+        let (left, right) = input.split_at_mut(1);
+        for (i, (left, right)) in left[0].iter_mut().zip(&mut right[0]).enumerate() {
+            let t = (sample + i as u64) as f64 / 48_000.0;
+            // Explicit local UI fixture: shaped tones, never speech-quality evidence.
+            let envelope = if t % 4.0 < 2.7 {
+                ((t * 2.2).sin().abs() * 0.7 + 0.1) as f32
+            } else {
+                0.0001
+            };
+            *left = (t * std::f64::consts::TAU * 173.0).sin() as f32 * envelope;
+            *right = (t * std::f64::consts::TAU * 229.0).sin() as f32 * envelope * 0.8;
+        }
+        let points: Vec<_> = ids
+            .iter()
+            .zip(pending)
+            .filter_map(|(&id, value)| {
+                let edit = value.swap(0, Ordering::AcqRel);
+                (edit & PENDING != 0).then(|| {
+                    ComWrapper::new(Point {
+                        id,
+                        value: f64::from_bits(edit & !PENDING),
+                    })
+                    .to_com_ptr::<IParamValueQueue>()
+                    .unwrap()
+                })
+            })
+            .collect();
+        let changes = ComWrapper::new(Changes(points))
+            .to_com_ptr::<IParameterChanges>()
+            .unwrap();
+        // SAFETY: this sole processing thread owns all buffers and the retained processor.
+        let callback_start = Instant::now();
+        let result = unsafe {
+            process_audio(
+                processor,
+                &mut input,
+                &mut output,
+                ProcessModes_::kRealtime,
+                false,
+                changes.as_ptr(),
+            )
+        };
+        if callback_work.len() < 4096 {
+            callback_work.push(callback_start.elapsed().as_secs_f64() * 1000.0);
+            if let Some(last) = last_callback {
+                callback_intervals.push(callback_start.duration_since(last).as_secs_f64() * 1000.0);
+            }
+        }
+        last_callback = Some(callback_start);
+        if result != kResultOk || output.iter().flatten().any(|x| !x.is_finite()) {
+            return Err("Local UI test-signal callback failed".into());
+        }
+        sample += 256;
+        deadline += period;
+        if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            std::thread::sleep(remaining);
+        } else {
+            deadline = Instant::now();
+        } // Never burst callbacks to catch up after a stall.
+    }
+    if !callback_work.is_empty() {
+        callback_work.sort_by(f64::total_cmp);
+        callback_intervals.sort_by(f64::total_cmp);
+        println!(
+            "LOCAL_UI_CALLBACK_OBSERVATION: retained={}, interval_median_ms={:.3}, interval_max_ms={:.3}, work_median_ms={:.3}, work_max_ms={:.3}; software callback, not device deadlines",
+            callback_work.len(),
+            callback_intervals
+                .get(callback_intervals.len() / 2)
+                .copied()
+                .unwrap_or(0.0),
+            callback_intervals.last().copied().unwrap_or(0.0),
+            callback_work[callback_work.len() / 2],
+            callback_work.last().unwrap()
+        );
+    }
+    Ok(())
 }
 
 pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
@@ -323,7 +436,7 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                 return Err("Cannot prepare Gate".into());
             }
         }
-        if !preview {
+        {
             let processor = instance.processor.clone();
             let pending = pending.clone();
             worker = Some(std::thread::spawn(move || {
@@ -334,31 +447,52 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
                         return;
                     }
                 }
-                let _ = reports.send(render(
-                    &processor,
-                    [info.id, range_info.id],
-                    &pending,
-                    false,
-                ));
-                while let Ok(run) = requests.recv() {
-                    if !run {
-                        break;
+                if preview {
+                    if let Err(error) = live_preview(
+                        &processor,
+                        [info.id, range_info.id],
+                        &pending,
+                        &requests,
+                        mode == Mode::GuiPreviewLive,
+                    ) {
+                        let _ = reports.send(Err(error));
                     }
-                    let _ =
-                        reports.send(render(&processor, [info.id, range_info.id], &pending, true));
+                } else {
+                    let _ = reports.send(render(
+                        &processor,
+                        [info.id, range_info.id],
+                        &pending,
+                        false,
+                    ));
+                    while let Ok(run) = requests.recv() {
+                        if !run {
+                            break;
+                        }
+                        let _ = reports.send(render(
+                            &processor,
+                            [info.id, range_info.id],
+                            &pending,
+                            true,
+                        ));
+                    }
                 }
                 // SAFETY: no process call remains in flight on this sole processing thread.
                 unsafe {
                     assert_eq!(processor.setProcessing(0), kResultOk);
                 }
             }));
-            let baseline = results
-                .recv_timeout(Duration::from_secs(10))
-                .map_err(|error| error.to_string())??;
-            println!("NATIVE_UNARMED_BASELINE: {baseline:?}");
+            if !preview {
+                let baseline = results
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(|error| error.to_string())??;
+                println!("NATIVE_UNARMED_BASELINE: {baseline:?}");
+            }
         }
         window = Some(Window::new(!preview)?);
         let parent = window.as_ref().unwrap();
+        if preview {
+            parent.title("CleanSlate Smart Gate — Preview · local test signal");
+        }
         // SAFETY: the real editor, host frame and parent survive until explicit detach below.
         unsafe {
             view = ComPtr::from_raw(instance.controller.createView(c"editor".as_ptr()));
@@ -378,6 +512,23 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
             };
             if editor.getSize(&mut size) != kResultOk {
                 return Err("Cannot read real editor size".into());
+            }
+            if mode == Mode::GuiPreviewScale150 {
+                let scale = editor
+                    .cast::<IPlugViewContentScaleSupport>()
+                    .ok_or("Native view has no content-scale interface")?;
+                if scale.setContentScaleFactor(1.5) != kResultOk {
+                    return Err("Native view rejected 150% content scale".into());
+                }
+                size.right = 640;
+                size.bottom = 440;
+                if editor.checkSizeConstraint(&mut size) != kResultOk {
+                    return Err("Cannot constrain scaled editor".into());
+                }
+                println!(
+                    "NATIVE_HOST_SCALE_150: accepted physical bounds {}x{}; inspect editor logical/physical callback",
+                    size.right, size.bottom
+                );
             }
             if mode == Mode::GuiPreviewCompact {
                 size.right = size.left + 640;
@@ -401,7 +552,7 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
         attached = true;
         if preview {
             println!(
-                "GUI_PREVIEW_READY: default bypass on, unarmed; no audio processing/device. Close this window when finished."
+                "GUI_PREVIEW_READY: default bypass on, unarmed; LOCAL UI TEST SIGNAL via realtime callback, no audio device, not speech qualification. Start/stop with host button."
             );
         } else {
             println!(
@@ -411,16 +562,97 @@ pub fn run(instance: &Instance, mode: Mode) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         let mut busy = false;
         let mut passed = false;
+        let check_started = Instant::now();
+        let mut check_phase = 0;
         while preview || Instant::now() < deadline {
+            if mode == Mode::GuiPreviewReopenCheck
+                && check_started.elapsed().as_secs_f32() > (check_phase + 1) as f32 * 0.6
+            {
+                let editor = view.as_ref().unwrap();
+                // SAFETY: this host owns and retains the view, frame and parent for all calls.
+                unsafe {
+                    if check_phase < 2 {
+                        let (width, height) = if check_phase == 0 {
+                            (640, 440)
+                        } else {
+                            (1280, 760)
+                        };
+                        let mut bounds = ViewRect {
+                            left: 0,
+                            top: 0,
+                            right: width,
+                            bottom: height,
+                        };
+                        if editor.checkSizeConstraint(&mut bounds) != kResultOk
+                            || bounds.right != width
+                            || bounds.bottom != height
+                            || !native_editor::resize(parent.handle() as usize, width, height)
+                            || editor.onSize(&mut bounds) != kResultOk
+                        {
+                            return Err("Native resize lifecycle check failed".into());
+                        }
+                    } else if check_phase == 2 {
+                        if editor.removed() != kResultOk {
+                            return Err("Cannot close editor for reopen check".into());
+                        }
+                        attached = false;
+                        if editor.attached(parent.handle(), c"HWND".as_ptr()) != kResultOk {
+                            return Err("Cannot reopen editor".into());
+                        }
+                        attached = true;
+                        let mut bounds: ViewRect = mem::zeroed();
+                        if editor.getSize(&mut bounds) != kResultOk
+                            || bounds.right - bounds.left != 1280
+                            || bounds.bottom - bounds.top != 760
+                        {
+                            return Err("Reopen lost accepted editor dimensions".into());
+                        }
+                        println!("NATIVE_REOPEN_ACCEPTED: 1280x760, same instance");
+                    } else {
+                        break;
+                    }
+                }
+                check_phase += 1;
+            }
             match parent.pump() {
                 Some(Action::Close) => break,
+                Some(Action::Resize(width, height)) if width > 0 && height > 0 => {
+                    let mut size = ViewRect {
+                        left: 0,
+                        top: 0,
+                        right: width,
+                        bottom: height,
+                    };
+                    let editor = view.as_ref().unwrap();
+                    // SAFETY: retained editor and stack-owned bounds are valid synchronously.
+                    unsafe {
+                        if editor.checkSizeConstraint(&mut size) != kResultOk
+                            || editor.onSize(&mut size) != kResultOk
+                        {
+                            return Err("Host resize negotiation failed".into());
+                        }
+                    }
+                    if size.right != width || size.bottom != height {
+                        native_editor::resize(parent.handle() as usize, size.right, size.bottom);
+                    }
+                    native_editor::layout_footer(parent.handle() as usize, size.bottom);
+                    println!("NATIVE_RESIZE_ACCEPTED: {}x{}", size.right, size.bottom);
+                }
+                Some(Action::Run) if preview => {
+                    commands.send(true).map_err(|e| e.to_string())?;
+                    println!("LOCAL_UI_TEST_SIGNAL_TOGGLED");
+                }
                 Some(Action::Run) if !preview && !busy => {
                     commands.send(true).map_err(|error| error.to_string())?;
                     busy = true;
                 }
                 _ => {}
             }
-            if !preview {
+            if preview {
+                if let Ok(Err(error)) = results.try_recv() {
+                    return Err(error);
+                }
+            } else {
                 match results.try_recv() {
                     Ok(Ok(report)) => {
                         println!("NATIVE_ARMED_OUTPUT: {report:?}");

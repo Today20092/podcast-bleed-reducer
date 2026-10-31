@@ -6,6 +6,7 @@ use std::{ffi::c_void, mem, ptr};
 type Handle = *mut c_void;
 const RUN: u32 = 0x8001;
 const CLOSE: u32 = 0x8002;
+const RESIZE: u32 = 0x8003;
 const STYLE: u32 = 0x00cf0000;
 
 #[repr(C)]
@@ -37,6 +38,18 @@ struct Message {
     lparam: isize,
     time: u32,
     point: [i32; 2],
+}
+#[repr(C)]
+struct DrawItem {
+    control_type: u32,
+    control_id: u32,
+    item_id: u32,
+    action: u32,
+    state: u32,
+    window: Handle,
+    dc: Handle,
+    rect: Rect,
+    data: usize,
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
@@ -86,6 +99,17 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     fn GetDlgItem(parent: Handle, id: i32) -> Handle;
+    fn SetWindowTextW(window: Handle, text: *const u16) -> i32;
+    fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
+    fn FrameRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
+    fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateSolidBrush(color: u32) -> Handle;
+    fn DeleteObject(object: Handle) -> i32;
+    fn SetTextColor(dc: Handle, color: u32) -> u32;
+    fn SetBkMode(dc: Handle, mode: i32) -> i32;
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -108,9 +132,46 @@ unsafe extern "system" fn procedure(
             PostMessageW(window, CLOSE, 0, 0);
             return 0;
         }
+        if message == 0x2b && lparam != 0 {
+            let item = &mut *(lparam as *mut DrawItem);
+            let brush = CreateSolidBrush(if item.state & 1 != 0 {
+                0x39312b
+            } else {
+                0x302a24
+            });
+            FillRect(item.dc, &item.rect, brush);
+            DeleteObject(brush);
+            let edge = CreateSolidBrush(if item.state & 0x10 != 0 {
+                0xbed74e
+            } else {
+                0x51483f
+            });
+            FrameRect(item.dc, &item.rect, edge);
+            DeleteObject(edge);
+            SetBkMode(item.dc, 1);
+            SetTextColor(item.dc, 0xebe7e4);
+            let label = wide("Start / stop local test signal");
+            DrawTextW(item.dc, label.as_ptr(), -1, &mut item.rect, 0x25);
+            return 1;
+        }
         if message == 0x111 && wparam & 0xffff == 1001 {
             PostMessageW(window, RUN, 0, 0);
             return 0;
+        }
+        if message == 5 && wparam != 1 {
+            PostMessageW(window, RESIZE, 0, lparam);
+        }
+        if message == 0x24 && lparam != 0 {
+            let mut rect = Rect {
+                right: 640,
+                bottom: 440 + 48,
+                ..Rect::default()
+            };
+            if AdjustWindowRectEx(&mut rect, STYLE, 0, 0) != 0 {
+                let info = lparam as *mut [[i32; 2]; 5];
+                (*info)[3] = [rect.right - rect.left, rect.bottom - rect.top];
+                return 0;
+            }
         }
         DefWindowProcW(window, message, wparam, lparam)
     }
@@ -119,11 +180,13 @@ unsafe extern "system" fn procedure(
 pub enum Action {
     Run,
     Close,
+    Resize(i32, i32),
 }
 pub struct Window {
     handle: Handle,
     instance: Handle,
     class: Vec<u16>,
+    background: Handle,
 }
 
 impl Window {
@@ -132,6 +195,7 @@ impl Window {
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
             let class = wide(&format!("CleanSlateGateNativeCheck{}", std::process::id()));
+            let background = CreateSolidBrush(0x24201b);
             let definition = WindowClass {
                 style: 0,
                 procedure,
@@ -140,11 +204,12 @@ impl Window {
                 instance,
                 icon: ptr::null_mut(),
                 cursor: ptr::null_mut(),
-                background: 6_usize as Handle,
+                background,
                 menu: ptr::null(),
                 name: class.as_ptr(),
             };
             if RegisterClassW(&definition) == 0 {
+                DeleteObject(background);
                 return Err("Cannot register native check window".into());
             }
             let handle = CreateWindowExW(
@@ -169,21 +234,22 @@ impl Window {
             );
             if handle.is_null() {
                 UnregisterClassW(class.as_ptr(), instance);
+                DeleteObject(background);
                 return Err("Cannot create native check window".into());
             }
             let button = CreateWindowExW(
                 0,
-                wide(if render_button { "BUTTON" } else { "STATIC" }).as_ptr(),
+                wide("BUTTON").as_ptr(),
                 wide(if render_button {
                     "Run armed ABI check"
                 } else {
-                    "GUI preview · no audio device"
+                    "Start / stop local test signal"
                 })
                 .as_ptr(),
                 if render_button {
                     0x50010000
                 } else {
-                    0x50000000
+                    0x5001000b
                 },
                 16,
                 448,
@@ -198,6 +264,7 @@ impl Window {
                 handle,
                 instance,
                 class,
+                background,
             };
             if button.is_null() || !resize(handle as usize, 1000, 620) {
                 return Err("Cannot prepare native render button".into());
@@ -209,10 +276,17 @@ impl Window {
     pub fn handle(&self) -> Handle {
         self.handle
     }
+    pub fn title(&self, title: &str) {
+        // SAFETY: HWND and null-terminated text are valid for the synchronous call.
+        unsafe {
+            SetWindowTextW(self.handle, wide(title).as_ptr());
+        }
+    }
     pub fn pump(&self) -> Option<Action> {
         // SAFETY: message storage is initialized and used only by its owning GUI thread.
         unsafe {
             let mut message: Message = mem::zeroed();
+            let mut resized = None;
             while PeekMessageW(&mut message, ptr::null_mut(), 0, 0, 1) != 0 {
                 if message.message == CLOSE || message.message == 0x12 {
                     return Some(Action::Close);
@@ -220,11 +294,18 @@ impl Window {
                 if message.message == RUN {
                     return Some(Action::Run);
                 }
+                if message.message == RESIZE {
+                    resized = Some(Action::Resize(
+                        (message.lparam & 0xffff) as i32,
+                        ((message.lparam >> 16) & 0xffff) as i32 - 48,
+                    ));
+                    continue;
+                }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            resized
         }
-        None
     }
 }
 impl Drop for Window {
@@ -233,12 +314,13 @@ impl Drop for Window {
         unsafe {
             DestroyWindow(self.handle);
             UnregisterClassW(self.class.as_ptr(), self.instance);
+            DeleteObject(self.background);
         }
     }
 }
 
 pub fn resize(parent: usize, width: i32, height: i32) -> bool {
-    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+    if !(1..=32767).contains(&width) || !(1..=32719).contains(&height) {
         return false;
     }
     // SAFETY: caller retains the live host-owned parent for the complete editor lifetime.
@@ -267,5 +349,20 @@ pub fn resize(parent: usize, width: i32, height: i32) -> bool {
                 28,
                 0x14,
             ) != 0
+    }
+}
+
+pub fn layout_footer(parent: usize, height: i32) {
+    // SAFETY: caller owns the live parent and its footer child.
+    unsafe {
+        SetWindowPos(
+            GetDlgItem(parent as Handle, 1001),
+            ptr::null_mut(),
+            16,
+            height + 8,
+            250,
+            28,
+            0x14,
+        );
     }
 }

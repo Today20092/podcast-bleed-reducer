@@ -294,6 +294,14 @@ fn main() {
         let (mut width, mut height) = (0, 0);
         assert!((gui.get_size.unwrap())(plugin, &mut width, &mut height));
         assert_eq!((width, height), (1000, 620));
+        assert!((gui.can_resize.unwrap())(plugin));
+        let mut hints: clap_gui_resize_hints = mem::zeroed();
+        assert!((gui.get_resize_hints.unwrap())(plugin, &mut hints));
+        assert!(
+            hints.can_resize_horizontally
+                && hints.can_resize_vertically
+                && !hints.preserve_aspect_ratio
+        );
         let configs =
             &*((*plugin).get_extension.unwrap())(plugin, CLAP_EXT_AUDIO_PORTS_CONFIG.as_ptr())
                 .cast::<clap_plugin_audio_ports_config>();

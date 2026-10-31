@@ -5,6 +5,10 @@ mod editor_capture;
 mod engine;
 pub mod gain;
 mod history;
+#[cfg(test)]
+#[path = "../vendor/baseview/src/platform/win/redraw_delay.rs"]
+mod redraw_delay_regression;
+mod ui_observation;
 pub mod worker;
 
 use nice_plug::editor::dpi::LogicalSize;
@@ -158,7 +162,10 @@ impl Plugin for SmartGate {
         create_egui_editor(
             self.editor_state.clone(),
             self.repaint.clone(),
-            EguiNiceSettings::new(),
+            EguiNiceSettings::new().with_resize_hint(
+                nice_plug::editor::ResizeHint::resizable()
+                    .with_min_logical_size(LogicalSize::new(640.0, 440.0)),
+            ),
             editor::Panel::new(
                 Arc::clone(&self.params),
                 Arc::clone(&self.consent),
