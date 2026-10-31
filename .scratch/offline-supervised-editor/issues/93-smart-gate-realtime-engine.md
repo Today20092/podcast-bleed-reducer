@@ -47,6 +47,32 @@ Canonical GUI/editor/engine/lib, installed links and shortcuts are untouched.
 The first-observed stale-meter freshness finding is handed back to the GUI owner
 and is not addressed by this host compatibility change.
 
+Clean source `56feace` passed the focused host tests with nonzero counts:
+CLAP 2 and VST3 4 (including real host-side COM parameter-queue forwarding).
+Both selected normal hosts compile; strict examples Clippy and formatting pass.
+Actual CLAP and VST3 normal regressions against the immutable one-parameter
+`2e3adbf` candidate and known Probe both pass, preserving IDs/state/bypass,
+supported layouts/rates/buffering, unity and zero-latency contracts. No window,
+installed link, shortcut or canonical GUI source was changed.
+
+The first VST3 test-harness compilation finished Cargo exit 0 but retained a
+single accounted VCTIP helper. Its exact path/parent/creation were rechecked and
+only that process was terminated; this intervention is recorded separately,
+not called normal completion. Other builds/checks completed normally; successful
+receipts end exit 0, empty remaining PIDs and cleanup verified.
+
+Exact normal/test executables, hashes and receipts are retained under
+`%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/gate93/20261031-host-compatibility-56feace/`.
+`host-artifacts.json` records their source and both immutable input identities.
+Normal CLAP SHA256:
+`a187e9ad815259c93d7e77363374b49289214efa88d397f3cbcc2d57d32e8dc2`.
+Normal VST3 SHA256:
+`32722fe48bcea7b43b7c1ac358d26cb444f392a5d0f9d06e0d661ef42f22c1c4`.
+Actual two-parameter DLL/runtime qualification remains pending its owner's
+preserved combined artifact and explicit SDK metadata observation; host metadata
+fixtures alone do not satisfy that acceptance. Compiler slot was released to
+the realtime actor after the old-candidate checks.
+
 ### User-requested standalone GUI preview — preparation
 
 The owner prioritized using Smart Gate for GUI work. Claimed a small
