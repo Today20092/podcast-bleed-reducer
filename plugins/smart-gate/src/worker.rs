@@ -68,6 +68,21 @@ struct Shared {
     processed_generation: AtomicU64,
     processed_samples: AtomicU64,
     stop: AtomicBool,
+    #[cfg(test)]
+    pause_requested: AtomicBool,
+    #[cfg(test)]
+    pause_acknowledged: AtomicBool,
+}
+
+/// Owns a test-only consumer pause; unwinding must release the worker too.
+#[cfg(test)]
+pub(crate) struct WorkerPause(Arc<Shared>);
+
+#[cfg(test)]
+impl Drop for WorkerPause {
+    fn drop(&mut self) {
+        self.0.pause_requested.store(false, Ordering::Release);
+    }
 }
 
 /// A single callback-side owner and one inference thread. Not yet callback-linked.
@@ -97,6 +112,22 @@ pub(crate) struct RealtimeObservation {
 }
 
 impl WorkerBridge {
+    #[cfg(test)]
+    pub(crate) fn pause_for_test(&self) -> WorkerPause {
+        let pause = WorkerPause(Arc::clone(&self.shared));
+        self.shared.pause_requested.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.shared.pause_acknowledged.load(Ordering::Acquire) {
+            assert!(!self.failed(), "cannot pause a failed worker");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not acknowledge pause"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        pause
+    }
+
     /// Individually atomic observations; the worker can advance between fields.
     #[cfg(test)]
     pub(crate) fn realtime_observation(&self) -> RealtimeObservation {
@@ -132,6 +163,10 @@ impl WorkerBridge {
             processed_generation: AtomicU64::new(0),
             processed_samples: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            #[cfg(test)]
+            pause_requested: AtomicBool::new(false),
+            #[cfg(test)]
+            pause_acknowledged: AtomicBool::new(false),
         });
         let worker_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -272,6 +307,17 @@ fn run(mut detector: Detector, mut right_detector: Option<Detector>, shared: Arc
     let mut generation = 0;
     let mut processed = 0_u64;
     while !shared.stop.load(Ordering::Acquire) {
+        #[cfg(test)]
+        if shared.pause_requested.load(Ordering::Acquire) {
+            shared.pause_acknowledged.store(true, Ordering::Release);
+            while shared.pause_requested.load(Ordering::Acquire)
+                && !shared.stop.load(Ordering::Acquire)
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+            shared.pause_acknowledged.store(false, Ordering::Release);
+            continue;
+        }
         let Some(record) = shared.audio.pop() else {
             thread::sleep(Duration::from_millis(1));
             continue;

@@ -25,6 +25,11 @@ pub(crate) struct RealtimeObservation {
 
 impl Engine {
     #[cfg(test)]
+    pub(crate) fn pause_worker_for_test(&self) -> crate::worker::WorkerPause {
+        self.worker.pause_for_test()
+    }
+
+    #[cfg(test)]
     pub(crate) fn realtime_observation(&self) -> RealtimeObservation {
         RealtimeObservation {
             callback_fault: self.fault,

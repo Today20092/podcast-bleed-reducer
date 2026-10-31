@@ -1043,6 +1043,146 @@ fn armed_offline_stereo_markers_stay_at_their_source_sample_at_supported_rates()
 }
 
 #[test]
+fn realtime_audio_queue_overflow_preserves_input_and_reset_recovers_current_gain() {
+    use std::time::{Duration, Instant};
+
+    let mut gate = SmartGate::default();
+    Arc::get_mut(&mut gate.params).unwrap().bypass = BoolParam::new("Bypass", false).make_bypass();
+    assert!(gate.activate(
+        &SmartGate::AUDIO_IO_LAYOUTS[1],
+        &BufferConfig {
+            sample_rate: 48_000.0,
+            min_buffer_size: None,
+            max_buffer_size: 128,
+            process_mode: ProcessMode::Realtime,
+        },
+        &mut ActivationHost
+    ));
+    let original = vec![vec![1.0 / 8192.0; 128]];
+    let mut audio = original.clone();
+    let period = Duration::from_secs_f64(128.0 / 48_000.0);
+    gate.arm_experimental();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        audio.clone_from(&original);
+        process_test_block(&mut gate, &mut audio);
+        if gate.detection_state.load(Ordering::Acquire) == DetectionState::Current as u8 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "initial inference never became Current"
+        );
+        std::thread::sleep(period);
+    }
+    while gate
+        .engine
+        .as_ref()
+        .unwrap()
+        .realtime_observation()
+        .worker
+        .audio_pending
+        != 0
+    {
+        assert!(Instant::now() < deadline, "initial audio did not drain");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let pause = gate.engine.as_ref().unwrap().pause_worker_for_test();
+    assert_eq!(
+        gate.engine
+            .as_ref()
+            .unwrap()
+            .realtime_observation()
+            .worker
+            .audio_pending,
+        0
+    );
+    for _ in 0..32 {
+        audio.clone_from(&original);
+        process_test_block(&mut gate, &mut audio);
+        assert_ne!(
+            gate.detection_state.load(Ordering::Acquire),
+            DetectionState::Failed as u8
+        );
+    }
+    let full = gate.engine.as_ref().unwrap().realtime_observation();
+    assert_eq!(full.worker.audio_pending, 32);
+    assert!(!full.worker.failed);
+    audio.clone_from(&original);
+    process_test_block(&mut gate, &mut audio);
+    assert_eq!(audio, original, "overflow must preserve the rejected block");
+    let fault = gate.engine.as_ref().unwrap().realtime_observation();
+    assert!(fault.callback_fault && fault.worker.failed);
+    assert_eq!(fault.worker.fault_generation, full.worker.generation);
+    assert_eq!(
+        gate.detection_state.load(Ordering::Acquire),
+        DetectionState::Failed as u8
+    );
+    process_test_block(&mut gate, &mut audio);
+    assert_eq!(
+        audio, original,
+        "latched overflow must preserve subsequent input"
+    );
+    drop(pause);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while gate
+        .engine
+        .as_ref()
+        .unwrap()
+        .realtime_observation()
+        .worker
+        .audio_pending
+        != 0
+    {
+        assert!(
+            Instant::now() < deadline,
+            "faulted audio did not drain after release"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    gate.reset();
+    process_test_block(&mut gate, &mut audio);
+    assert_eq!(
+        audio, original,
+        "reset must revoke consent and preserve input"
+    );
+    gate.arm_experimental();
+    process_test_block(&mut gate, &mut audio);
+    assert_eq!(
+        gate.detection_state.load(Ordering::Acquire),
+        DetectionState::Waiting as u8
+    );
+    assert_eq!(audio, original, "fresh epoch starts without old gain");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        std::thread::sleep(period);
+        audio.clone_from(&original);
+        process_test_block(&mut gate, &mut audio);
+        let state = gate.detection_state.load(Ordering::Acquire);
+        assert_ne!(
+            state,
+            DetectionState::Failed as u8,
+            "reset did not recover worker"
+        );
+        if state == DetectionState::Current as u8
+            && audio[0].iter().any(|sample| *sample < original[0][0])
+        {
+            assert!(
+                audio[0]
+                    .iter()
+                    .all(|sample| sample.is_finite() && *sample > 0.0)
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reset never recovered fresh Current attenuation"
+        );
+    }
+    gate.deactivate();
+}
+
+#[test]
 #[ignore = "Sustained realtime observation: run alone with --ignored --test-threads=1"]
 fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
     use std::time::{Duration, Instant};
