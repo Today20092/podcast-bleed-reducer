@@ -24,7 +24,7 @@ Request 16 ms while live, 33 ms frozen/live and 250 ms inactive; these are
 scheduling requests, not measured presentation FPS. No decorative loops. The
 adapter owns closed-window scheduling; native hidden behavior needs observation.
 No OS reduced-motion input is exposed by this pinned adapter; avoid spatial
-tweening, preserve immediate values, and respect egui's animation-time setting.
+tweening and preserve immediate values. Toolkit color feedback uses 120 ms.
 
 Verification must separate CPU widget geometry/raster work, native interaction,
 host gesture calls and physical presentation. Vendor images guide hierarchy;
