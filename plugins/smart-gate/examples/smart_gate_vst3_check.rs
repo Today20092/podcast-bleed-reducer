@@ -485,7 +485,11 @@ mod parameter_tests {
     #[test]
     fn sdk_bypass_identity_accepts_old_and_extended_parameter_sets() {
         let flag = ParameterInfo_::ParameterFlags_::kIsBypass;
-        for descriptors in [vec![(7, flag)], vec![(9, 1), (7, flag), (11, 1)]] {
+        for descriptors in [
+            vec![(7, flag)],
+            vec![(9, 1), (7, flag)],
+            vec![(9, 1), (7, flag), (11, 1)],
+        ] {
             let (ids, bypass) = identify_parameters(&descriptors).unwrap();
             assert_eq!(bypass, 7);
             assert_eq!(

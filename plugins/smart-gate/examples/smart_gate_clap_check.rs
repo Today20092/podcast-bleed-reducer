@@ -376,6 +376,7 @@ mod parameter_tests {
         let bypass = descriptor(7, CLAP_PARAM_IS_BYPASS);
         for descriptors in [
             vec![bypass],
+            vec![descriptor(9, 0), bypass],
             vec![descriptor(9, 0), bypass, descriptor(11, 0)],
         ] {
             assert_eq!(identify_bypass(&descriptors).unwrap().id, 7);
