@@ -82,7 +82,37 @@ pub struct WorkerBridge {
     channels: u32,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealtimeObservation {
+    pub failed: bool,
+    pub thread_finished: bool,
+    pub stopping: bool,
+    pub capacity: usize,
+    pub audio_pending: usize,
+    pub events_pending: usize,
+    pub generation: u64,
+    pub fault_generation: u64,
+    pub processed_samples: u64,
+}
+
 impl WorkerBridge {
+    /// Individually atomic observations; the worker can advance between fields.
+    #[cfg(test)]
+    pub(crate) fn realtime_observation(&self) -> RealtimeObservation {
+        RealtimeObservation {
+            failed: self.failed(),
+            thread_finished: self.thread.as_ref().is_none_or(JoinHandle::is_finished),
+            stopping: self.shared.stop.load(Ordering::Acquire),
+            capacity: CAPACITY,
+            audio_pending: CAPACITY - self.shared.audio.remaining(),
+            events_pending: CAPACITY - self.shared.events.remaining(),
+            generation: self.generation,
+            fault_generation: self.shared.fault_generation.load(Ordering::Acquire),
+            processed_samples: self.shared.processed_samples.load(Ordering::Acquire),
+        }
+    }
+
     /// Allocates queues and prepares the model before starting the worker.
     pub fn prepare(rate: u32, channels: u32, mode: ProcessMode) -> Result<Self, String> {
         if ![1, 2].contains(&channels) {

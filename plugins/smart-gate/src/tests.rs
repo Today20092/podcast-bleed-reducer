@@ -1050,10 +1050,25 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
     const RATE: usize = 48_000;
     const REFERENCE: f32 = 1.0 / 8192.0;
     let micros = |duration: Duration| duration.as_secs_f64() * 1_000_000.0;
-    let percentiles = |rows: &[[f64; 4]], column: usize| {
+    let percentiles = |rows: &[[f64; 6]], column: usize| {
+        if rows.is_empty() {
+            return None;
+        }
         let mut values: Vec<_> = rows.iter().map(|row| row[column]).collect();
         values.sort_by(f64::total_cmp);
-        [0.5, 0.95, 0.99, 1.0].map(|p| values[((values.len() - 1) as f64 * p).ceil() as usize])
+        Some(
+            [0.5, 0.95, 0.99, 1.0].map(|p| values[((values.len() - 1) as f64 * p).ceil() as usize]),
+        )
+    };
+    let snapshot_json = |snapshot: &crate::engine::RealtimeObservation| {
+        serde_json::json!({
+            "callback_fault": snapshot.callback_fault, "source_position": snapshot.source_position,
+            "worker_failed": snapshot.worker.failed, "thread_finished": snapshot.worker.thread_finished,
+            "stopping": snapshot.worker.stopping, "capacity": snapshot.worker.capacity,
+            "audio_pending": snapshot.worker.audio_pending, "events_pending": snapshot.worker.events_pending,
+            "generation": snapshot.worker.generation, "fault_generation": snapshot.worker.fault_generation,
+            "processed_samples": snapshot.worker.processed_samples,
+        })
     };
     for channels in [1, 2] {
         for frames in [128, 256, 1024] {
@@ -1083,6 +1098,7 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
             let mut state_counts = [0_u64; 3]; // Waiting, Current, Failed published feedback.
             let mut attenuated_samples = 0_u64;
             let mut min_gain = 1.0_f32;
+            let mut first_failure = None;
             let began = Instant::now();
             for callback in 0..callbacks {
                 if channels == 2 {
@@ -1104,13 +1120,25 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
                     std::thread::sleep(delay);
                 }
                 let woke = Instant::now();
+                let state_before = gate.detection_state.load(Ordering::Acquire);
+                let before = gate.engine.as_ref().unwrap().realtime_observation();
                 let guard = timed_process_test_block(&mut gate, &mut audio);
                 let finished = Instant::now();
+                let state = gate.detection_state.load(Ordering::Acquire);
+                if state == DetectionState::Failed as u8 && first_failure.is_none() {
+                    first_failure = Some((
+                        callback,
+                        before,
+                        gate.engine.as_ref().unwrap().realtime_observation(),
+                    ));
+                }
                 samples.push([
                     micros(guard),
                     micros(finished.duration_since(woke)),
                     micros(woke.saturating_duration_since(scheduled)),
                     micros(finished.saturating_duration_since(scheduled + period)),
+                    f64::from(state_before),
+                    f64::from(state),
                 ]);
                 for frame in 0..frames {
                     let gain = audio[0][frame] / REFERENCE;
@@ -1125,7 +1153,6 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
                     min_gain = min_gain.min(gain);
                     attenuated_samples += u64::from(gain < 1.0);
                 }
-                let state = gate.detection_state.load(Ordering::Acquire);
                 let index = if state == DetectionState::Waiting as u8 {
                     0
                 } else if state == DetectionState::Current as u8 {
@@ -1138,8 +1165,23 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
             }
             let wall_seconds = began.elapsed().as_secs_f64();
 
-            // Exercise fallback after sustained operation, not only before the
-            // detector has produced evidence. Preserve the exact NaN payload.
+            // Separate a new NaN detection from an already-latched fallback.
+            // This recovery phase uses relative sleeps: no overdue catch-up burst.
+            gate.reset();
+            gate.arm_experimental();
+            let mut recovered_current = false;
+            let mut recovery_callbacks = 0;
+            for _ in 0..RATE.div_ceil(frames) {
+                audio.clone_from(&original);
+                process_test_block(&mut gate, &mut audio);
+                recovery_callbacks += 1;
+                if gate.detection_state.load(Ordering::Acquire) == DetectionState::Current as u8 {
+                    recovered_current = true;
+                    break;
+                }
+                std::thread::sleep(period);
+            }
+            let nan_before = gate.engine.as_ref().unwrap().realtime_observation();
             audio.clone_from(&original);
             audio[0][frames / 2] = f32::from_bits(0x7fc0_1234);
             let invalid_bits: Vec<Vec<_>> = audio
@@ -1147,6 +1189,7 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
                 .map(|channel| channel.iter().map(|sample| sample.to_bits()).collect())
                 .collect();
             let fault_us = micros(timed_process_test_block(&mut gate, &mut audio));
+            let nan_after = gate.engine.as_ref().unwrap().realtime_observation();
             for (channel, expected) in audio.iter().zip(&invalid_bits) {
                 assert_eq!(
                     channel
@@ -1179,25 +1222,60 @@ fn sustained_realtime_callback_timing_and_fault_fallback_observation() {
             let teardown_ms = teardown.elapsed().as_secs_f64() * 1000.0;
 
             let warm = &samples[warmup_callbacks..];
+            let warm_current: Vec<_> = warm
+                .iter()
+                .copied()
+                .filter(|row| {
+                    row[5] == f64::from(DetectionState::Current as u8)
+                        && row[4] != f64::from(DetectionState::Failed as u8)
+                })
+                .collect();
+            let warm_waiting: Vec<_> = warm
+                .iter()
+                .copied()
+                .filter(|row| row[5] == f64::from(DetectionState::Waiting as u8))
+                .collect();
+            let warm_failed: Vec<_> = warm
+                .iter()
+                .copied()
+                .filter(|row| {
+                    row[4] == f64::from(DetectionState::Failed as u8)
+                        && row[5] == f64::from(DetectionState::Failed as u8)
+                })
+                .collect();
             eprintln!(
                 "GATE_REALTIME_OBSERVATION {}",
                 serde_json::json!({
-                    "schema_version": 1, "rate": RATE, "channels": channels, "block_frames": frames,
+                    "schema_version": 2, "rate": RATE, "channels": channels, "block_frames": frames,
                     "callbacks": callbacks, "source_frames": callbacks * frames,
                     "warmup_callbacks": warmup_callbacks, "buffer_budget_us": budget_us,
                     "wall_seconds": wall_seconds, "preparation_ms": preparation_ms, "teardown_ms": teardown_ms,
                     "span": "actual Rust process + debug allocation guard; buffer wrapping excluded",
-                    "raw_columns": ["guard_us", "helper_total_us", "wake_late_us", "finish_late_us"],
+                    "raw_columns": ["guard_us", "helper_plus_observer_us", "wake_late_us", "finish_late_us", "state_before", "state_after"],
+                    "state_codes": { "waiting": DetectionState::Waiting as u8, "current": DetectionState::Current as u8, "failed": DetectionState::Failed as u8 },
+                    "observer": "cfg(test) read-only existing flags; before-callback snapshot outside guard; fields are not transactional",
                     "cold": samples[0], "warm_guard_us_p50_p95_p99_max": percentiles(warm, 0),
                     "warm_helper_us_p50_p95_p99_max": percentiles(warm, 1),
                     "warm_wake_late_us_p50_p95_p99_max": percentiles(warm, 2),
                     "warm_finish_late_us_p50_p95_p99_max": percentiles(warm, 3),
                     "warm_compute_budget_exceedances": warm.iter().filter(|row| row[0] > budget_us).count(),
                     "warm_scheduled_finish_misses": warm.iter().filter(|row| row[3] > 0.0).count(),
+                    "warm_current_callbacks": warm_current.len(),
+                    "warm_current_guard_us_p50_p95_p99_max": percentiles(&warm_current, 0),
+                    "warm_waiting_callbacks": warm_waiting.len(),
+                    "warm_waiting_guard_us_p50_p95_p99_max": percentiles(&warm_waiting, 0),
+                    "warm_failed_early_return_callbacks": warm_failed.len(),
+                    "warm_failed_guard_us_p50_p95_p99_max": percentiles(&warm_failed, 0),
+                    "first_failure": first_failure.map(|(callback, before, after)| serde_json::json!({
+                        "callback": callback, "before": snapshot_json(&before), "after": snapshot_json(&after)
+                    })),
                     "published_state_callbacks_waiting_current_failed": state_counts,
                     "attenuated_samples": attenuated_samples, "min_gain": min_gain,
                     "fault_guard_us": fault_us, "latched_fault_guard_us": latched_fault_us,
                     "rearmed_first_guard_us": rearmed_first_us, "samples": samples,
+                    "recovered_current_before_nan": recovered_current, "recovery_callbacks": recovery_callbacks,
+                    "nan_phase_qualified_for_new_detection": recovered_current && !nan_before.callback_fault && !nan_before.worker.failed,
+                    "nan_before": snapshot_json(&nan_before), "nan_after": snapshot_json(&nan_after),
                     "qualification": "observed fixture only; no universal realtime deadline or speech-quality proof"
                 })
             );

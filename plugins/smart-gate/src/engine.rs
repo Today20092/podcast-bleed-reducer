@@ -15,7 +15,24 @@ pub(crate) struct Engine {
     fault: bool,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealtimeObservation {
+    pub callback_fault: bool,
+    pub source_position: u64,
+    pub worker: crate::worker::RealtimeObservation,
+}
+
 impl Engine {
+    #[cfg(test)]
+    pub(crate) fn realtime_observation(&self) -> RealtimeObservation {
+        RealtimeObservation {
+            callback_fault: self.fault,
+            source_position: self.position,
+            worker: self.worker.realtime_observation(),
+        }
+    }
+
     pub(crate) fn prepare(rate: u32, channels: u32, mode: ProcessMode) -> Result<Self, String> {
         let mut engine = Self {
             worker: WorkerBridge::prepare(rate, channels, mode)?,
