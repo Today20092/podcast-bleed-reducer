@@ -40,4 +40,6 @@ Use `scripts/gui-dev.ps1` for GUI builds and `scripts/check.ps1 -Local` for loca
 
 Release publication is a separate owner-authorized step. A deliberate pushed `v*` tag triggers the four-platform draft-package workflow; a feature/main merge alone does not. For cross-platform development packages, manually dispatch that workflow on the branch with `build_only: true` and a release_tag matching Cargo's current version; inspect its checked Actions artifacts. Verify all native packages and release acceptance before publishing a draft. See [branch and release workflow](docs/branch-workflow.md) for the inventory, package triggers and promotion checks.
 
+Before cutting a release, run `gh release list` and `gh run list --workflow portable-release.yml`: a draft or running release belongs to another thread.
+
 Use commit `6a60cc2` as the frozen detector comparison baseline when the acceptance tickets require it.
