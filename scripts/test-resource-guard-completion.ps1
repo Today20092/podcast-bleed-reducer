@@ -21,3 +21,20 @@ if ($result.root_exit_code -ne 17 -or $result.remaining_process_ids.Count -ne 0)
 $log = Get-Content -LiteralPath $result.diagnostic_path -Raw
 if ($log -notmatch 'Owned root exited: 17; active job processes: [1-9]') { throw 'The root-exit diagnostic did not capture the surviving job members.' }
 Write-Output "Resource guard delayed-descendant completion passed; evidence: $temporary"
+
+# Ticket 109: the MSIX-packaged PowerShell root launches non-packaged children outside its job.
+# The guard must detect that descendant, fail closed and stop it rather than report a contained run.
+$desktopShell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$escapedIdPath = Join-Path $temporary 'escaped-child.txt'
+$escapeReceipt = Join-Path $temporary 'escape.json'
+$escapeRoot = "& '$desktopShell' -NoProfile -Command '`$PID | Set-Content -LiteralPath ''$escapedIdPath''; Start-Sleep -Seconds 30'; exit 0"
+try {
+    & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command',$escapeRoot) -ReceiptPath $escapeReceipt -TimeoutSeconds 20
+    throw 'A descendant outside the job was accepted.'
+} catch { if (-not (Test-Path -LiteralPath $escapeReceipt)) { throw } }
+$escape = Get-Content -LiteralPath $escapeReceipt -Raw | ConvertFrom-Json
+$escapedId = [int](Get-Content -LiteralPath $escapedIdPath -Raw)
+if ($escape.reason -ne 'containment-escape' -or $escape.status -ne 'failed') { throw "Escape was not reported: $($escape.reason)." }
+if ($escapedId -notin @($escape.escaped_process_ids)) { throw 'The escaped descendant PID is missing from the receipt.' }
+if (-not $escape.cleanup_verified -or (Get-Process -Id $escapedId -ErrorAction SilentlyContinue)) { throw 'The escaped descendant was not stopped.' }
+Write-Output "Resource guard escaped-descendant detection passed; evidence: $temporary"

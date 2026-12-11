@@ -1,7 +1,7 @@
 # Restore bounded resource-guard completion
 
-Status: claimed
-Assignee: Codex guard implementer
+Status: done
+Assignee: Claude implement-spec 2026-12-11
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
@@ -15,16 +15,69 @@ Diagnose the two post-command guard stalls recorded in [the resumption receipt](
 - [x] Add a failing diagnostic regression before the diagnostic implementation; no root-cause fix without reproduction.
 - [x] Pass the existing disposable resource-guard suite and the regression.
 - [x] Record remaining limitations and scoped evidence. Direct execution of all 74 Podcast tests passes with a finalized guarded receipt; a complete product build using the alternative linker remains pending.
-- [ ] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
+- [x] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
 
 ## Results
+
+### Compiler descendant membership diagnosed — 2026-12-11
+
+Reassigned by the implement-spec coordinator from the stale Codex claim to
+"Claude implement-spec 2026-12-11".
+
+Root cause: the guarded root in the escaping runs was the Microsoft Store
+(MSIX-packaged) `pwsh.exe`. rustup and Cargo do not break containment. Tiny
+`OwnedTask` probes on source `f7284da`. Each child reported its own
+`IsProcessInJob` result for the named job and for any job:
+
+| Case | Child in named job | Max active job processes |
+| --- | --- | --- |
+| Windows PowerShell 5.1 root → 5.1 child | yes | 4 |
+| 5.1 root → packaged pwsh child | no (in another job) | 2 |
+| 5.1 root → `rustup run 1.99.0` → 5.1 child | yes | 5 |
+| packaged pwsh root → `rustup run` → 5.1 child | no (in no job) | 1 |
+| packaged pwsh root → `rustup run` → packaged pwsh child | no (in another job) | 1 |
+
+Windows starts the non-packaged descendants of the packaged pwsh root outside
+the root's job. A non-packaged parent that launches packaged pwsh gets a
+brokered child in the package's own job. This explains the 2026-10-30 receipt:
+one active process and a 36 MB job peak while rustc used about 1.8 GiB. It also
+explains the probes through rustup and the Cargo `RUSTC` stub, because their
+membership child was packaged pwsh. `scripts/check.ps1` and
+`scripts/gui-dev.ps1` use `cargo` (the non-packaged rustup proxy) as root, so
+their Cargo/rustc descendants stay in the job (case 3).
+
+Fix (fail closed, truthful accounting): on each sample, `OwnedTask` walks parent
+links from every recorded process. It rejects reused PIDs by creation time. It
+keeps a handle to any descendant outside the job, except the System32 console
+host, which Windows starts outside the job for each console client. The wrapper
+then fails with `containment-escape` and records `escaped_process_ids`. `Stop()`
+terminates those descendants by their held handles, and `cleanup_verified`
+covers them. Docs now recommend a non-packaged PowerShell root.
+
+TDD: the new regression in `scripts/test-resource-guard-completion.ps1` (packaged
+pwsh root → Windows PowerShell child) ran against the previous guard and
+reported `timeout`, not an escape (RED). GREEN on `359bd6a`: the
+completion suite (delayed descendant plus escaped descendant) and
+`scripts/test-resource-guard.ps1` pass. `scripts/test-overnight-runner.ps1`
+and `scripts/test-ci.ps1` pass. `scripts/check.ps1 -Local` passes
+(fmt, clippy -D warnings, all-target tests, ownership-model tests). Its
+cargo-rooted receipts record 6/6/4 active job processes with no escaped
+descendants and verified cleanup: `20261211-113310-3fad87255d3f49238534351b0d49b2e0`,
+`20261211-113313-b76765acee0b4f659753288b7ec059e6` and
+`20261211-113319-bf7ae0d923e5426ba414bd813086bf94`. That run was mostly
+incremental, so a cold full compile under the new guard was not timed.
+
+Remaining limitations: detection is sampled once per second. A descendant that
+starts and exits between two samples is missed. Launches that do not keep the
+parent link (WMI-brokered processes) cannot be seen. Job statistics still count
+job members only.
 
 Owner override after these investigations: completed ticket 111 removes all
 memory limits, reserves and launch preflights. Earlier RAM-cap qualification
 stops below are historical, not a replacement memory gate. Normal authorized
 work uses the timeout/serialization wrapper without a memory preflight. The
-descendant accounting/cleanup observation remains unresolved and must not be
-presented as fixed; receipts describe recorded job members only.
+descendant accounting/cleanup observation was diagnosed and made fail-closed on
+2026-12-11 (below). Job statistics still describe job members only.
 
 ### Actual compiler containment gap — 2026-10-30
 
