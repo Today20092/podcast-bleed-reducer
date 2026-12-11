@@ -11,7 +11,7 @@ See [resumption](../../../docs/research/implement-spec-resumption-2026-10-30.md)
 Status remains claimed; no broader acceptance is newly checked.
 
 Status: claimed
-Assignee: Codex
+Assignee: Claude implement-spec 2026-12-11
 Readiness: ready-for-agent
 Type: task
 Blocked by: 96, 102
@@ -131,3 +131,23 @@ The next reduced-motion/stop regression could not execute: unchanged guard `2026
 2026-10-27 owner-authorized resumption used the new ticket-specific outer compiler profile documented by canonical `0408d03`: 10 GiB physical start / 5 GiB running reserve / 4 GiB owned cap / 1,200 seconds, with one >=9 GiB commit-headroom preflight. Script defaults stayed unchanged. The single preflight passed at 12.84 GiB physical / 9.68 GiB commit headroom. The immediate guarded launch refused before process creation at 9.60 GiB physical and 5.57 GiB commit headroom: receipt `20261027-104400-65063aac05df4a0d8e23c0a16c8469fe.json`, `resource-blocked` / `low-memory-before-start`, process null, peak owned commit zero, cleanup verified. No compiler or test ran, no source implementation changed, and no retry/lower threshold followed. The reduced-motion/stop test remains unexecuted; status remains claimed and all acceptance unchecked.
 
 A coordinator-reviewed new resource state authorized one fresh attempt under the same fixed profile. Immediate same-process preflight passed; `20261027-104941-ef7d976aada64eafb74aab5e726ae6dd` executed the prepared test and confirmed semantic RED: missing Reduced motion control. A narrow local checkbox/snap implementation followed. Its GREEN compile was then stopped by `20261027-105059-5c1c52f2990e4219a2f278b360beed45` for `low-commit-running` before any test executed; cleanup verified and no compiler/helper remains. The reduced-motion implementation is preserved but unverified; no visual refinement followed and no retry occurred. Exact successful-RED and stopped-GREEN resource measurements are in the report. Status remains claimed; no integration or native qualification.
+
+## Comments
+
+2026-12-11 (Claude implement-spec 2026-12-11): the coordinator reassigned this
+ticket from the stale October Codex claim. Blocked, no code changed. The
+integration branch `codex/implement-spec-2026-12-11` (development, `f7284da`)
+contains no `plugins/podcast`; no commit reachable from it ever touched that
+path. The Podcast product lives only on its permanent lane `codex/plugin-podcast`
+(`13e6dfd`, per [product boundaries](../../../docs/plugin-products.md)), and the
+scoped 103 work is 47 commits ahead of it on `Today20092/podcast-seek-resume`
+(`d9d0918`). Building 103 on the integration branch would mean importing the
+whole Podcast product into development, which the product-boundary decision
+rules out. Before work can resume, the coordinator or owner must choose one:
+(a) continue on `Today20092/podcast-seek-resume` and integrate into
+`codex/plugin-podcast`, outside the implement-spec integration branch; or
+(b) authorize moving the Podcast product into development. Remaining acceptance
+is unchanged: indicators, bounded Analysis gain display, visual refinement,
+comparable native presentation/CPU/memory captures and independent review.
+Native DPI/presentation, listening, PDC and export stay owner work. Status
+remains claimed.
