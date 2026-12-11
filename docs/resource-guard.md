@@ -28,13 +28,31 @@ The sequential plugin-host runner retains its 90-second outer timeout and each
 host's own 30-second deadline and isolated child cache.
 
 [Ticket 109](../.scratch/offline-supervised-editor/issues/109-resource-guard-completion.md)
-records observed Cargo/tool descendants outside the named job on this machine.
-Job statistics and cleanup describe recorded members; they do not prove that
-every compiler descendant was contained or stopped. Removing memory caps does
-not fix this cleanup/accounting limitation. Do not claim a memory guarantee.
+found the cause of descendants outside the named job on this machine. The root was
+the Microsoft Store (MSIX-packaged) `pwsh.exe`. Windows starts the
+non-packaged children of that root, such as rustup, Cargo and rustc, outside the
+root's job. A non-packaged parent that launches packaged `pwsh.exe` also gets a
+child outside the job. rustup and Cargo do not break containment: with a
+non-packaged root, as `scripts/check.ps1` and `scripts/gui-dev.ps1` use
+(`cargo`), their descendants stay in the job.
+
+On each one-second sample, the wrapper follows parent links from every recorded
+process. It uses creation times to reject reused PIDs. If it finds a descendant
+outside the job, it fails with reason `containment-escape`, lists the PIDs in
+`escaped_process_ids` and stops them by their held handles. The one exception is
+the system console host (`%SystemRoot%/System32/conhost.exe`). Windows starts it
+outside the job for each console client, and it exits with that client.
+`cleanup_verified` covers job members and these escaped descendants. Detection is
+sampled, so it can miss a descendant that starts and exits between two samples.
+It also cannot see launches that do not keep the parent link, such as
+WMI-brokered processes. Job statistics count job members only. Do not claim a
+memory guarantee.
+
+For a PowerShell root, use a non-packaged shell, for example Windows PowerShell
+or an MSI/zip install of PowerShell 7:
 
 ```powershell
-& ./scripts/resource-guard.ps1 -FilePath (Get-Process -Id $PID).Path `
+& ./scripts/resource-guard.ps1 -FilePath "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" `
     -ArgumentList @('-NoProfile', '-File', 'C:/path/to/check.ps1') `
     -WorkingDirectory 'C:/path/to/workspace' `
     -ReceiptPath 'C:/logs/check-001.json' -TimeoutSeconds 1800
