@@ -215,7 +215,7 @@ fn aiff_frame_count(path: &Path) -> Result<Option<u64>, RenderBlocker> {
         return Err(RenderBlocker("unsupported FORM audio profile".into()));
     }
     let end = u64::from(u32::from_be_bytes(header[4..8].try_into().unwrap())) + 8;
-    if end != file.metadata()?.len() {
+    if end != file.len() {
         return Err(RenderBlocker(
             "AIFF container is truncated or has conflicting size".into(),
         ));

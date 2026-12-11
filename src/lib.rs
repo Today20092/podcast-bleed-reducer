@@ -49,6 +49,7 @@ mod session_ownership;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod shortcuts;
 mod sound;
+mod split_take;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod storage;
 mod storage_io;
