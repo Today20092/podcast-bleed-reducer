@@ -178,6 +178,19 @@ impl SessionUi {
         }
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, Color32::from_rgb(32, 34, 38));
+        // Contract outer margin is 16; vertical stays tighter so compact keeps Analyze reachable.
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 10))
+            .show(ui, |ui| self.body(ui, params, setter, state));
+    }
+
+    fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        params: &ProbeParams,
+        setter: Option<&ParamSetter<'_>>,
+        state: &GuiState,
+    ) {
         let capture = state.capture.lock().clone();
         let identity = capture
             .as_ref()
@@ -1394,6 +1407,67 @@ mod tests {
                 assert_eq!(workspace.gain_query.unwrap().4 & 1, 0);
             }
         }
+    }
+
+    #[test]
+    fn keyboard_focus_ring_is_distinct_from_selected_audition() {
+        use crate::session_mode::integration_tests::{Fixture, direct_capture};
+        fn focus_rings(
+            context: &egui::Context,
+            workspace: &mut SessionUi,
+            params: &ProbeParams,
+            state: &GuiState,
+            events: Vec<egui::Event>,
+        ) -> Vec<egui::epaint::RectShape> {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 560.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| workspace.show(ui, params, None, state),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.stroke.width >= 2.0
+                            && rect.stroke.color == Color32::from_rgb(154, 197, 255) =>
+                    {
+                        Some(rect.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        let fixture = Fixture::new(2);
+        for member in 0..2 {
+            direct_capture(fixture.engine(), member, 0, 160000, false);
+        }
+        let state = GuiState::new();
+        *state.capture.lock() = Some(fixture.engine().clone());
+        let probe = crate::FlProbe::default();
+        let context = egui::Context::default();
+        crate::editor::style(&context);
+        let mut workspace = SessionUi::default();
+        let params = &probe.params;
+        assert!(
+            focus_rings(&context, &mut workspace, params, &state, vec![]).is_empty(),
+            "The selected Original audition is not keyboard focus"
+        );
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        focus_rings(&context, &mut workspace, params, &state, vec![tab]);
+        let rings = focus_rings(&context, &mut workspace, params, &state, vec![]);
+        assert_eq!(rings.len(), 1, "Exactly one focused control shows the 2 px ring");
+        assert_eq!(rings[0].corner_radius, egui::CornerRadius::same(4));
     }
 
     fn workspace_frame(
@@ -2950,6 +3024,23 @@ mod tests {
                 }
                 _ => None,
             });
+            // Contract: 16 logical px outer margin; no visible text touches the editor edge.
+            let content = Rect::from_min_max(
+                Pos2::new(16.0, 0.0),
+                Pos2::new(width as f32 - 16.0, height as f32),
+            )
+            .expand(0.5);
+            for shape in &output.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let visible = Rect::from_min_size(text.pos, text.galley.size())
+                        .intersect(shape.clip_rect);
+                    assert!(
+                        !visible.is_positive() || content.contains_rect(visible),
+                        "{:?} at {visible:?} ignores the outer margin at {width}×{height}",
+                        text.galley.job.text
+                    );
+                }
+            }
             if let Ok(directory) = std::env::var("CLEANSLATE_PLUGIN_CAPTURES") {
                 std::fs::create_dir_all(&directory).unwrap();
                 crate::editor_capture::write_capture(

@@ -54,7 +54,17 @@ pub(crate) fn style(context: &egui::Context) {
     visuals.selection.stroke.color = Color32::from_rgb(160, 185, 255);
     visuals.widgets.inactive.bg_fill = Color32::from_rgb(52, 57, 64);
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(65, 71, 80);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(58, 85, 125);
+    // egui draws keyboard focus with `active`: keep it distinct from the selected fill.
+    visuals.widgets.active.bg_fill = Color32::from_rgb(65, 71, 80);
+    visuals.widgets.active.bg_stroke = Stroke::new(2.0, Color32::from_rgb(154, 197, 255));
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(4);
+    }
     context.set_visuals(visuals);
     context.style_mut_of(egui::Theme::Dark, |style| {
         style.spacing.item_spacing = egui::vec2(8.0, 7.0);
