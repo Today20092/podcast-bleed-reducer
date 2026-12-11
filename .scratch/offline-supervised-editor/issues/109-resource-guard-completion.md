@@ -1,6 +1,6 @@
 # Restore bounded resource-guard completion
 
-Status: claimed
+Status: done
 Assignee: Claude implement-spec 2026-12-11
 Readiness: ready-for-agent
 Type: task
@@ -15,7 +15,7 @@ Diagnose the two post-command guard stalls recorded in [the resumption receipt](
 - [x] Add a failing diagnostic regression before the diagnostic implementation; no root-cause fix without reproduction.
 - [x] Pass the existing disposable resource-guard suite and the regression.
 - [x] Record remaining limitations and scoped evidence. Direct execution of all 74 Podcast tests passes with a finalized guarded receipt; a complete product build using the alternative linker remains pending.
-- [ ] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
+- [x] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
 
 ## Results
 
@@ -56,7 +56,16 @@ covers them. Docs now recommend a non-packaged PowerShell root.
 
 TDD: the new regression in `scripts/test-resource-guard-completion.ps1` (packaged
 pwsh root → Windows PowerShell child) ran against the previous guard and
-reported `timeout`, not an escape (RED). GREEN results are below.
+reported `timeout`, not an escape (RED). GREEN on `359bd6a`: the
+completion suite (delayed descendant plus escaped descendant) and
+`scripts/test-resource-guard.ps1` pass. `scripts/test-overnight-runner.ps1`
+and `scripts/test-ci.ps1` pass. `scripts/check.ps1 -Local` passes
+(fmt, clippy -D warnings, all-target tests, ownership-model tests). Its
+cargo-rooted receipts record 6/6/4 active job processes with no escaped
+descendants and verified cleanup: `20261211-113310-3fad87255d3f49238534351b0d49b2e0`,
+`20261211-113313-b76765acee0b4f659753288b7ec059e6` and
+`20261211-113319-bf7ae0d923e5426ba414bd813086bf94`. That run was mostly
+incremental, so a cold full compile under the new guard was not timed.
 
 Remaining limitations: detection is sampled once per second. A descendant that
 starts and exits between two samples is missed. Launches that do not keep the
@@ -67,8 +76,8 @@ Owner override after these investigations: completed ticket 111 removes all
 memory limits, reserves and launch preflights. Earlier RAM-cap qualification
 stops below are historical, not a replacement memory gate. Normal authorized
 work uses the timeout/serialization wrapper without a memory preflight. The
-descendant accounting/cleanup observation remains unresolved and must not be
-presented as fixed; receipts describe recorded job members only.
+descendant accounting/cleanup observation was diagnosed and made fail-closed on
+2026-12-11 (below). Job statistics still describe job members only.
 
 ### Actual compiler containment gap — 2026-10-30
 
