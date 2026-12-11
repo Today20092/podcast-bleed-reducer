@@ -1,7 +1,7 @@
 # Smart Gate visual polish and responsive motion
 
 Status: claimed
-Assignee: Orca supervised GUI track (single implementation owner)
+Assignee: Claude implement-spec 2026-12-11
 Readiness: ready-for-agent
 Type: task
 Blocked by: 90
@@ -180,3 +180,32 @@ Carry these concrete checks into this ticket/94 before final GUI acceptance.
 
 Final integration of future DSP controls remains 94 after the 114/115/116
 backend contract and real candidate are ready. Public release is not authorized.
+
+## Comments
+
+### 2026-12-11 — reassigned audit (Claude implement-spec 2026-12-11)
+
+Coordinator reassigned this stale claim. Audited each open revision item against
+`development` @ `f7284da` (`plugins/smart-gate`, `plugins/juce-gate`). None is
+proven there, and the remaining work is not agent-doable without a product decision:
+
+- Development ships Smart Gate through the JUCE VST3 window (`plugins/juce-gate`,
+  commits `41e1064`, `e4496af`). The nice-plug/egui editor this ticket targets is
+  now behind the off-by-default `experimental-host` feature.
+- The revision work lives only on unmerged `codex/smart-gate-gui-polish`
+  (`e870555`): vendored baseview 0.4.1 repaint patch, `wav_preview.rs`, redesigned
+  `editor.rs`, `ui_observation.rs`. `git diff f7284da codex/smart-gate-gui-polish`
+  touches 142 files (+22825/−1058). Merging it would bring back a second editor
+  and a vendored dependency for a window that no longer ships.
+- The goals behind the revision items are partly met in the JUCE editor, but none
+  of the evidence below exists for it: `setResizable(true, true)` with
+  760×480–1800×1100 limits; a crafted Depth/Voice/Hold/Attack/Release/Lookahead/
+  Level Bias knob set with value entry and A/B and Copy (`Tests/InteractionCheck.cpp`);
+  `startTimerHz(60)` repaint.
+  Native resize, reopen, idle pacing, a live-signal preview and an independent
+  visual review have not been checked on the JUCE window. The FabFilter CLAP
+  report exists only in the gui-polish workspace notes.
+
+Decision needed (owner/coordinator): either mark this ticket `superseded` by the
+JUCE window and move its unmet checks to 94, or approve porting the
+gui-polish branch. No agent changes were made for 117. It stays claimed and open.

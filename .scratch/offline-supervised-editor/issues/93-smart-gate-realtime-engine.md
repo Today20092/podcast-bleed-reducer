@@ -8,7 +8,7 @@ See [resumption](../../../docs/research/implement-spec-resumption-2026-10-30.md)
 93 remains claimed; 94 remains blocked; no new acceptance is claimed.
 
 Status: claimed
-Assignee: Codex (Gate realtime prototype)
+Assignee: Claude implement-spec 2026-12-11
 Readiness: ready-for-agent
 Type: task
 Blocked by: 92
@@ -201,3 +201,55 @@ No compiler, test, index, native host, resource re-poll, dependency change,
 callback/DSP edit or installed artifact action was attempted for 93. This is a
 claim/design checkpoint, not implemented or qualified gating; 94 remains blocked.
 
+
+## Comments
+
+### 2026-12-11 — reassigned audit and range-automation fix (Claude implement-spec 2026-12-11)
+
+The coordinator reassigned the stale claim. I audited each acceptance item against `development` @
+`f7284da` (`plugins/smart-gate`, `plugins/juce-gate`). The older branches
+(`codex/smart-gate-realtime-93`, `Today20092/gate93-resume`, `codex/gate-native-runtime`,
+`codex/gate-realtime-measurement`, `smart-gate-activity-blend-2`) lack most of what development now has.
+The only unmerged engine work worth noting is the overflow-recovery tests on
+`codex/gate-realtime-measurement` (`f2178f4`). Development already has its own
+overflow/reset test (`worker_result_overflow_requires_reset_and_realtime_wait_never_arms_a_fault`).
+
+Item status on development:
+
+1. Bounded worker/gain: met in source, but no sustained-deadline evidence.
+   `worker.rs` uses fixed SPSC atomic queues (32 × 256-sample records). The realtime
+   callback never waits. Only offline rendering waits, for at most 500 ms, then
+   keeps the original audio. Missing or overflowed evidence keeps the input unchanged. Tests cover
+   overflow, faults, resets and block sizes. Rust allocation checks run only
+   through the nice-plug path (`assert_process_allocs`). Nothing has checked the JUCE→FFI
+   callback for allocations or deadlines under sustained load. **Not proven.**
+2. Hysteresis: **diverges from shipped behavior.** Release commit `e4496af` set
+   `close_threshold = open_threshold` ("the gold Voice line is the decision"). ADR 0007
+   also rejects a separate tolerance control. Hold, attack, release, finite Depth,
+   bypass and readiness are present. The owner must decide whether item 2 now means
+   "single Voice line + Hold" or whether hysteresis should come back.
+3. Preserve input on bad evidence: tests cover invalid, stale, future and reset
+   evidence. **Fixed here:** with the gate closed, raising Depth toward 0 dB
+   snapped the gain in one sample (RED: `gain stepped 0 -> 1 at 1664`). The gain now rises toward the
+   new floor at the attack rate. Known limit, unchanged and documented in `gain.rs`: a detector
+   fault deliberately steps straight to unity.
+4. Latency/tail: the JUCE adapter publishes lookahead latency and keeps it while bypassed
+   (`publishLatency`, `getTailLengthSeconds`). No host has measured PDC or sample
+   alignment for the JUCE VST3. **Native/owner work.**
+5. Deterministic tests: development covered silence, quiet starts and tails, stereo and
+   block sizes. Two tests were added here:
+   `rapid_range_and_timing_automation_never_steps_the_gain` (RED→GREEN) and
+   `chattering_scores_stay_open_through_the_hold` (characterization; it passed
+   on first run). Lifecycle, state, automation and offline rendering of the shipped JUCE VST3
+   in a real host have not been run. **Native/owner work.**
+6. Memory, deadline and audio-integrity evidence and subjective listening: **owner work.**
+7. Native imports and staging: `smart-gate-vst3.yml` copies `cleanslate_smart_gate.dll`
+   and any `onnxruntime*.dll`. Nobody has inspected the DLL's imports, and DirectML is not
+   staged. The earlier audit found the DLL imports DirectML, so a clean
+   machine may silently load it from System32. **Open:** inspect the release
+   DLL's imports, then decide what to stage. This needs a release build plus a check on a clean machine.
+
+Checks: smart-gate `cargo test --lib` 49 passed (the RED run before the fix had 48 passed and 1 failed).
+`rustfmt --check` passes on the edited files. Unrelated rustfmt debt that was already on development in `engine.rs` and
+`ffi.rs` was left untouched. 93 stays **claimed**. Items 1, 2, 4, 5, 6 and 7 stay open,
+so **94 remains blocked**.

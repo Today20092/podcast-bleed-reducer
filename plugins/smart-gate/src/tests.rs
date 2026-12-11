@@ -309,7 +309,11 @@ fn editor_distinguishes_waiting_from_current_last_block_data_and_reset() {
             // A quiet score on the Voice line closes. Hold does not delay that first close.
             assert!(audio[0][0] < 0.0001);
             assert!(audio[0].last().unwrap() < &audio[0][0]);
-            assert!(audio[0].iter().all(|sample| sample.is_finite() && *sample > 0.0));
+            assert!(
+                audio[0]
+                    .iter()
+                    .all(|sample| sample.is_finite() && *sample > 0.0)
+            );
         }
     }
     draw_gate_panel(&context, &mut panel, Vec::new());
@@ -640,6 +644,81 @@ fn gate_timing_and_full_depth_follow_the_selected_controls() {
     assert_eq!(value, 1.0);
 }
 
+/// Silence evidence every 32 ms at 48 kHz; `probability(position)` picks each score.
+fn drive_policy(
+    policy: &mut gain::GainPolicy,
+    positions: std::ops::Range<u64>,
+    probability: impl Fn(u64) -> f32,
+    mut each: impl FnMut(&mut gain::GainPolicy, u64, f32),
+) {
+    use cleanslate_gate_detector::Event;
+    for position in positions {
+        if position > 0 && position % 1_536 == 0 {
+            policy.observe(Event {
+                epoch: 0,
+                end_16k: position / 3,
+                available_at: position,
+                probability: probability(position),
+            });
+        }
+        let value = policy.next_gain(position, true);
+        each(policy, position, value);
+    }
+}
+
+#[test]
+fn rapid_range_and_timing_automation_never_steps_the_gain() {
+    let mut policy = gain::GainPolicy::new(48_000).unwrap();
+    policy.set_range_db(60.0);
+    policy.set_timing(0.1, 0.0, 1.0, 1.0);
+    policy.reset(0);
+    // The fastest 1 ms ramps at 48 kHz move at most 1/48 per sample.
+    let bound = 1.0 / 48.0 + 1.0e-6;
+    let mut last = 1.0_f32;
+    drive_policy(
+        &mut policy,
+        0..48_000,
+        |_| 0.0,
+        |policy, position, value| {
+            assert!(value.is_finite() && (0.0..=1.0).contains(&value));
+            assert!(
+                (value - last).abs() <= bound,
+                "gain stepped {last} -> {value} at {position}"
+            );
+            last = value;
+            if position % 64 == 63 {
+                let block = position / 64;
+                policy.set_range_db([60.0, 0.0, 6.0, 30.0][(block % 4) as usize]);
+                let ms = [1.0, 1_000.0, 5.0][(block % 3) as usize];
+                policy.set_timing(0.1, 0.0, ms, ms);
+            }
+        },
+    );
+}
+
+#[test]
+fn chattering_scores_stay_open_through_the_hold() {
+    let mut policy = gain::GainPolicy::new(48_000).unwrap();
+    policy.set_range_db(60.0);
+    policy.set_timing(0.1, 300.0, 5.0, 250.0);
+    policy.reset(0);
+    // Speech and silence alternate every detector window, as in fast cross-talk.
+    drive_policy(
+        &mut policy,
+        0..96_000,
+        |position| {
+            if (position / 1_536) % 2 == 1 {
+                1.0
+            } else {
+                0.0
+            }
+        },
+        |_, position, value| {
+            assert_eq!(value, 1.0, "chatter attenuated at {position}");
+        },
+    );
+}
+
 #[test]
 fn range_limits_actual_gain_and_round_trips_without_arming() {
     use cleanslate_gate_detector::Event;
@@ -659,7 +738,14 @@ fn range_limits_actual_gain_and_round_trips_without_arming() {
     }
     assert!((last - 10.0_f32.powf(-3.0 / 20.0)).abs() < 0.00001);
     policy.set_range_db(0.0);
-    assert_eq!(policy.next_gain(30_720, true), 1.0);
+    // Default 5 ms attack: back to unity within 240 samples, never in one step.
+    let first = policy.next_gain(30_720, true);
+    assert!(first > last && first < 1.0);
+    let mut value = first;
+    for position in 30_721..30_960 {
+        value = policy.next_gain(position, true);
+    }
+    assert_eq!(value, 1.0);
     for value in [3.0, f32::NAN, -1.0, 7.0] {
         let mut state = PluginState {
             version: SmartGate::VERSION.into(),

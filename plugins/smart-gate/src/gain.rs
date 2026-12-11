@@ -177,7 +177,6 @@ impl GainPolicy {
         } else {
             1.0
         };
-        self.gain = self.gain.max(self.floor);
     }
 
     /// A new source/rate/reset epoch starts at original audio, not the old gain.
@@ -277,6 +276,10 @@ impl GainPolicy {
                 self.gain += (1.0 - self.gain) / self.rise_remaining as f32;
                 self.rise_remaining -= 1;
             }
+        } else if self.gain < self.floor {
+            // A shallower Depth while closed rises at the attack rate, not as a click.
+            self.rise_remaining = 0;
+            self.gain = (self.gain + 1.0 / self.attack_samples as f32).min(self.floor);
         } else {
             self.rise_remaining = 0;
             self.gain =
