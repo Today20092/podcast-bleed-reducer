@@ -43,6 +43,8 @@ mod editor_drawing {
 }
 #[path = "../../src/gain_editor.rs"]
 mod gain_editor;
+#[path = "../../src/split_take.rs"]
+mod split_take;
 #[path = "../../src/waveform.rs"]
 mod waveform;
 mod timebase {

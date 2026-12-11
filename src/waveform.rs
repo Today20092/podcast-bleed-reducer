@@ -131,15 +131,23 @@ pub struct SourceStamp {
 
 impl SourceStamp {
     pub fn read(path: &Path) -> Result<Self, RenderBlocker> {
-        let metadata = fs::metadata(path)?;
+        // A take split across files changes when any of its files does.
+        let (mut bytes, mut modified_nanos) = (0, 0);
+        for part in crate::split_take::parts(path) {
+            let metadata = fs::metadata(part)?;
+            bytes += metadata.len();
+            modified_nanos = modified_nanos.max(
+                metadata
+                    .modified()?
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+            );
+        }
         Ok(Self {
             path: path.into(),
-            bytes: metadata.len(),
-            modified_nanos: metadata
-                .modified()?
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos(),
+            bytes,
+            modified_nanos,
             channel: None,
         })
     }

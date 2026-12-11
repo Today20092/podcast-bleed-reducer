@@ -44,6 +44,8 @@ Open Speaker examples to browse saved clips with readable times. Play auditions 
 
 Import tracks and file drops also accept multichannel WAV/BWF recordings. Choose speaker channels shows the channels initially selected; deselect recorder mixes or unused inputs and edit the names before importing. Names come from iXML interleave metadata when present, with Channel N as the fallback. Each selected channel becomes an editable track backed by the original WAV, with its native sample rate, frame count and timing intact. Import does not create separate source WAVs.
 
+Recorders split a long take into files at their file-size limit, such as `261207-T001_0001.WAV` and `261207-T001_0002.WAV`. Import the first file: CleanSlate reads the following files of the take after it as one continuous recording. A file continues the take only when its name has the next four-digit number, its WAV format matches, and its BEXT timecode starts where the previous file ends. If you select every file of the take, the later files are absorbed into the first. The files stay unchanged and must stay together in their folder.
+
 Channels in one WAV are internally synchronized. Separate mono files may be included in the same project, subject to the usual physical-duration and timing checks. Missing timing between files still requires a supplied-synchronization declaration. The project accepts at most eight speaker tracks. Rename in a track header changes its saved name; Analyze again before final rendering after a rename. Export can deliver separate processed mono WAVs or one compatible multichannel WAV, preserving BEXT timing where present. See [export settings](#export-settings).
 
 ## Analysis and editing

@@ -7041,7 +7041,7 @@ impl CleanSlateApp {
                 .project
                 .as_ref()
                 .map_or_else(Vec::new, Project::source_paths);
-            let additions: Vec<_> = std::mem::take(&mut self.pending_imports)
+            let mut additions: Vec<_> = std::mem::take(&mut self.pending_imports)
                 .into_iter()
                 .filter(|path| {
                     !existing.iter().any(|old| {
@@ -7057,6 +7057,18 @@ impl CleanSlateApp {
                     })
                 })
                 .collect();
+            // A later file of a split recorder take is already read as part of its first file.
+            let continuations: Vec<_> = existing
+                .iter()
+                .chain(&additions)
+                .flat_map(|path| crate::split_take::parts(path).into_iter().skip(1))
+                .collect();
+            additions.retain(|path| {
+                !continuations.iter().any(|part| {
+                    part.to_string_lossy()
+                        .eq_ignore_ascii_case(&path.to_string_lossy())
+                })
+            });
             if !additions.is_empty() {
                 let (sender, result) = mpsc::channel();
                 let cancelled = Arc::new(AtomicBool::new(false));
