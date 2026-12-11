@@ -46,6 +46,7 @@ $receipt = [ordered]@{
     process_id=$null
     root_exit_code=$null
     remaining_process_ids=@()
+    escaped_process_ids=@()
     job_limit_flags=$null
     cleanup_verified=$true
     elapsed_seconds=0
@@ -86,6 +87,8 @@ try {
         $receipt.max_active_processes=[Math]::Max($receipt.max_active_processes,[int]$sample.ActiveProcesses)
         $receipt.minimum_available_physical_bytes=[Math]::Min([long]$receipt.minimum_available_physical_bytes,[long]$memory.AvailablePhysical)
         $receipt.minimum_available_commit_bytes=[Math]::Min([long]$receipt.minimum_available_commit_bytes,[long]$memory.AvailableCommit)
+        # A descendant outside the job is neither measured nor covered by job cleanup: fail closed and stop it.
+        if ($sample.EscapedProcessIds.Count) { $receipt.escaped_process_ids=@($sample.EscapedProcessIds); $receipt.reason='containment-escape'; break }
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { $receipt.reason='timeout'; break }
         if ($sample.ActiveProcesses -eq 0) {
             $receipt.exit_code=$task.ExitCode
