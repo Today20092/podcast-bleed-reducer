@@ -77,12 +77,13 @@ pub fn package_self_check() -> Result<(), RenderBlocker> {
         )?;
         let snapshot = crate::SupervisedRenderSnapshot::capture(&project, &analysis, &effective)?;
         let generation = crate::RenderGeneration::default();
-        crate::prepare_supervised_render(
+        crate::prepare_render(
             &project,
             &analysis,
             &effective,
             &snapshot,
             &root.join("output"),
+            crate::ExportEncoding::PreserveSource,
             &progress,
             None,
         )?

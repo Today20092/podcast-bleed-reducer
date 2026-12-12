@@ -1,27 +1,13 @@
 //! Direct native delivery of an accepted sparse envelope, with private completion.
+use super::{ExportEncoding, RenderGeneration};
 use crate::storage::AtomicOutput;
 use crate::{AnalysisRecipe, EditorAnalysisResult, EffectiveEnvelopes, Project, RenderBlocker};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
-
-#[derive(Default)]
-pub struct RenderGeneration(pub(crate) Mutex<u64>);
-impl RenderGeneration {
-    pub fn current(&self) -> u64 {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-    pub fn invalidate(&self) {
-        let mut value = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        *value = value.wrapping_add(1);
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupervisedRenderSnapshot {
@@ -110,59 +96,19 @@ impl PublishedSupervisedRender {
         Ok(())
     }
 }
-pub fn prepare_supervised_render(
-    project: &Project,
-    analysis: &EditorAnalysisResult,
-    effective: &EffectiveEnvelopes,
-    snapshot: &SupervisedRenderSnapshot,
-    destination: &Path,
-    progress: &AtomicU8,
-    cancelled: Option<&AtomicBool>,
-) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    prepare_render(
-        project,
-        analysis,
-        effective,
-        snapshot,
-        destination,
-        progress,
-        cancelled,
-        crate::ExportEncoding::PreserveSource,
-    )
-}
 
-/// Lossless f32 intermediate for final export encoding, before any integer dither.
-pub fn prepare_supervised_float_render(
+/// Render accepted envelopes to private WAVs. Exports start from `Float32`, the lossless
+/// intermediate, so integer dither is applied only once.
+#[allow(clippy::too_many_arguments)] // The full identity of one render job.
+pub fn prepare_render(
     project: &Project,
     analysis: &EditorAnalysisResult,
     effective: &EffectiveEnvelopes,
     snapshot: &SupervisedRenderSnapshot,
     destination: &Path,
+    encoding: ExportEncoding,
     progress: &AtomicU8,
     cancelled: Option<&AtomicBool>,
-) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    prepare_render(
-        project,
-        analysis,
-        effective,
-        snapshot,
-        destination,
-        progress,
-        cancelled,
-        crate::ExportEncoding::Float32,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn prepare_render(
-    project: &Project,
-    analysis: &EditorAnalysisResult,
-    effective: &EffectiveEnvelopes,
-    snapshot: &SupervisedRenderSnapshot,
-    destination: &Path,
-    progress: &AtomicU8,
-    cancelled: Option<&AtomicBool>,
-    encoding: crate::ExportEncoding,
 ) -> Result<PreparedSupervisedRender, RenderBlocker> {
     crate::storage::check_cancelled(cancelled)?;
     if SupervisedRenderSnapshot::capture(project, analysis, effective)? != *snapshot {
@@ -289,9 +235,9 @@ impl PreparedSupervisedRender {
             ));
         }
         self.output.sync_all()?;
-        let _guard = generation.0.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = generation.hold();
         crate::storage::check_cancelled(cancelled)?;
-        if *_guard != expected_generation
+        if *guard != expected_generation
             || !self.record.snapshot.matches(project)
             || Project::saved_sound_identity(project.path())? != self.record.snapshot.sound_identity
         {

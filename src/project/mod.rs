@@ -174,7 +174,7 @@ pub struct Project {
     last_render: Option<PathBuf>,
     render_sources: Vec<SourceBinding>,
     #[serde(default)]
-    render_record: Option<crate::supervised_render::RenderRecord>,
+    render_record: Option<crate::delivery::RenderRecord>,
     step: WorkflowStep,
     #[serde(default)]
     export_encoding: crate::ExportEncoding,
@@ -582,12 +582,12 @@ impl Project {
             .map_err(invalid_json)?,
         ))
     }
-    pub(crate) fn render_record(&self) -> Option<&crate::supervised_render::RenderRecord> {
+    pub(crate) fn render_record(&self) -> Option<&crate::delivery::RenderRecord> {
         self.render_record.as_ref()
     }
     pub(crate) fn install_render_record(
         &mut self,
-        record: crate::supervised_render::RenderRecord,
+        record: crate::delivery::RenderRecord,
     ) -> io::Result<()> {
         self.transaction(|next| {
             if !record.snapshot.matches(next) {

@@ -1,3 +1,4 @@
+//! Delivery encoding and layout choices, and whether a session fits them.
 use crate::{Project, RenderBlocker};
 use bwavfile::{Bext, CommonFormat, WaveFmt, WaveWriter};
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,7 @@ pub struct ExportSettings {
     pub encoding: ExportEncoding,
 }
 
-pub(crate) fn source_format(
+pub(super) fn source_format(
     source: &crate::SourceIdentity,
 ) -> Result<(WaveFmt, Option<Bext>), RenderBlocker> {
     let mut format = WaveFmt::new_pcm_mono(source.metadata.grid.sample_rate, 32);
@@ -182,7 +183,7 @@ pub(crate) fn check_riff_size(
         .checked_mul(u64::from(format.block_alignment))
         .and_then(|v| v.checked_add(v % 2))
         .and_then(|v| v.checked_add(header.get_ref().len() as u64 - 8))
-        .is_none_or(|v| v >= u64::from(u32::MAX))
+        .is_none_or(|payload| !fits_riff(payload))
     {
         return Err(RenderBlocker(
             "WAV exceeds the supported 32-bit RIFF size. Use separate WAVs or a shorter recording."
@@ -190,4 +191,25 @@ pub(crate) fn check_riff_size(
         ));
     }
     Ok(())
+}
+
+/// The 32-bit RIFF payload limit, shared by planning, staging and encoding.
+pub(super) fn fits_riff(payload: u64) -> bool {
+    payload < u64::from(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riff_limit_is_the_same_for_a_planned_and_a_measured_file() {
+        assert!(fits_riff(u64::from(u32::MAX) - 1));
+        assert!(!fits_riff(u64::from(u32::MAX)));
+        let format = WaveFmt::new_pcm_mono(48_000, 32);
+        let limit = u64::from(u32::MAX) / 4;
+        // The writer pads its header so that audio starts on a page boundary.
+        assert!(check_riff_size(limit - 16 * 1024, format, None).is_ok());
+        assert!(check_riff_size(limit, format, None).is_err());
+    }
 }

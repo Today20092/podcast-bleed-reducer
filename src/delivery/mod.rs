@@ -1,6 +1,47 @@
+//! Final render and validated WAV delivery.
+//!
+//! [`prepare_render`] writes an accepted result to private files; the export functions encode
+//! an accepted render for delivery. Both publish atomically, and only while the project,
+//! sources and [`RenderGeneration`] still match the job.
+mod render;
+mod settings;
+mod wav_encoder;
+
+pub(crate) use render::RenderRecord;
+pub use render::{
+    PreparedSupervisedRender, PublishedSupervisedRender, SupervisedRenderSnapshot, prepare_render,
+};
+pub(crate) use settings::check_riff_size;
+pub use settings::{ExportEncoding, ExportLayout, ExportSettings};
+use settings::{fits_riff, source_format};
+use wav_encoder::encode_delivery;
+
 use crate::{Project, RenderBlocker, RenderState, storage::AtomicOutput, validate};
 use serde::Deserialize;
-use std::{collections::HashSet, fs, path::Path, sync::atomic::AtomicBool};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::{Mutex, MutexGuard, atomic::AtomicBool},
+};
+
+/// Counts sound-changing edits; a render or export publishes only for the count it started from.
+#[derive(Default)]
+pub struct RenderGeneration(Mutex<u64>);
+
+impl RenderGeneration {
+    pub fn current(&self) -> u64 {
+        *self.hold()
+    }
+    pub fn invalidate(&self) {
+        let mut value = self.hold();
+        *value = value.wrapping_add(1);
+    }
+    /// Publication keeps this guard through its final commit, so no edit can slip between.
+    fn hold(&self) -> MutexGuard<'_, u64> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 #[derive(Deserialize)]
 struct Report {
@@ -18,7 +59,7 @@ pub struct PreparedExport {
     identity: String,
     files: Vec<(String, String, crate::SourceMetadata)>,
     inputs: Vec<(std::path::PathBuf, String)>,
-    layout: crate::ExportLayout,
+    layout: ExportLayout,
 }
 
 pub fn prepare_export(
@@ -27,7 +68,7 @@ pub fn prepare_export(
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedExport, RenderBlocker> {
     project.validate_sources_cancellable(cancelled)?;
-    let plan = delivery_plan(project, cancelled, crate::ExportLayout::SeparateMono)?;
+    let plan = delivery_plan(project, cancelled, ExportLayout::SeparateMono)?;
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
     let mut files = Vec::new();
@@ -37,7 +78,7 @@ pub fn prepare_export(
         if fs::metadata(&rendered)?
             .len()
             .checked_sub(8)
-            .is_none_or(|bytes| bytes >= u64::from(u32::MAX))
+            .is_none_or(|payload| !fits_riff(payload))
         {
             return Err(RenderBlocker("The private float intermediate exceeds RIFF. Export with 24-bit PCM settings or use a shorter recording.".into()));
         }
@@ -85,7 +126,7 @@ pub fn prepare_export(
         identity: project.delivery_identity()?,
         files,
         inputs,
-        layout: crate::ExportLayout::SeparateMono,
+        layout: ExportLayout::SeparateMono,
     })
 }
 
@@ -93,7 +134,7 @@ impl PreparedExport {
     pub fn publish(
         self,
         project: &Project,
-        generation: &crate::RenderGeneration,
+        generation: &RenderGeneration,
         expected: u64,
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), RenderBlocker> {
@@ -117,10 +158,7 @@ impl PreparedExport {
             }
         }
         self.output.sync_all()?;
-        let guard = generation
-            .0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let guard = generation.hold();
         if *guard != expected
             || project.path() != self.project
             || project.delivery_identity()? != self.identity
@@ -139,7 +177,7 @@ impl PreparedExport {
 pub fn prepare_export_with_settings(
     project: &Project,
     destination: &Path,
-    settings: crate::ExportSettings,
+    settings: ExportSettings,
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedExport, RenderBlocker> {
     prepare_export_in_order(
@@ -154,7 +192,7 @@ pub fn prepare_export_with_settings(
 pub fn prepare_export_in_order(
     project: &Project,
     destination: &Path,
-    settings: crate::ExportSettings,
+    settings: ExportSettings,
     source_order: &[usize],
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedExport, RenderBlocker> {
@@ -187,7 +225,7 @@ pub fn prepare_export_in_order(
         })
         .collect::<Result<Vec<_>, RenderBlocker>>()?;
     let mut files = Vec::new();
-    let groups: Vec<_> = if settings.layout == crate::ExportLayout::Multichannel {
+    let groups: Vec<_> = if settings.layout == ExportLayout::Multichannel {
         vec![(
             "session-clean.wav".to_owned(),
             plan.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
@@ -202,9 +240,9 @@ pub fn prepare_export_in_order(
     for (name, paths, index) in groups {
         crate::storage::check_cancelled(cancelled)?;
         let source = &project.sources[index];
-        let (format, bext) = crate::export_settings::source_format(source)?;
+        let (format, bext) = source_format(source)?;
         let path = output.path(&name);
-        crate::wav_delivery::encode_delivery(
+        encode_delivery(
             &paths,
             &path,
             settings.encoding.format(format),
@@ -263,7 +301,7 @@ pub fn export(
     destination: &Path,
     cancelled: Option<&AtomicBool>,
 ) -> Result<(), RenderBlocker> {
-    let generation = crate::RenderGeneration::default();
+    let generation = RenderGeneration::default();
     prepare_export(project, destination, cancelled)?.publish(
         project,
         &generation,
@@ -273,13 +311,13 @@ pub fn export(
 }
 pub fn validate_export(project: &Project) -> Result<(), RenderBlocker> {
     project.validate_sources()?;
-    delivery_plan(project, None, crate::ExportLayout::SeparateMono).map(|_| ())
+    delivery_plan(project, None, ExportLayout::SeparateMono).map(|_| ())
 }
 
 fn delivery_plan(
     project: &Project,
     cancelled: Option<&AtomicBool>,
-    layout: crate::ExportLayout,
+    layout: ExportLayout,
 ) -> Result<Vec<(String, std::path::PathBuf)>, RenderBlocker> {
     project.require_alignment()?;
     let RenderState::Current { identity } = project.render() else {
@@ -338,7 +376,7 @@ fn delivery_plan(
                 .ok_or_else(|| RenderBlocker("source has no usable file name".into()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if layout == crate::ExportLayout::SeparateMono
+    if layout == ExportLayout::SeparateMono
         && names
             .iter()
             .map(|name| name.to_lowercase())

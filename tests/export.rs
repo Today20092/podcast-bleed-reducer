@@ -142,12 +142,13 @@ fn current_project_names(dir: &Path, names: [&str; 2]) -> Project {
     let snapshot =
         rust_app::SupervisedRenderSnapshot::capture(&project, &analysis, &effective).unwrap();
     let generation = rust_app::RenderGeneration::default();
-    rust_app::prepare_supervised_render(
+    rust_app::prepare_render(
         &project,
         &analysis,
         &effective,
         &snapshot,
         &dir.join("render"),
+        rust_app::ExportEncoding::PreserveSource,
         &progress,
         None,
     )

@@ -11,14 +11,13 @@ mod audio_io;
 mod audition;
 #[cfg(feature = "desktop-ui")]
 mod button_action;
+mod delivery;
 pub mod detector_quality;
 mod editor_benchmark;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod editor_drawing;
 mod editor_workflow;
 mod effective_envelope;
-mod export;
-mod export_settings;
 #[cfg(feature = "desktop-ui")]
 mod gain_editor;
 #[cfg(feature = "desktop-ui")]
@@ -48,7 +47,6 @@ mod sound;
 mod split_take;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code, unused_imports))]
 mod storage;
-mod supervised_render;
 mod temporal_ownership;
 mod timebase;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
@@ -57,7 +55,6 @@ pub mod timeline;
 mod timeline_canvas;
 pub mod updater;
 mod vad;
-mod wav_delivery;
 pub mod waveform_cache;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod worker_lifetime;
@@ -74,6 +71,11 @@ pub use audio_io::{
     validate_cancellable, wav_channel_sources,
 };
 pub use audition::{AuditionMode, AuditionPlayback, PreparedAudio};
+pub use delivery::{
+    ExportEncoding, ExportLayout, ExportSettings, PreparedExport, PreparedSupervisedRender,
+    PublishedSupervisedRender, RenderGeneration, SupervisedRenderSnapshot, export, prepare_export,
+    prepare_export_in_order, prepare_export_with_settings, prepare_render, validate_export,
+};
 pub use editor_benchmark::*;
 pub use editor_drawing::{
     GainDrawingBucket, OverviewBand, OverviewState, OwnershipOverview, visible_automatic_buckets,
@@ -81,8 +83,6 @@ pub use editor_drawing::{
 };
 pub use editor_workflow::*;
 pub use effective_envelope::*;
-pub use export::*;
-pub use export_settings::*;
 #[cfg(feature = "desktop-ui")]
 pub use gain_editor::{GainEditorEvent, GainPointer, hit_gain_point};
 pub use ownership_model::*;
@@ -91,7 +91,6 @@ pub use project::*;
 pub use session_ownership::*;
 pub use sound::{AutomixParameters, SoundSettings};
 pub use storage::{RenderBlocker, SourceStamp};
-pub use supervised_render::*;
 pub use temporal_ownership::*;
 pub use timebase::{
     Rounding, SourceTimebase, TICKS_PER_SECOND, TimePosition, TimeRange, time_from_seconds,

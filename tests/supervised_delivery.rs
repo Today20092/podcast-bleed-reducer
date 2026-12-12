@@ -115,12 +115,13 @@ fn mixed_native_exports_and_monitored_playback_share_the_effective_time_evaluato
         let original_sound = snapshot.sound_identity.clone();
         let destination = root.join("native");
         let gate = rust_app::RenderGeneration::default();
-        rust_app::prepare_supervised_render(
+        rust_app::prepare_render(
             &project,
             &analysis,
             &effective,
             &snapshot,
             &destination,
+            rust_app::ExportEncoding::PreserveSource,
             &progress,
             None,
         )
@@ -249,25 +250,27 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
     assert!(snapshot.matches(&project));
     assert!(!old_curve_snapshot.matches(&project));
     assert!(
-        rust_app::prepare_supervised_render(
+        rust_app::prepare_render(
             &project,
             &analysis,
             &effective,
             &old_curve_snapshot,
             &root.join("obsolete-curve"),
+            rust_app::ExportEncoding::PreserveSource,
             &progress,
-            None,
+            None
         )
         .is_err()
     );
     assert!(!root.join("obsolete-curve").exists());
     let destination = root.join("accepted-render");
-    let prepared = rust_app::prepare_supervised_render(
+    let prepared = rust_app::prepare_render(
         &project,
         &analysis,
         &effective,
         &snapshot,
         &destination,
+        rust_app::ExportEncoding::PreserveSource,
         &progress,
         Some(&cancelled),
     )
@@ -313,12 +316,13 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
     }
     let obsolete_destination = root.join("obsolete-render");
     let old_generation = generation.current();
-    let prepared = rust_app::prepare_supervised_render(
+    let prepared = rust_app::prepare_render(
         &project,
         &analysis,
         &effective,
         &snapshot,
         &obsolete_destination,
+        rust_app::ExportEncoding::PreserveSource,
         &progress,
         None,
     )
@@ -335,12 +339,13 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
     let accepted_project = project.clone();
     for change in 0..3 {
         let failed_destination = root.join(format!("changed-{change}"));
-        let prepared = rust_app::prepare_supervised_render(
+        let prepared = rust_app::prepare_render(
             &project,
             &analysis,
             &effective,
             &snapshot,
             &failed_destination,
+            rust_app::ExportEncoding::PreserveSource,
             &progress,
             None,
         )
@@ -406,8 +411,15 @@ fn current_delivery_rejects_finite_rendered_payload_replacement_after_acceptance
         rust_app::SupervisedRenderSnapshot::capture(&project, &analysis, &effective).unwrap();
     let directory = root.join("render");
     let generation = rust_app::RenderGeneration::default();
-    rust_app::prepare_supervised_render(
-        &project, &analysis, &effective, &snapshot, &directory, &progress, None,
+    rust_app::prepare_render(
+        &project,
+        &analysis,
+        &effective,
+        &snapshot,
+        &directory,
+        rust_app::ExportEncoding::PreserveSource,
+        &progress,
+        None,
     )
     .unwrap()
     .publish(&project, &generation, generation.current(), None)
@@ -452,12 +464,13 @@ fn failed_acceptance_keeps_a_published_payload_that_was_modified_for_recovery() 
         rust_app::SupervisedRenderSnapshot::capture(&project, &analysis, &effective).unwrap();
     let destination = root.join("recovery");
     let generation = rust_app::RenderGeneration::default();
-    let artifact = rust_app::prepare_supervised_render(
+    let artifact = rust_app::prepare_render(
         &project,
         &analysis,
         &effective,
         &snapshot,
         &destination,
+        rust_app::ExportEncoding::PreserveSource,
         &progress,
         None,
     )

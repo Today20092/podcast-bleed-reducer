@@ -154,7 +154,7 @@ Open Export after checking the current result. The dialog lists track/channel or
 
 Multichannel output requires matching sample rates, frame counts and timing, compatible BWF metadata, and a common output encoding. For mixed source encodings, select PCM24 or float32 explicitly when preservation cannot produce a common format. Mixed native rates remain separate files; Export does not resample, trim or pad them to fit one WAV.
 
-The encoding preference is saved per project. Layout and destination are dialog choices. Integer delivery applies final dither once and preserves exact silence. Integer overload blocks export; choose float32 or deliberately correct gain instead of silently clipping. Oversized RIFF delivery is rejected. Payload estimates do not include every header byte. See [the export contract](../src/export_settings.rs) and [delivery validation](../src/export.rs) for exact limits.
+The encoding preference is saved per project. Layout and destination are dialog choices. Integer delivery applies final dither once and preserves exact silence. Integer overload blocks export; choose float32 or deliberately correct gain instead of silently clipping. Oversized RIFF delivery is rejected. Payload estimates do not include every header byte. See [the export contract](../src/delivery/settings.rs) and [delivery validation](../src/delivery/mod.rs) for exact limits.
 
 ## Historical validation and remaining checks
 

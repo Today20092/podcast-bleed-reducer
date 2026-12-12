@@ -7180,12 +7180,13 @@ impl CleanSlateApp {
         let worker_snapshot = snapshot.clone();
         if let Err(error) = crate::worker_lifetime::spawn(move || {
             let completed = (|| {
-                let private = crate::prepare_supervised_float_render(
+                let private = crate::prepare_render(
                     &project,
                     &analysis,
                     &effective,
                     &worker_snapshot,
                     &destination,
+                    crate::ExportEncoding::Float32,
                     &worker_progress,
                     Some(&worker_cancel),
                 )?;

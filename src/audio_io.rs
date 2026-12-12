@@ -316,7 +316,7 @@ pub(crate) fn render_source_encoded(
     // Private float intermediates may use the writer's automatic RF64 promotion;
     // the selected final delivery, not its larger intermediate, must fit RIFF.
     if encoding != crate::ExportEncoding::Float32 {
-        crate::export_settings::check_riff_size(
+        crate::delivery::check_riff_size(
             decoded.metadata.grid.frame_count,
             format,
             decoded.bext.as_ref(),

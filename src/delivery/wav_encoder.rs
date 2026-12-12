@@ -1,4 +1,6 @@
-use crate::{RenderBlocker, audio_io::wav_error, export_settings::check_riff_size};
+//! Accepted float renders to the chosen WAV encoding, with TPDF dither for integers.
+use super::settings::check_riff_size;
+use crate::{RenderBlocker, audio_io::wav_error};
 use bwavfile::{Bext, CommonFormat, WaveFmt, WaveWriter};
 use std::{
     path::{Path, PathBuf},
@@ -30,7 +32,7 @@ impl Quantizer {
     }
 }
 
-pub(crate) fn encode_delivery(
+pub(super) fn encode_delivery(
     inputs: &[PathBuf],
     destination: &Path,
     mut format: WaveFmt,
