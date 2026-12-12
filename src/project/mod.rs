@@ -714,13 +714,6 @@ impl Project {
         Ok(())
     }
 
-    pub fn set_ownership_enabled(&mut self, enabled: bool) -> io::Result<()> {
-        self.transaction(|next| {
-            next.ownership_enabled = enabled;
-            next.invalidate("Analysis settings changed; Analyze is required.");
-            Ok(())
-        })
-    }
     pub fn set_ownership_settings(&mut self, settings: OwnershipSettings) -> io::Result<()> {
         if !settings.examples.is_empty() {
             let stamps = self

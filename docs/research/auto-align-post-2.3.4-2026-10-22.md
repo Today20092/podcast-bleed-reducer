@@ -58,7 +58,7 @@ For ownership analysis, the useful question is how well one microphone explains 
 
 Repository discovery used the code graph and focused source inspection. These observations describe CleanSlate, not recovered Sound Radix code.
 
-- [JointFacts::prepare_blocks](../../src/joint_detector.rs) filters and decimates analysis audio to 8 kHz, chooses one coarse lag per 256 ms block and refines around it for 32 ms frames using up to 96 ms context. Its comment identifies faster microphone movement as a limitation of the one-lag scheme.
+- [JointFacts::prepare_blocks](../../src/legacy/joint_detector.rs) filters and decimates analysis audio to 8 kHz, chooses one coarse lag per 256 ms block and refines around it for 32 ms frames using up to 96 ms context. Its comment identifies faster microphone movement as a limitation of the one-lag scheme.
 - `correlation` in that module computes squared normalized correlation, accepting inverted-polarity copies as similar. Simply adding polarity-insensitive correlation would duplicate current behavior.
 - [AcousticEvidenceCache::analyze](../../src/acoustics.rs) learns directed speaker-to-other-microphone relationships from trusted solo references, with room-tone, energy and consistency checks.
 - [qualify and residual_frames](../../src/acoustic_transfer.rs) use 16 kHz analysis copies, a ±192-sample (±12 ms) lag search and a regularized two-tap transfer fit. FIR selection requires held-out improvement from disjoint trusted reference segments. The resulting residuals are features, not replacement delivered audio.

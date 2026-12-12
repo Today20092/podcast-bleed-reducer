@@ -213,9 +213,6 @@ impl ReviewWorkspace {
         self.selection = Some((start.min(end), end.max(start)));
     }
 
-    pub fn clear_selection(&mut self) {
-        self.selection = None;
-    }
     pub fn set_comparison(&mut self, comparison: Comparison) {
         self.comparison = comparison;
     }
