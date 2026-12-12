@@ -1,5 +1,6 @@
 use crate::{
     AnalysisPreview, RenderBlocker,
+    storage::SourceStamp,
     timebase::{Rounding, SourceTimebase, TICKS_PER_SECOND, TimePosition},
     timeline::{TimelineEvent, TimelineViewport},
 };
@@ -12,7 +13,6 @@ use std::{
     cell::Cell,
     fs,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
 const BASE_BUCKET: usize = 256;
@@ -118,45 +118,6 @@ struct PersistedWaveform {
     decoder_recipe: String,
     source: crate::SourceMetadata,
     waveform: WaveformCache,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SourceStamp {
-    path: PathBuf,
-    bytes: u64,
-    modified_nanos: u128,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    channel: Option<u16>,
-}
-
-impl SourceStamp {
-    pub fn read(path: &Path) -> Result<Self, RenderBlocker> {
-        // A take split across files changes when any of its files does.
-        let (mut bytes, mut modified_nanos) = (0, 0);
-        for part in crate::split_take::parts(path) {
-            let metadata = fs::metadata(part)?;
-            bytes += metadata.len();
-            modified_nanos = modified_nanos.max(
-                metadata
-                    .modified()?
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos(),
-            );
-        }
-        Ok(Self {
-            path: path.into(),
-            bytes,
-            modified_nanos,
-            channel: None,
-        })
-    }
-
-    pub(crate) fn read_source(source: &crate::AudioSource) -> Result<Self, RenderBlocker> {
-        let mut stamp = Self::read(&source.path)?;
-        stamp.channel = source.channel;
-        Ok(stamp)
-    }
 }
 
 impl WaveformCache {
@@ -318,7 +279,7 @@ pub(crate) fn save_import_cache(
         waveform: waveform.clone(),
     }) && fs::create_dir_all(&root).is_ok()
     {
-        let _ = crate::project::atomic_save(&root.join(format!("{fingerprint}.json")), &bytes);
+        let _ = crate::storage::atomic_save(&root.join(format!("{fingerprint}.json")), &bytes);
     }
 }
 
@@ -424,7 +385,7 @@ fn load_source_waveforms_in(
                 waveform: waveform.clone(),
             }) && fs::create_dir_all(cache_root).is_ok()
             {
-                let _ = crate::project::atomic_save(&cache_path, &bytes);
+                let _ = crate::storage::atomic_save(&cache_path, &bytes);
             }
             ready(index, &waveform);
             Ok(waveform)

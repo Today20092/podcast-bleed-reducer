@@ -1,5 +1,6 @@
 use crate::{
-    audio_io::{AtomicOutput, Stem},
+    audio_io::Stem,
+    storage::AtomicOutput,
     vad::{ENERGY_MARGIN_DB, SPEECH_PROBABILITY},
 };
 use serde::{Deserialize, Deserializer, Serialize};

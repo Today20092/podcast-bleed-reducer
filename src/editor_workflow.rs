@@ -1,6 +1,5 @@
 //! Explicit supervised jobs and current-result installation, independent of widgets.
 use crate::{Project, RenderBlocker, SessionOwnership};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{
@@ -431,16 +430,13 @@ impl EditorAnalysisIdentity {
             .map_err(|e| RenderBlocker(e.to_string()))?;
         Ok(Self {
             project: project.path().into(),
-            key: format!(
-                "{:x}",
-                Sha256::digest(
-                    serde_json::to_vec(&(
-                        EDITOR_ANALYSIS_RECIPE,
-                        SessionOwnership::reference_identity(project),
-                        project.supplied_alignment(),
-                    ))
-                    .map_err(|e| RenderBlocker(e.to_string()))?
-                )
+            key: crate::storage::sha256_hex(
+                serde_json::to_vec(&(
+                    EDITOR_ANALYSIS_RECIPE,
+                    SessionOwnership::reference_identity(project),
+                    project.supplied_alignment(),
+                ))
+                .map_err(|e| RenderBlocker(e.to_string()))?,
             ),
         })
     }

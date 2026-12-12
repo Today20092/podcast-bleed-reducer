@@ -3,7 +3,6 @@ use crate::{
     RenderBlocker, Rounding, SourceTimebase, TemporalOwnership, TemporalTrackState, TrackId,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -627,18 +626,15 @@ impl EffectiveEnvelopeCache {
             return Err(RenderBlocker("Automatic ownership belongs to different source audio; Analyze current recordings.".into()));
         }
         let analysis_current = ownership.analysis_matches(project);
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(
-                    EFFECTIVE_ENVELOPE_RECIPE,
-                    &ownership.cache_key,
-                    analysis_current,
-                    settings,
-                    constraints
-                ))
-                .map_err(|e| RenderBlocker(e.to_string()))?
-            )
+        let key = crate::storage::sha256_hex(
+            serde_json::to_vec(&(
+                EFFECTIVE_ENVELOPE_RECIPE,
+                &ownership.cache_key,
+                analysis_current,
+                settings,
+                constraints,
+            ))
+            .map_err(|e| RenderBlocker(e.to_string()))?,
         );
         if let Some(old) = &self.accepted
             && old.cache_key == key
@@ -649,17 +645,14 @@ impl EffectiveEnvelopeCache {
             crate::prepared_analysis::check_cancelled(cancelled)?;
             return Ok(old.clone());
         }
-        let automatic_key = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(
-                    EFFECTIVE_ENVELOPE_RECIPE,
-                    &ownership.cache_key,
-                    crate::SessionOwnership::source_identity(project),
-                    settings
-                ))
-                .map_err(|e| RenderBlocker(e.to_string()))?
-            )
+        let automatic_key = crate::storage::sha256_hex(
+            serde_json::to_vec(&(
+                EFFECTIVE_ENVELOPE_RECIPE,
+                &ownership.cache_key,
+                crate::SessionOwnership::source_identity(project),
+                settings,
+            ))
+            .map_err(|e| RenderBlocker(e.to_string()))?,
         );
         let reused_automatic = self
             .automatic

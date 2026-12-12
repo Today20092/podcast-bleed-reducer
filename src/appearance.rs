@@ -119,7 +119,7 @@ fn update_preferences<const N: usize>(
         .ok_or("Preferences need a parent directory.")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string())?;
-    crate::project::atomic_save(path, &bytes).map_err(|e| e.to_string())
+    crate::storage::atomic_save(path, &bytes).map_err(|e| e.to_string())
 }
 
 pub(crate) fn load_shortcuts(path: &Path) -> (crate::shortcuts::Shortcuts, bool, Option<String>) {

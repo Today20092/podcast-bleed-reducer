@@ -1,7 +1,6 @@
 //! Conservative offline context; probability evidence is immutable and gain-independent.
 use crate::{OWNERSHIP_FRAME_TICKS, RenderBlocker, TrackId};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::sync::{Arc, atomic::AtomicBool};
 
 pub const TEMPORAL_RECIPE: &str =
@@ -58,7 +57,7 @@ impl TemporalEvidenceGrid {
         }
         let bytes = serde_json::to_vec(&(&tracks, duration, &rows, &global_activity))
             .map_err(|e| RenderBlocker(e.to_string()))?;
-        let identity = format!("{:x}", Sha256::digest(bytes));
+        let identity = crate::storage::sha256_hex(bytes);
         Ok(Self {
             tracks,
             duration,
@@ -73,18 +72,14 @@ impl TemporalEvidenceGrid {
     }
     pub(crate) fn set_acoustic_only(&mut self, acoustic_only: bool) {
         self.acoustic_only = acoustic_only;
-        self.identity = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&self.identity, acoustic_only)).unwrap())
+        self.identity = crate::storage::sha256_hex(
+            serde_json::to_vec(&(&self.identity, acoustic_only)).unwrap(),
         );
     }
     pub(crate) fn bind_upstream_identity(&mut self, identity: &str) {
-        self.identity = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(&self.identity, crate::OWNERSHIP_FEATURE_RECIPE, identity))
-                    .unwrap()
-            )
+        self.identity = crate::storage::sha256_hex(
+            serde_json::to_vec(&(&self.identity, crate::OWNERSHIP_FEATURE_RECIPE, identity))
+                .unwrap(),
         );
     }
     pub fn evidence_at(&self, time: u64) -> Result<Vec<TemporalEvidence>, RenderBlocker> {
@@ -294,11 +289,8 @@ impl TemporalOwnershipCache {
             ));
         }
         let binding = crate::SessionOwnership::reference_identity(project);
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, &binding, settings)).unwrap()
-            )
+        let key = crate::storage::sha256_hex(
+            serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, &binding, settings)).unwrap(),
         );
         if let Some(old) = &self.accepted
             && old.cache_key == key
@@ -445,11 +437,8 @@ impl TemporalOwnershipCache {
         {
             return Err(RenderBlocker("Invalid temporal ownership settings.".into()));
         }
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, settings)).unwrap()
-            )
+        let key = crate::storage::sha256_hex(
+            serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, settings)).unwrap(),
         );
         if let Some(old) = &self.accepted
             && old.cache_key == key

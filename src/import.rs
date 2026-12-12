@@ -145,7 +145,7 @@ fn prepare(
     let preview_ms = started.elapsed().as_millis();
     let mut last = Instant::now() - Duration::from_secs(1);
     let fingerprint =
-        crate::project::fingerprint_progress(&sources[0].path, Some(cancelled), |done, total| {
+        crate::storage::fingerprint_progress(&sources[0].path, Some(cancelled), |done, total| {
             if last.elapsed() >= Duration::from_millis(100) || done == total {
                 let _ = sender.try_send(Event::Progress("Checking source identity", done, total));
                 last = Instant::now();

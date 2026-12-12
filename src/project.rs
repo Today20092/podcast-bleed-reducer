@@ -3,13 +3,10 @@ use crate::{
     SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimePosition, TimeRange,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
-    io::{self, Read, Write},
+    fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
@@ -337,7 +334,7 @@ impl Project {
         if self.deferred_save {
             return Ok(());
         }
-        atomic_save(&self.path, &bytes)
+        crate::storage::atomic_save(&self.path, &bytes)
     }
 
     fn saved_bytes(&self) -> io::Result<Vec<u8>> {
@@ -374,9 +371,8 @@ impl Project {
         for key in ["named_destination", "recovery_path", "named_snapshot"] {
             object.remove(key);
         }
-        Ok(format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&value).map_err(invalid_json)?)
+        Ok(crate::storage::sha256_hex(
+            serde_json::to_vec(&value).map_err(invalid_json)?,
         ))
     }
 
@@ -445,7 +441,7 @@ impl Project {
         snapshot.named_destination = None;
         snapshot.named_snapshot = None;
         snapshot.recovery_path = None;
-        atomic_save(&path, &snapshot.saved_bytes()?)?;
+        crate::storage::atomic_save(&path, &snapshot.saved_bytes()?)?;
         // The named file is committed: a recovery-association error must not report a failed Save.
         next.save_warning = next.save().err().map(|error| format!("The named project was saved, but local recovery could not remember its destination. Keep the named file and retry Save before relying on recovery: {error}"));
         *self = next;
@@ -879,7 +875,7 @@ impl Project {
             &self.result,
         ))
         .map_err(invalid_json)?;
-        Ok(format!("{:x}", Sha256::digest(data)))
+        Ok(crate::storage::sha256_hex(data))
     }
     pub(crate) fn saved_sound_identity(path: &Path) -> io::Result<String> {
         let project: Self = serde_json::from_slice(&fs::read(path)?).map_err(invalid_json)?;
@@ -887,17 +883,14 @@ impl Project {
         project.sound_identity()
     }
     pub(crate) fn delivery_identity(&self) -> io::Result<String> {
-        Ok(format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(
-                    self.sound_identity()?,
-                    &self.render,
-                    &self.render_record,
-                    self.export_encoding
-                ))
-                .map_err(invalid_json)?
-            )
+        Ok(crate::storage::sha256_hex(
+            serde_json::to_vec(&(
+                self.sound_identity()?,
+                &self.render,
+                &self.render_record,
+                self.export_encoding,
+            ))
+            .map_err(invalid_json)?,
         ))
     }
     pub(crate) fn saved_delivery_identity(path: &Path) -> io::Result<String> {
@@ -1056,7 +1049,7 @@ impl Project {
             if !container_hashes.contains_key(&source.path) {
                 container_hashes.insert(
                     source.path.clone(),
-                    fingerprint_cancellable(&source.path, cancelled)?,
+                    crate::storage::fingerprint_cancellable(&source.path, cancelled)?,
                 );
             }
             if !source.available
@@ -1838,66 +1831,4 @@ impl SourceIdentity {
 }
 fn invalid_json(error: serde_json::Error) -> io::Error {
     invalid(error.to_string())
-}
-pub(crate) fn fingerprint_cancellable(
-    path: &Path,
-    cancelled: Option<&std::sync::atomic::AtomicBool>,
-) -> io::Result<String> {
-    fingerprint_progress(path, cancelled, |_, _| {})
-}
-
-pub(crate) fn fingerprint_progress(
-    path: &Path,
-    cancelled: Option<&std::sync::atomic::AtomicBool>,
-    mut progress: impl FnMut(u64, u64),
-) -> io::Result<String> {
-    let mut hash = Sha256::new();
-    let mut file = crate::storage_io::SourceReader::open(path)?;
-    let total = file.len();
-    let mut completed = 0;
-    let mut buffer = [0; 65_536];
-    loop {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Source validation cancelled.",
-            ));
-        }
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-        completed += count as u64;
-        progress(completed, total);
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .ok_or_else(|| invalid("Project requires a file name."))?;
-    let staging = parent.join(format!(
-        ".{}.{}-{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staging)
-        .map_err(|e| crate::storage_io::context("create saved file", path, e))?;
-    let result = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&staging, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(staging);
-    }
-    result.map_err(|e| crate::storage_io::context("save file", path, e))
 }

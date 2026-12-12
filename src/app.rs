@@ -3944,7 +3944,7 @@ mod tests {
     fn full_multichannel_zoom_import() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-audio/261005-T001.WAV");
-        let before = crate::project::fingerprint_cancellable(&path, None).unwrap();
+        let before = crate::storage::fingerprint_cancellable(&path, None).unwrap();
         let inputs = crate::wav_channel_sources(&path).unwrap();
         assert_eq!(
             inputs
@@ -3986,7 +3986,7 @@ mod tests {
             .validate_sources()
             .unwrap();
         assert_eq!(
-            crate::project::fingerprint_cancellable(&path, None).unwrap(),
+            crate::storage::fingerprint_cancellable(&path, None).unwrap(),
             before
         );
         eprintln!(
@@ -5522,7 +5522,7 @@ pub struct CleanSlateApp {
     window_visibility_generation: u64,
     preview_parameters: AutomixParameters,
     preview: Option<AnalysisPreview>,
-    preview_sources: Vec<waveform::SourceStamp>,
+    preview_sources: Vec<crate::SourceStamp>,
     supervised_worker: crate::EditorAnalysisWorker,
     supervised_result: Option<Arc<crate::EditorAnalysisResult>>,
     effective_cache: crate::EffectiveEnvelopeCache,
@@ -5943,7 +5943,7 @@ struct PreviewProcessing {
     cancelled: Arc<AtomicBool>,
     generation: u64,
     source_generation: u64,
-    sources: Vec<waveform::SourceStamp>,
+    sources: Vec<crate::SourceStamp>,
     snapshot: crate::EditorAnalysisIdentity,
     result: Receiver<(
         Result<Arc<crate::EditorAnalysisResult>, String>,

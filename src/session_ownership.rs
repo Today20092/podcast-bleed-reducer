@@ -4,7 +4,6 @@ use crate::{
     OwnershipTrainingSettings, PreparedAnalysisAudio, Project, RenderBlocker, SpeakerId,
     SpeakerMapping, TICKS_PER_SECOND, TrackId,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -112,7 +111,7 @@ pub struct SessionOwnership {
 }
 impl SessionOwnership {
     pub(crate) fn source_identity(project: &Project) -> String {
-        hash(&serde_json::json!(
+        crate::storage::json_sha256(&serde_json::json!(
             project
                 .sources
                 .iter()
@@ -122,7 +121,7 @@ impl SessionOwnership {
     }
     /// Current trusted truth and source bindings, excluding gain or manual edits.
     pub(crate) fn reference_identity(project: &Project) -> String {
-        hash(
+        crate::storage::json_sha256(
             &serde_json::json!({"sources":project.sources.iter().map(|s|(s.track_id,s.speaker_id,&s.fingerprint,s.metadata.grid)).collect::<Vec<_>>(),"references":project.reference_labels()}),
         )
     }
@@ -285,7 +284,7 @@ impl SessionOwnershipCache {
                 .collect(),
             issues: vec![],
             readiness: crate::reference_readiness(project, audio, cancelled)?,
-            cache_key: hash(
+            cache_key: crate::storage::json_sha256(
                 &serde_json::json!({"recipe":"human-assigned-acoustic-v1","references":SessionOwnership::reference_identity(project)}),
             ),
         };
@@ -303,7 +302,7 @@ impl SessionOwnershipCache {
             .into_iter()
             .max()
             .unwrap_or(0);
-        let key = hash(
+        let key = crate::storage::json_sha256(
             &serde_json::json!({"recipe":OWNERSHIP_FEATURE_RECIPE,"model":crate::OWNERSHIP_MODEL_RECIPE,"mapping":mapping.cache_key,"acoustics":acoustics.cache_key,"settings":settings}),
         );
         if let Some(accepted) = &self.accepted
@@ -311,8 +310,8 @@ impl SessionOwnershipCache {
         {
             return Ok(accepted.clone());
         }
-        let vad_key = hash(
-            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":format!("{:x}",Sha256::digest(include_bytes!("../assets/silero_vad.onnx"))),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
+        let vad_key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
         );
         let vad = if let Some(vad) = &self.vad
             && vad.key == vad_key
@@ -508,9 +507,6 @@ impl SessionOwnershipCache {
         self.accepted = Some(result.clone());
         Ok(result)
     }
-}
-fn hash(value: &serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 type TruthFrames = BTreeMap<usize, Vec<SpeakerId>>;
 fn truth_frames(project: &Project) -> Result<(TruthFrames, BTreeSet<usize>), RenderBlocker> {

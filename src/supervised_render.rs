@@ -1,8 +1,7 @@
 //! Direct native delivery of an accepted sparse envelope, with private completion.
-use crate::audio_io::AtomicOutput;
+use crate::storage::AtomicOutput;
 use crate::{AnalysisRecipe, EditorAnalysisResult, EffectiveEnvelopes, Project, RenderBlocker};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -219,7 +218,7 @@ fn prepare_render(
         files.push(RenderedFile {
             name,
             metadata: crate::SourceMetadata::read_cancellable(&path, cancelled)?,
-            sha256: crate::project::fingerprint_cancellable(&path, cancelled)?,
+            sha256: crate::storage::fingerprint_cancellable(&path, cancelled)?,
         });
         progress.store(
             ((i + 1) * 90 / project.sources.len()) as u8,
@@ -258,7 +257,7 @@ fn prepare_render(
         record: RenderRecord {
             snapshot: snapshot.clone(),
             report: destination.join("report.json"),
-            report_sha256: format!("{:x}", Sha256::digest(report.as_bytes())),
+            report_sha256: crate::storage::sha256_hex(report.as_bytes()),
             files,
         },
     })
@@ -274,7 +273,7 @@ impl PreparedSupervisedRender {
         project.validate_sources_cancellable(cancelled)?;
         for file in &self.record.files {
             let path = self.output.path(&file.name);
-            if crate::project::fingerprint_cancellable(&path, cancelled)? != file.sha256
+            if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
                 || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
             {
                 return Err(RenderBlocker(
@@ -282,7 +281,7 @@ impl PreparedSupervisedRender {
                 ));
             }
         }
-        if crate::project::fingerprint_cancellable(&self.output.path("report.json"), cancelled)?
+        if crate::storage::fingerprint_cancellable(&self.output.path("report.json"), cancelled)?
             != self.record.report_sha256
         {
             return Err(RenderBlocker(

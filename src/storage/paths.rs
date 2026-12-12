@@ -1,5 +1,4 @@
 //! Local working storage is independent of source media and export destinations.
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -41,7 +40,7 @@ pub(crate) fn is_local_project(path: &Path) -> bool {
 
 fn new_project_in(root: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(root)
-        .map_err(|e| crate::storage_io::context("create local project storage", root, e))?;
+        .map_err(|e| super::context("create local project storage", root, e))?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let nonce = std::time::SystemTime::now()
@@ -54,11 +53,7 @@ fn new_project_in(root: &Path) -> io::Result<PathBuf> {
             Ok(()) => return Ok(directory.join("CleanSlate.cleanslate")),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
-                return Err(crate::storage_io::context(
-                    "create local project",
-                    &directory,
-                    e,
-                ));
+                return Err(super::context("create local project", &directory, e));
             }
         }
     }
@@ -66,13 +61,10 @@ fn new_project_in(root: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn working_directory(project: &Path) -> io::Result<PathBuf> {
     let project = fs::canonicalize(project)?;
-    let identity = format!(
-        "{:x}",
-        Sha256::digest(project.as_os_str().as_encoded_bytes())
-    );
+    let identity = super::sha256_hex(project.as_os_str().as_encoded_bytes());
     let directory = root()?.join("Work").join(identity);
     fs::create_dir_all(&directory)
-        .map_err(|e| crate::storage_io::context("create local working storage", &directory, e))?;
+        .map_err(|e| super::context("create local working storage", &directory, e))?;
     Ok(directory)
 }
 

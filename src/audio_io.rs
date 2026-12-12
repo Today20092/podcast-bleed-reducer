@@ -1,17 +1,14 @@
 use crate::RenderBlocker;
 use crate::SourceTimebase;
 use bwavfile::{Bext, CommonFormat, WaveFmt, WaveReader, WaveWriter};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn open_wave(
     path: &Path,
-) -> Result<WaveReader<std::io::BufReader<crate::storage_io::SourceReader>>, bwavfile::Error> {
-    WaveReader::new(std::io::BufReader::new(
-        crate::storage_io::SourceReader::open(path)?,
-    ))
+) -> Result<WaveReader<std::io::BufReader<crate::storage::SourceReader>>, bwavfile::Error> {
+    WaveReader::new(std::io::BufReader::new(crate::storage::SourceReader::open(
+        path,
+    )?))
 }
 
 pub(crate) fn wav_error(
@@ -20,113 +17,11 @@ pub(crate) fn wav_error(
     error: bwavfile::Error,
 ) -> RenderBlocker {
     match error {
-        bwavfile::Error::IOError(error) => {
-            crate::storage_io::context(operation, path, error).into()
-        }
+        bwavfile::Error::IOError(error) => crate::storage::context(operation, path, error).into(),
         error => RenderBlocker(format!(
             "Could not {operation} '{}': {error}",
             path.display()
         )),
-    }
-}
-
-pub(crate) struct AtomicOutput {
-    staging: PathBuf,
-    destination: PathBuf,
-    committed: bool,
-}
-
-impl AtomicOutput {
-    pub(crate) fn new(destination: &Path) -> Result<Self, RenderBlocker> {
-        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)
-            .map_err(|e| crate::storage_io::context("create export parent folder", parent, e))?;
-        let name = destination
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("rendered");
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let staging = loop {
-            let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = parent.join(format!(
-                ".{name}.{}.{nonce}.{sequence}.tmp",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => break path,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(crate::storage_io::context(
-                        "create temporary output folder",
-                        &path,
-                        error,
-                    )
-                    .into());
-                }
-            }
-        };
-        Ok(Self {
-            staging,
-            destination: destination.into(),
-            committed: false,
-        })
-    }
-
-    pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.staging.join(name)
-    }
-    pub(crate) fn write_report(&self, report: &str) -> Result<(), RenderBlocker> {
-        let path = self.path("report.json");
-        fs::write(&path, report)
-            .map_err(|e| crate::storage_io::context("write render report", &path, e).into())
-    }
-    pub(crate) fn sync_all(&self) -> Result<(), RenderBlocker> {
-        self.sync_with(|path| fs::OpenOptions::new().write(true).open(path)?.sync_all())
-    }
-
-    fn sync_with(
-        &self,
-        mut sync: impl FnMut(&Path) -> std::io::Result<()>,
-    ) -> Result<(), RenderBlocker> {
-        for entry in fs::read_dir(&self.staging)
-            .map_err(|e| crate::storage_io::context("inspect prepared output", &self.staging, e))?
-        {
-            let path = entry?.path();
-            sync(&path)
-                .map_err(|e| crate::storage_io::context("flush completed output", &path, e))?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn commit(mut self) -> Result<(), RenderBlocker> {
-        if self.destination.exists() {
-            // remove_dir is atomic and refuses a nonempty directory, including a
-            // destination filled by another attempt after its initial check.
-            fs::remove_dir(&self.destination).map_err(|e| {
-                crate::storage_io::context(
-                    "publish output without replacing existing files",
-                    &self.destination,
-                    e,
-                )
-            })?;
-        }
-        fs::rename(&self.staging, &self.destination).map_err(|e| {
-            crate::storage_io::context("publish completed output", &self.destination, e)
-        })?;
-        self.committed = true;
-        Ok(())
-    }
-}
-
-impl Drop for AtomicOutput {
-    fn drop(&mut self) {
-        if !self.committed {
-            let _ = fs::remove_dir_all(&self.staging);
-        }
     }
 }
 
@@ -179,18 +74,16 @@ impl AudioSource {
         &self,
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<String, std::io::Error> {
-        let fingerprint = crate::project::fingerprint_cancellable(&self.path, cancelled)?;
+        let fingerprint = crate::storage::fingerprint_cancellable(&self.path, cancelled)?;
         Ok(self.fingerprint_from_container(&fingerprint))
     }
 
     pub(crate) fn fingerprint_from_container(&self, fingerprint: &str) -> String {
-        use sha2::{Digest, Sha256};
         self.channel.map_or_else(
             || fingerprint.to_owned(),
             |channel| {
-                format!(
-                    "{:x}",
-                    Sha256::digest(format!("{fingerprint}/wav-channel-{channel}").as_bytes())
+                crate::storage::sha256_hex(
+                    format!("{fingerprint}/wav-channel-{channel}").as_bytes(),
                 )
             },
         )
@@ -211,7 +104,7 @@ impl AudioSource {
 pub fn wav_channel_sources(path: &Path) -> Result<Vec<AudioSource>, RenderBlocker> {
     use std::io::{Read, Seek};
     struct MetadataReader {
-        file: crate::storage_io::SourceReader,
+        file: crate::storage::SourceReader,
         remaining: usize,
     }
     impl Read for MetadataReader {
@@ -240,7 +133,7 @@ pub fn wav_channel_sources(path: &Path) -> Result<Vec<AudioSource>, RenderBlocke
     let mut names = vec![None; usize::from(format.channel_count)];
     let mut xml = Vec::new();
     if let Ok(mut reader) = WaveReader::new(MetadataReader {
-        file: crate::storage_io::SourceReader::open(path)?,
+        file: crate::storage::SourceReader::open(path)?,
         remaining: 1_048_576,
     }) && reader.read_ixml(&mut xml).is_ok()
         && let Ok(xml) = std::str::from_utf8(&xml)
@@ -693,6 +586,7 @@ pub(crate) fn waveform(path: &Path, bins: usize) -> Result<Vec<(f32, f32)>, Rend
 #[cfg(test)]
 mod output_failure_tests {
     use super::*;
+    use std::fs;
     #[test]
     fn native_pcm_reads_remain_buffered_with_reconnect_support() {
         let root = super::multichannel_tests::root();
@@ -708,33 +602,12 @@ mod output_failure_tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
-
-    #[test]
-    fn disk_full_during_final_flush_never_publishes_or_replaces_previous_output() {
-        let root = super::multichannel_tests::root();
-        let destination = root.join("delivery");
-        fs::create_dir(&destination).unwrap();
-        fs::write(destination.join("accepted.wav"), b"keep").unwrap();
-        let output = AtomicOutput::new(&destination).unwrap();
-        let staging = output.staging.clone();
-        fs::write(output.path("new.wav"), b"unfinished").unwrap();
-        let error = output
-            .sync_with(|_| Err(std::io::ErrorKind::StorageFull.into()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("flush completed output") && error.contains("new.wav"));
-        assert!(error.contains("Free space"));
-        drop(output);
-        assert_eq!(fs::read(destination.join("accepted.wav")).unwrap(), b"keep");
-        assert!(!destination.join("new.wav").exists());
-        assert!(!staging.exists());
-        fs::remove_dir_all(root).unwrap();
-    }
 }
 
 #[cfg(test)]
 pub(crate) mod multichannel_tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::AtomicBool;
 
     pub(crate) fn root() -> PathBuf {

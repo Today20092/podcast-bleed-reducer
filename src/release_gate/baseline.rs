@@ -1,7 +1,6 @@
 //! Frozen build receipts are pinned before comparison, never inferred from scores.
 use crate::RenderBlocker;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -129,7 +128,7 @@ pub fn verify_frozen_artifacts(
     cancel: Option<&AtomicBool>,
 ) -> Result<FrozenBuildReceipt, RenderBlocker> {
     crate::prepared_analysis::check_cancelled(cancel)?;
-    if format!("{:x}", Sha256::digest(bytes)) != expected_sha256 {
+    if crate::storage::sha256_hex(bytes) != expected_sha256 {
         return Err(RenderBlocker(
             "Frozen baseline receipt checksum changed.".into(),
         ));
@@ -155,7 +154,7 @@ pub fn verify_frozen_artifacts(
     for artifact in &receipt.artifacts {
         if !names.insert(artifact.name.to_lowercase())
             || artifact.path.file_name().and_then(|s| s.to_str()) != Some(&artifact.name)
-            || crate::project::fingerprint_cancellable(&artifact.path, cancel)? != artifact.sha256
+            || crate::storage::fingerprint_cancellable(&artifact.path, cancel)? != artifact.sha256
         {
             return Err(RenderBlocker(
                 "Frozen baseline artifact identity or bytes changed.".into(),
@@ -186,9 +185,9 @@ impl FrozenBuildReceipt {
         };
         if git(&["rev-parse", "HEAD"])? != FROZEN_BASELINE_COMMIT
             || !git(&["status", "--porcelain"])?.is_empty()
-            || crate::project::fingerprint_cancellable(&self.checkout.join("Cargo.lock"), cancel)?
+            || crate::storage::fingerprint_cancellable(&self.checkout.join("Cargo.lock"), cancel)?
                 != self.lock_sha256
-            || crate::project::fingerprint_cancellable(
+            || crate::storage::fingerprint_cancellable(
                 &self.checkout.join("assets/silero_vad.onnx"),
                 cancel,
             )? != self.silero_model_sha256

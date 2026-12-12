@@ -3,8 +3,8 @@ use crate::{
     AnalysisPreview, AutomixParameters, OwnershipSettings, Protection, Region, RenderBlocker,
     engine::{gain_envelope, validate_source_metadata},
     joint_detector::JointFacts,
+    storage::SourceStamp,
     vad,
-    waveform::SourceStamp,
 };
 use std::{
     path::PathBuf,

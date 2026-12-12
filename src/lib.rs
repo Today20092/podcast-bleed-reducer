@@ -48,11 +48,11 @@ mod review;
 mod session_ownership;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod shortcuts;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod sound;
 mod split_take;
-#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code, unused_imports))]
 mod storage;
-mod storage_io;
 pub use sound::SoundSettings;
 mod supervised_render;
 mod temporal_ownership;
@@ -99,9 +99,9 @@ pub use references::{
 };
 pub use review::*;
 pub use session_ownership::*;
+pub use storage::SourceStamp;
 pub use supervised_render::*;
 pub use temporal_ownership::*;
 pub use timebase::{
     Rounding, SourceTimebase, TICKS_PER_SECOND, TimePosition, TimeRange, time_from_seconds,
 };
-pub use waveform::SourceStamp;

@@ -3,7 +3,6 @@ use crate::joint_detector::JointFacts;
 use crate::{
     PreparedAnalysisAudio, Project, RenderBlocker, TICKS_PER_SECOND, TimePosition, TrackId,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
@@ -178,7 +177,7 @@ impl AcousticEvidenceCache {
         crate::prepared_analysis::check_cancelled(cancelled)?;
         project.require_alignment()?;
         for copy in audio {
-            if crate::project::fingerprint_cancellable(copy.path(), cancelled)?
+            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
                 != copy.audio_sha256()
             {
                 return Err(RenderBlocker("Analysis payload changed; regenerate current analysis copies before acoustic fitting.".into()));
@@ -192,8 +191,8 @@ impl AcousticEvidenceCache {
                 readiness.issues.join("; ")
             )));
         }
-        let key = hash(
-            serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
+        let key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
         );
         let fixed = if let Some(fixed) = &self.fixed
             && fixed.key == key
@@ -218,8 +217,8 @@ impl AcousticEvidenceCache {
                     .unwrap_or(0),
             })
         };
-        let derived_key = hash(
-            serde_json::json!({"fixed":fixed.key,"labels":project.reference_labels(),"speakers":project.sources.iter().map(|source|(source.track_id,source.speaker_id)).collect::<Vec<_>>() }),
+        let derived_key = crate::storage::json_sha256(
+            &serde_json::json!({"fixed":fixed.key,"labels":project.reference_labels(),"speakers":project.sources.iter().map(|source|(source.track_id,source.speaker_id)).collect::<Vec<_>>() }),
         );
         if let Some(derived) = &self.derived
             && derived.cache_key == derived_key
@@ -383,7 +382,7 @@ impl AcousticEvidenceCache {
             })
             .collect();
         for copy in audio {
-            if crate::project::fingerprint_cancellable(copy.path(), cancelled)?
+            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
                 != copy.audio_sha256()
             {
                 return Err(RenderBlocker(
@@ -420,7 +419,4 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 }
 fn db(power: f32) -> f32 {
     10.0 * power.max(1e-12).log10()
-}
-fn hash(value: serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }

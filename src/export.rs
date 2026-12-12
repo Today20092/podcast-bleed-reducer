@@ -1,4 +1,4 @@
-use crate::{Project, RenderBlocker, RenderState, audio_io::AtomicOutput, validate};
+use crate::{Project, RenderBlocker, RenderState, storage::AtomicOutput, validate};
 use serde::Deserialize;
 use std::{collections::HashSet, fs, path::Path, sync::atomic::AtomicBool};
 
@@ -41,17 +41,17 @@ pub fn prepare_export(
         {
             return Err(RenderBlocker("The private float intermediate exceeds RIFF. Export with 24-bit PCM settings or use a shorter recording.".into()));
         }
-        let hash = crate::project::fingerprint_cancellable(&rendered, cancelled)?;
+        let hash = crate::storage::fingerprint_cancellable(&rendered, cancelled)?;
         let metadata = crate::SourceMetadata::read_cancellable(&rendered, cancelled)?;
         {
             use std::io::{Read, Write};
-            let mut input = crate::storage_io::SourceReader::open(&rendered)?;
+            let mut input = crate::storage::SourceReader::open(&rendered)?;
             let mut destination = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(output.path(&name))
                 .map_err(|e| {
-                    crate::storage_io::context("create exported WAV", &output.path(&name), e)
+                    crate::storage::context("create exported WAV", &output.path(&name), e)
                 })?;
             let mut block = [0; 65_536];
             loop {
@@ -61,14 +61,14 @@ pub fn prepare_export(
                     break;
                 }
                 destination.write_all(&block[..count]).map_err(|e| {
-                    crate::storage_io::context("write exported WAV", &output.path(&name), e)
+                    crate::storage::context("write exported WAV", &output.path(&name), e)
                 })?;
             }
             destination.sync_all().map_err(|e| {
-                crate::storage_io::context("flush exported WAV", &output.path(&name), e)
+                crate::storage::context("flush exported WAV", &output.path(&name), e)
             })?;
         }
-        if crate::project::fingerprint_cancellable(&output.path(&name), cancelled)? != hash
+        if crate::storage::fingerprint_cancellable(&output.path(&name), cancelled)? != hash
             || crate::SourceMetadata::read_cancellable(&output.path(&name), cancelled)? != metadata
         {
             return Err(RenderBlocker(
@@ -100,14 +100,14 @@ impl PreparedExport {
         project.validate_sources_cancellable(cancelled)?;
         delivery_plan(project, cancelled, self.layout)?;
         for (rendered, hash) in &self.inputs {
-            if crate::project::fingerprint_cancellable(rendered, cancelled)? != *hash {
+            if crate::storage::fingerprint_cancellable(rendered, cancelled)? != *hash {
                 return Err(RenderBlocker(
                     "Accepted rendered audio changed during delivery.".into(),
                 ));
             }
         }
         for (name, hash, metadata) in &self.files {
-            if crate::project::fingerprint_cancellable(&self.output.path(name), cancelled)? != *hash
+            if crate::storage::fingerprint_cancellable(&self.output.path(name), cancelled)? != *hash
                 || crate::SourceMetadata::read_cancellable(&self.output.path(name), cancelled)?
                     != *metadata
             {
@@ -182,7 +182,7 @@ pub fn prepare_export_in_order(
         .map(|(_, path)| {
             Ok((
                 path.clone(),
-                crate::project::fingerprint_cancellable(path, cancelled)?,
+                crate::storage::fingerprint_cancellable(path, cancelled)?,
             ))
         })
         .collect::<Result<Vec<_>, RenderBlocker>>()?;
@@ -223,10 +223,10 @@ pub fn prepare_export_in_order(
             .write(true)
             .open(&path)
             .and_then(|f| f.sync_all())
-            .map_err(|e| crate::storage_io::context("flush exported WAV", &path, e))?;
+            .map_err(|e| crate::storage::context("flush exported WAV", &path, e))?;
         files.push((
             name,
-            crate::project::fingerprint_cancellable(&path, cancelled)?,
+            crate::storage::fingerprint_cancellable(&path, cancelled)?,
             metadata,
         ));
     }
@@ -244,10 +244,10 @@ pub fn prepare_export_in_order(
 fn check_destination(destination: &Path) -> Result<(), RenderBlocker> {
     if destination.exists()
         && fs::read_dir(destination)
-            .map_err(|e| crate::storage_io::context("inspect export folder", destination, e))?
+            .map_err(|e| crate::storage::context("inspect export folder", destination, e))?
             .next()
             .transpose()
-            .map_err(|e| crate::storage_io::context("inspect export folder", destination, e))?
+            .map_err(|e| crate::storage::context("inspect export folder", destination, e))?
             .is_some()
     {
         return Err(RenderBlocker(format!(
@@ -293,7 +293,7 @@ fn delivery_plan(
     {
         if record.report != *identity
             || !record.snapshot.matches(project)
-            || crate::project::fingerprint_cancellable(identity, cancelled)? != record.report_sha256
+            || crate::storage::fingerprint_cancellable(identity, cancelled)? != record.report_sha256
             || record
                 .files
                 .iter()
@@ -307,7 +307,7 @@ fn delivery_plan(
         let directory = identity.parent().unwrap_or(Path::new("."));
         for file in &record.files {
             let path = directory.join(&file.name);
-            if crate::project::fingerprint_cancellable(&path, cancelled)? != file.sha256
+            if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
                 || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
             {
                 return Err(RenderBlocker(

@@ -1,5 +1,5 @@
 //! Source-bound human examples used by joint microphone ownership.
-use crate::{RenderBlocker, waveform::SourceStamp};
+use crate::{RenderBlocker, storage::SourceStamp};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

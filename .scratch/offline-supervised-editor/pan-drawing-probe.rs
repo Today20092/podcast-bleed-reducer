@@ -71,13 +71,10 @@ impl AudioSource {
         unreachable!("synthetic probe never fingerprints audio")
     }
 }
-mod project {
-    pub fn fingerprint_cancellable(
-        _: &std::path::Path,
-        _: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Result<String, crate::RenderBlocker> {
-        unreachable!("probe never loads files")
-    }
+#[path = "../../src/storage/source_stamp.rs"]
+mod source_stamp;
+mod storage {
+    pub(crate) use crate::source_stamp::SourceStamp;
     pub fn atomic_save(_: &std::path::Path, _: &[u8]) -> Result<(), crate::RenderBlocker> {
         unreachable!("probe never saves files")
     }

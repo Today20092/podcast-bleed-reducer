@@ -140,7 +140,7 @@ impl Presets {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        crate::project::atomic_save(path, &serde_json::to_vec_pretty(self).map_err(invalid)?)
+        crate::storage::atomic_save(path, &serde_json::to_vec_pretty(self).map_err(invalid)?)
     }
     pub(crate) fn names(&self) -> Vec<String> {
         FACTORIES

@@ -1,7 +1,6 @@
 //! Frozen held-out truth is read by evaluation, never by analysis or training.
 use crate::{Project, RenderBlocker, SourceTimebase, TimeRange, TrackId};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::atomic::AtomicBool};
 
 /// Score the same completed analysis used by the editor without installing a project result.
@@ -458,7 +457,7 @@ pub fn run_frozen_comparison(
         super::verify_frozen_artifacts(&receipt_bytes, &selection.receipt_sha256, cancel)?;
     receipt.verify_checkout(cancel)?;
     let settings = std::fs::read(&selection.development_settings)?;
-    if format!("{:x}", Sha256::digest(&settings)) != selection.development_settings_sha256 {
+    if crate::storage::sha256_hex(&settings) != selection.development_settings_sha256 {
         return Err(RenderBlocker("Frozen development settings changed.".into()));
     }
     super::validate_frozen_development_settings(
@@ -549,7 +548,7 @@ pub fn run_frozen_comparison(
         manifest_sha256: manifest.digest().into(),
         variant: selection.variant.clone(),
         receipt_sha256: selection.receipt_sha256.clone(),
-        raw_report_sha256: format!("{:x}", Sha256::digest(&raw)),
+        raw_report_sha256: crate::storage::sha256_hex(&raw),
         raw_report_path: raw_path,
         grid,
         preservation_samples: 0,
@@ -625,7 +624,7 @@ pub fn run_frozen_comparison(
         cancel,
     )?
     .verify_checkout(cancel)?;
-    if crate::project::fingerprint_cancellable(&selection.development_settings, cancel)?
+    if crate::storage::fingerprint_cancellable(&selection.development_settings, cancel)?
         != selection.development_settings_sha256
     {
         return Err(RenderBlocker(
@@ -652,7 +651,7 @@ impl FrozenEvaluationManifest {
     pub fn sound_identity(project: &Project) -> Result<String, RenderBlocker> {
         let bytes = serde_json::to_vec(&(project.parameters(), project.gain_constraints()))
             .map_err(|e| RenderBlocker(e.to_string()))?;
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        Ok(crate::storage::sha256_hex(bytes))
     }
     pub fn reference_identity(project: &Project) -> String {
         crate::SessionOwnership::reference_identity(project)
@@ -675,7 +674,7 @@ impl FrozenEvaluationManifest {
         }
         if let Some(engine) = &input.engine_sha256
             && (!sha256_string(engine)
-                || crate::project::fingerprint_cancellable(&std::env::current_exe()?, cancelled)?
+                || crate::storage::fingerprint_cancellable(&std::env::current_exe()?, cancelled)?
                     != *engine)
         {
             return Err(RenderBlocker(
@@ -814,9 +813,8 @@ impl FrozenEvaluationManifest {
         for source in &project.sources {
             native_intervals(&normalized, source.track_id, source.metadata.grid)?;
         }
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&input).map_err(|e| RenderBlocker(e.to_string()))?)
+        let digest = crate::storage::sha256_hex(
+            serde_json::to_vec(&input).map_err(|e| RenderBlocker(e.to_string()))?,
         );
         Ok(Self {
             input,

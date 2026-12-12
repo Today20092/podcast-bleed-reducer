@@ -48,7 +48,7 @@ pub(super) fn hash_file(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 pub(super) fn hash_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::storage::sha256_hex(bytes)
 }
 pub(super) fn regular(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)

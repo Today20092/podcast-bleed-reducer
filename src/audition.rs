@@ -2,8 +2,8 @@
 use crate::prepared_analysis::source_stamps;
 use crate::{
     GainEnvelope, RenderBlocker,
+    storage::SourceStamp,
     timebase::{Rounding, SourceTimebase, TimePosition, TimeRange},
-    waveform::SourceStamp,
 };
 use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
 use std::{
