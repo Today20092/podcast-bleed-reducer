@@ -424,4 +424,17 @@ mod tests {
         assert_eq!(parameters.close_ms, 75.0);
         assert_eq!(parameters.minimum_gap_ms, 768.0);
     }
+
+    #[test]
+    fn retired_detector_controls_survive_a_round_trip() {
+        let legacy: AutomixParameters =
+            serde_json::from_str(r#"{"speech_sensitivity":0.6,"speech_padding_ms":300.0}"#)
+                .unwrap();
+        assert_eq!(legacy.speech_padding_ms, 300.0);
+        let saved = serde_json::to_string(&legacy).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AutomixParameters>(&saved).unwrap(),
+            legacy
+        );
+    }
 }

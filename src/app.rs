@@ -1,8 +1,10 @@
 use crate::{
-    AutomixParameters, Project, RenderState, SpeakerId, TimeRange,
-    analysis_session::{AnalysisSession, AnalysisUpdate, CurrentAnalysis},
+    AutomixParameters, Project, SpeakerId, TimeRange,
+    analysis_session::{AnalysisSession, AnalysisUpdate},
     appearance::{self, Appearance, colors},
-    audition::{AuditionMode, AuditionPreparation, LiveAudition},
+    audition::AuditionMode,
+    audition_session::{AuditionSession, Playback},
+    export_session::{Delivery, ExportDialog, ExportSession},
     gui_controls::button,
     gui_icons::ToolbarIcon,
     import_session::{ImportSession, ImportUpdate, SourceRequest},
@@ -24,15 +26,13 @@ mod button {
     pub use iced::widget::button::*;
 }
 mod presets;
-mod project_files;
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc::{self, Receiver},
+        atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -139,12 +139,6 @@ fn sound_button(theme: &Theme, status: button::Status) -> button::Style {
         style.background = Some(colors(theme).surface.into());
     }
     style
-}
-
-// Match the detector's rounding of 1536-sample frames at 48 kHz.
-#[cfg(test)]
-fn effective_padding_ms(value: f32) -> f32 {
-    (value / 32.0).round() * 32.0
 }
 
 fn dialog_start_directory() -> PathBuf {
@@ -352,14 +346,14 @@ mod tests {
         };
         let saved = serde_json::to_value(&app.project).unwrap();
         crate::worker_lifetime::fail_next_spawn();
-        app.start_processing();
-        assert!(app.processing.is_none());
+        app.prepare_render(None);
+        assert!(!app.export.is_rendering());
         assert!(app.messages[0].contains("start WAV preparation"));
         assert_eq!(serde_json::to_value(&app.project).unwrap(), saved);
-        app.start_processing();
+        app.prepare_render(None);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.processing.is_some() {
-            app.poll_processing();
+        while app.export.is_busy() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -367,14 +361,14 @@ mod tests {
         let rendered = serde_json::to_value(&app.project).unwrap();
         let destination = root.join("retry-delivery");
         crate::worker_lifetime::fail_next_spawn();
-        app.export_to(destination.clone());
-        assert!(app.exporting.is_none());
+        app.deliver((destination.clone(), crate::ExportSettings::default()));
+        assert!(!app.export.is_saving());
         assert!(app.messages[0].contains("start WAV saving"));
         assert!(!destination.exists());
         assert_eq!(serde_json::to_value(&app.project).unwrap(), rendered);
-        app.export_to(destination.clone());
-        while app.exporting.is_some() {
-            app.poll_exporting();
+        app.deliver((destination.clone(), crate::ExportSettings::default()));
+        while app.export.is_saving() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -407,11 +401,11 @@ mod tests {
         let project = serde_json::to_value(&app.project).unwrap();
         app.timeline.set_selection(Some((10, 20)));
         app.timeline.seek(15);
-        app.solo_tracks = 3;
+        app.audition.solo = 3;
         app.gain_tool = true;
-        app.audition_mode = super::AuditionMode::Processed;
+        app.audition.mode = super::AuditionMode::Processed;
         let selection = app.timeline.selection();
-        let render = app.render_generation.current();
+        let render = app.export.generation().current();
         let generations = app.analysis.generations();
         let parameters = app.preview_parameters;
         let drawing = app.drawing_revision;
@@ -423,10 +417,10 @@ mod tests {
         assert_eq!(app.timeline.selection(), selection);
         assert_eq!(serde_json::to_value(&app.project).unwrap(), project);
         assert_eq!(app.timeline.playhead(), 15);
-        assert_eq!(app.solo_tracks, 3);
+        assert_eq!(app.audition.solo, 3);
         assert!(app.gain_tool);
-        assert_eq!(app.audition_mode, super::AuditionMode::Processed);
-        assert_eq!(app.render_generation.current(), render);
+        assert_eq!(app.audition.mode, super::AuditionMode::Processed);
+        assert_eq!(app.export.generation().current(), render);
         assert_eq!(app.analysis.generations(), generations);
         assert_eq!(app.preview_parameters, parameters);
         assert_ne!(app.drawing_revision, drawing);
@@ -456,7 +450,7 @@ mod tests {
         let _ = app.update(Message::AnalyzeReferences);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while app.analysis.running().is_some() {
-            app.poll_processing();
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -816,17 +810,17 @@ mod tests {
             preview_parameters: project.parameters(),
             analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
             project: Some(project),
-            solo_tracks: 1,
             ..Default::default()
         };
+        app.audition.solo = 1;
         assert!(app.can_prepare_export());
         assert!(!app.analysis_is_next_action());
         let _ = app.update(super::Message::Export);
         assert_eq!(
-            app.export_dialog.as_ref().unwrap().settings.encoding,
+            app.export.dialog.as_ref().unwrap().settings.encoding,
             crate::ExportEncoding::Pcm24
         );
-        assert!(app.export_dialog.as_ref().unwrap().destination.is_none());
+        assert!(app.export.dialog.as_ref().unwrap().destination.is_none());
         let _ = app.update(super::Message::Attenuation(-12.0));
         assert_eq!(
             app.preview_parameters.attenuation_db,
@@ -834,7 +828,7 @@ mod tests {
         );
         let _ = app.view();
         let _ = app.update(super::Message::CancelExportDialog);
-        assert!(app.processing.is_none() && app.exporting.is_none());
+        assert!(!app.export.is_busy());
         let _ = app.update(super::Message::Export);
         let _ = app.update(super::Message::ExportLayout(
             crate::ExportLayout::Multichannel,
@@ -842,13 +836,12 @@ mod tests {
         let _ = app.update(super::Message::ExportEncoding(
             crate::ExportEncoding::Float32,
         ));
-        app.export_dialog.as_mut().unwrap().destination = Some(root.join("delivery"));
+        app.export.dialog.as_mut().unwrap().destination = Some(root.join("delivery"));
         let _ = app.update(super::Message::SubmitExport);
-        assert!(app.export_dialog.is_none());
+        assert!(app.export.dialog.is_none());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.processing.is_some() || app.exporting.is_some() {
-            app.poll_processing();
-            app.poll_exporting();
+        while app.export.is_busy() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -875,16 +868,16 @@ mod tests {
             "Solo must not remove other delivered channels"
         );
         let _ = app.update(super::Message::Export);
-        assert!(app.export_dialog.as_ref().unwrap().destination.is_none());
+        assert!(app.export.dialog.as_ref().unwrap().destination.is_none());
         assert_eq!(
-            app.export_dialog.as_ref().unwrap().settings.encoding,
+            app.export.dialog.as_ref().unwrap().settings.encoding,
             crate::ExportEncoding::Float32
         );
         let _ = app.update(super::Message::KeyPressed(
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
             iced::keyboard::Modifiers::default(),
         ));
-        assert!(app.export_dialog.is_none());
+        assert!(app.export.dialog.is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -951,13 +944,12 @@ mod tests {
         let blocked = destination.join("blocked");
         std::fs::write(&blocked, b"retain existing file").unwrap();
         app.export_current();
-        app.export_dialog.as_mut().unwrap().destination = Some(blocked.join("delivery"));
+        app.export.dialog.as_mut().unwrap().destination = Some(blocked.join("delivery"));
         app.submit_export();
         let finish = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while app.processing.is_some() || app.exporting.is_some() {
-                app.poll_processing();
-                app.poll_exporting();
+            while app.export.is_busy() {
+                app.poll_export();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
@@ -980,7 +972,7 @@ mod tests {
         assert_eq!(std::fs::read(&blocked).unwrap(), b"retain existing file");
         app.export_current();
         let delivery = super::available_export_path(&destination);
-        app.export_dialog.as_mut().unwrap().destination = Some(delivery.clone());
+        app.export.dialog.as_mut().unwrap().destination = Some(delivery.clone());
         app.submit_export();
         finish(&mut app);
         assert!(
@@ -1041,8 +1033,8 @@ mod tests {
         app.selected_example = Some(1);
         app.reference_menu = Some((0, iced::Point::ORIGIN));
         app.gain_tool = true;
-        app.solo_tracks = 1;
-        app.audition_range = Some((0, crate::TICKS_PER_SECOND));
+        app.audition.solo = 1;
+        app.audition.wait_for(Some((0, crate::TICKS_PER_SECOND)));
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![source.clone()],
             envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)],
@@ -1051,7 +1043,7 @@ mod tests {
         });
         let project_bytes = std::fs::read(&old_path).unwrap();
         let source_bytes = std::fs::read(&source).unwrap();
-        let old_render_generation = app.render_generation.clone();
+        let old_render_generation = app.export.generation();
         let cancelled = app.analysis.stall();
 
         app.reset_project(false);
@@ -1062,14 +1054,14 @@ mod tests {
         assert!(cancelled.load(super::Ordering::Relaxed));
         assert!(!std::sync::Arc::ptr_eq(
             &old_render_generation,
-            &app.render_generation
+            &app.export.generation()
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
         assert!(app.analysis.preview.is_none());
         assert!(app.analysis.result.is_none() && app.analysis.effective.is_none());
         assert!(!app.analysis.is_busy());
-        assert!(app.audition.is_none() && app.audition_range.is_none());
-        assert!(!app.audition_preparation.is_busy());
+        assert!(!app.audition.is_playing() && app.audition.waiting().is_none());
+        assert!(!app.audition.is_preparing());
         assert_eq!(app.timeline.playhead(), 0);
         assert!(app.timeline.selection().is_none());
         assert!(app.track_name_draft.is_none() && app.selected_example.is_none());
@@ -1077,7 +1069,7 @@ mod tests {
         assert!(app.reference_speakers.is_empty() && app.gain_drag.is_none());
         assert!(app.gain_constraints.manual_edits.is_empty());
         assert!(app.gain_constraints.protections.is_empty());
-        assert!(!app.gain_tool && app.solo_tracks == 0);
+        assert!(!app.gain_tool && app.audition.solo == 0);
         assert!(!app.imports.is_busy());
         let _ = app.update(super::Message::UndoGain);
         let _ = app.update(super::Message::UndoReferences);
@@ -1110,17 +1102,12 @@ mod tests {
         assert!(app.can_start_new_project());
         app.reset_project(true);
         assert!(!app.imports.is_busy());
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (_sender, result) = super::mpsc::channel();
-        app.exporting = Some(super::ExportProcessing {
-            cancelled: cancelled.clone(),
-            result,
-        });
+        let cancelled = app.export.stall();
         assert!(!app.can_start_new_project());
         app.reset_project(true);
-        assert!(app.exporting.is_some());
+        assert!(app.export.is_saving());
         assert!(!cancelled.load(super::Ordering::Relaxed));
-        app.exporting = None;
+        app.export.abandon();
         assert!(app.can_start_new_project());
         let _ = app.update(super::Message::NewProject);
         assert!(app.project.is_none());
@@ -1145,7 +1132,7 @@ mod tests {
             iced::keyboard::Key::Character("3".into()),
             iced::keyboard::Modifiers::default(),
         ));
-        assert_eq!(app.audition_mode, super::AuditionMode::Original);
+        assert_eq!(app.audition.mode, super::AuditionMode::Original);
         let _ = app.update(Message::KeyPressed(
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
             iced::keyboard::Modifiers::default(),
@@ -1475,7 +1462,7 @@ mod tests {
         };
         for (track, expected) in [(0, 1), (2, 5), (0, 4), (usize::MAX, 4), (2, 0)] {
             let _ = app.update(Message::SoloTrack(track));
-            assert_eq!(app.solo_tracks, expected);
+            assert_eq!(app.audition.solo, expected);
         }
         assert_eq!(
             app.project.as_ref().unwrap().gain_constraints(),
@@ -1684,7 +1671,7 @@ mod tests {
         ));
         assert!(!app.shortcuts_open);
         app.import_dialog = false;
-        app.export_dialog = Some(super::ExportDialog {
+        app.export.dialog = Some(crate::export_session::ExportDialog {
             settings: crate::ExportSettings::default(),
             destination: None,
         });
@@ -1693,7 +1680,7 @@ mod tests {
             Modifiers::CTRL,
         ));
         assert!(!app.shortcuts_open);
-        app.export_dialog = None;
+        app.export.dialog = None;
         app.reference_menu = Some((0, iced::Point::ORIGIN));
         app.timeline.set_selection(Some((1, 2)));
         let _ = app.update(Message::KeyPressed(
@@ -1793,7 +1780,7 @@ mod tests {
         assert!(!app.project.as_ref().unwrap().manual_gain_edits().is_empty());
         app.selection_track = Some(0);
         app.selected_example = Some(77);
-        app.audition_range = Some((2, 3));
+        app.audition.wait_for(Some((2, 3)));
         app.playback_scroll = crate::timeline::PlaybackScroll::Locked;
         let saved = std::fs::read(app.project.as_ref().unwrap().path()).unwrap();
         let _ = app.update(Message::KeyPressed(
@@ -1903,12 +1890,12 @@ mod tests {
         assert_eq!(app.selected_example, Some(77));
         assert_eq!(app.selection_track, Some(0));
         assert_eq!(app.timeline.playhead(), 8 * crate::TICKS_PER_SECOND);
-        assert_eq!(app.audition_range, Some((2, 3)));
+        assert_eq!(app.audition.waiting(), Some((2, 3)));
         assert_eq!(
             std::fs::read(app.project.as_ref().unwrap().path()).unwrap(),
             saved
         );
-        app.audition_range = None;
+        app.audition.wait_for(None);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1929,7 +1916,7 @@ mod tests {
         assert_eq!(app.imports.pending().len(), 1);
         assert_eq!(app.drawing_revision, 0);
         assert_eq!(app.timeline.playhead(), 0);
-        assert!(app.audition.is_none());
+        assert!(!app.audition.is_playing());
 
         app.imports.cancel_queue();
         let _ = app.update(super::Message::Timeline(
@@ -2054,7 +2041,7 @@ mod tests {
         let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let mut shapes = vec![];
-        let audio_mode = app.audition_mode;
+        let audio_mode = app.audition.mode;
         let parameters = app.preview_parameters;
         for mode in [
             WaveformDisplay::Original,
@@ -2073,7 +2060,7 @@ mod tests {
             );
             assert_eq!(format!("{cached:?}"), format!("{fresh:?}"));
             shapes.push(format!("{cached:?}"));
-            assert_eq!(app.audition_mode, audio_mode);
+            assert_eq!(app.audition.mode, audio_mode);
             assert_eq!(app.preview_parameters, parameters);
         }
         assert_ne!(shapes[0], shapes[1]);
@@ -2355,7 +2342,7 @@ mod tests {
         assert!(app.imports.loading().is_none());
         assert!(app.project.is_none());
         assert!(!app.messages.is_empty());
-        assert!(app.processing.is_none());
+        assert!(!app.export.is_rendering());
         assert!(!missing.exists());
     }
 
@@ -2378,15 +2365,15 @@ mod tests {
             ..Default::default()
         };
         app.install_waveforms(waveforms);
-        assert!(app.audition_preparation.is_busy());
-        assert!(app.audition_range.is_none() && app.audition.is_none());
+        assert!(app.audition.is_preparing());
+        assert!(app.audition.waiting().is_none() && !app.audition.is_playing());
         let _ = app.update(super::Message::Stop);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.audition_preparation.is_busy() && std::time::Instant::now() < deadline {
+        while app.audition.is_preparing() && std::time::Instant::now() < deadline {
             app.poll_audition();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!app.audition_preparation.is_busy());
+        assert!(!app.audition.is_preparing());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2594,7 +2581,7 @@ mod tests {
             Key::Character("1".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
         let _ = app.update(Message::Timeline(TimelineEvent::Seek(0)));
         remap(&mut app, Command::UndoLabels, "u");
         let _ = app.update(Message::KeyPressed(
@@ -2625,17 +2612,17 @@ mod tests {
         ));
         assert_eq!(app.timeline.visible_samples(), (2 * t) as f64);
         remap(&mut app, Command::Original, "o");
-        app.audition_mode = crate::AuditionMode::Removed;
+        app.audition.mode = crate::AuditionMode::Removed;
         let _ = app.update(Message::KeyPressed(
             Key::Character("1".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
         let _ = app.update(Message::KeyPressed(
             Key::Character("o".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
         remap(&mut app, Command::Start, "h");
         app.timeline.set_selection(Some((t / 2, t)));
         app.timeline.seek(t + t / 2);
@@ -2719,10 +2706,10 @@ mod tests {
                         timeline: TimelineViewport::new(4 * t),
                         gain_tool: index == 4,
                         unlock_playhead_when_zooming: unlock,
-                        audition_range: Some((t, 2 * t)),
                         playback_scroll: if locked { PlaybackScroll::Off } else { mode },
                         ..Default::default()
                     };
+                    app.audition.wait_for(Some((t, 2 * t)));
                     app.timeline.zoom_at(500.0, 1000.0, 1.0);
                     app.timeline.seek(2 * t);
                     app.timeline.set_selection(Some((t, 2 * t)));
@@ -2743,7 +2730,7 @@ mod tests {
                     );
                     assert_eq!(app.timeline.playhead(), 2 * t);
                     assert_eq!(app.timeline.selection(), Some((t, 2 * t)));
-                    assert_eq!(app.audition_range, Some((t, 2 * t)));
+                    assert_eq!(app.audition.waiting(), Some((t, 2 * t)));
                     if locked && !unlock {
                         assert!(
                             (app.timeline.x_for_sample(2 * t, 1000.0) - 500.0).abs() < 0.01,
@@ -3030,13 +3017,13 @@ mod tests {
             "Another track's selection cannot label this track"
         );
         app.calibration_timing = true;
-        app.audition_mode = crate::AuditionMode::Processed;
-        app.solo_tracks = 5;
+        app.audition.mode = crate::AuditionMode::Processed;
+        app.audition.solo = 5;
         let _ = app.update(Message::CompleteTrackSelection(0, start, end, point));
         assert_eq!(app.reference_menu, Some((0, point)));
-        assert_eq!(app.audition_range, Some((start, end)));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
-        assert_eq!(app.solo_tracks, 0);
+        assert_eq!(app.audition.waiting(), Some((start, end)));
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.solo, 0);
         assert!(
             app.calibration_timing,
             "Popup keeps the saved-example list visible"
@@ -3080,9 +3067,9 @@ mod tests {
         assert_eq!(app.selection_track, Some(0));
         let _ = app.update(Message::ContextReference(vec![speakers[1]], false));
         assert!(app.reference_menu.is_none());
-        assert!(app.audition_range.is_none() && app.audition.is_none());
-        assert_eq!(app.audition_mode, crate::AuditionMode::Processed);
-        assert_eq!(app.solo_tracks, 5);
+        assert!(app.audition.waiting().is_none() && !app.audition.is_playing());
+        assert_eq!(app.audition.mode, crate::AuditionMode::Processed);
+        assert_eq!(app.audition.solo, 5);
         assert_eq!(app.timeline.selection(), Some((start, end)));
         assert!(app.analysis.stale && !app.analysis.is_busy());
         assert_eq!(
@@ -3092,7 +3079,7 @@ mod tests {
         let _ = app.update(Message::OpenReferenceMenu(0, point));
         let _ = app.update(Message::ContextReference(vec![], false));
         assert!(app.calibration_error.is_some() && app.reference_menu.is_some());
-        assert_eq!(app.audition_range, Some((start, end)));
+        assert_eq!(app.audition.waiting(), Some((start, end)));
         assert_eq!(app.project.as_ref().unwrap().reference_labels().len(), 1);
         let _ = app.update(Message::ContextReference(vec![], true));
         assert!(
@@ -3147,11 +3134,11 @@ mod tests {
                 synchronized_project(root.join("session.cleanslate"), vec![source.clone()])
                     .unwrap(),
             ),
-            audition_mode: crate::AuditionMode::Removed,
-            solo_tracks: 1,
-            monitor_db: -12.0,
             ..Default::default()
         };
+        app.audition.mode = crate::AuditionMode::Removed;
+        app.audition.solo = 1;
+        app.audition.monitor_db = -12.0;
         app.timeline.set_total_samples(crate::TICKS_PER_SECOND);
         let range = (crate::TICKS_PER_SECOND / 4, crate::TICKS_PER_SECOND / 2);
         let point = iced::Point::ORIGIN;
@@ -3166,36 +3153,36 @@ mod tests {
         };
         let drain = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while app.audition_preparation.is_busy() {
+            while app.audition.is_preparing() {
                 app.poll_audition();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert!(app.audition.is_none());
+            assert!(!app.audition.is_playing());
         };
         open(&mut app);
-        assert_eq!(app.audition_range, Some(range));
-        assert_eq!(app.monitor_db, -12.0);
+        assert_eq!(app.audition.waiting(), Some(range));
+        assert_eq!(app.audition.monitor_db, -12.0);
         let _ = app.update(Message::Removed);
         let _ = app.update(Message::SoloTrack(0));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
-        assert_eq!(app.solo_tracks, 0);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.solo, 0);
         let _ = app.update(space());
-        assert!(app.audition_range.is_none() && app.reference_menu.is_some());
-        assert!(app.reference_audition.as_ref().unwrap().paused);
+        assert!(app.audition.waiting().is_none() && app.reference_menu.is_some());
+        assert!(app.audition.reference_paused() == Some(true));
         drain(&mut app);
         let _ = app.update(space());
-        assert_eq!(app.audition_range, Some(range));
-        assert!(!app.reference_audition.as_ref().unwrap().paused);
+        assert_eq!(app.audition.waiting(), Some(range));
+        assert!(app.audition.reference_paused() == Some(false));
         let _ = app.update(Message::Stop);
         drain(&mut app);
         let _ = app.update(space());
         let _ = app.update(Message::OpenReferenceMenu(0, point));
-        assert_eq!(app.audition_range, Some(range));
+        assert_eq!(app.audition.waiting(), Some(range));
         let _ = app.update(Message::DismissReferenceMenu);
         drain(&mut app);
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
-        assert_eq!(app.solo_tracks, 1);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.solo, 1);
         assert_eq!(app.timeline.selection(), Some(range));
         open(&mut app);
         app.analysis.sources_added();
@@ -3211,9 +3198,9 @@ mod tests {
         app.install_waveforms(vec![]);
         drain(&mut app);
         assert!(app.reference_menu.is_none());
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
         assert_eq!(
-            app.solo_tracks, 1,
+            app.audition.solo, 1,
             "Invalidation restores the popup snapshot"
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -3250,8 +3237,8 @@ mod tests {
         };
         app.timeline.set_total_samples(crate::TICKS_PER_SECOND);
         let _ = app.update(super::Message::Audition);
-        assert!(app.audition_range.is_some());
-        assert!(app.audition_preparation.is_busy());
+        assert!(app.audition.waiting().is_some());
+        assert!(app.audition.is_preparing());
         assert!(app.analysis.running().is_none());
         assert!(app.analysis.preview.is_none());
         let _ = app.update(super::Message::Stop);
@@ -3328,7 +3315,7 @@ mod tests {
         let _ = app.update(super::Message::UndoGain);
         assert_eq!(app.project.as_ref().unwrap().gain_constraints(), before);
         assert_eq!(app.analysis.inference_passes(), 0);
-        app.audition_preparation.cancel();
+        app.audition.stop();
         std::fs::remove_dir_all(root).unwrap();
     }
     fn synchronized_project(
@@ -3389,9 +3376,9 @@ mod tests {
         );
         app.project = Some(crate::Project::open(project_path).unwrap());
         app.analysis.stale = false; // Simulate a freshly bootstrapped controller.
-        let _ = app.update(super::Message::Process);
+        app.prepare_render(None);
         assert!(
-            app.processing.is_none(),
+            !app.export.is_rendering(),
             "Reopened labels cannot enable retained-detector final rendering"
         );
         assert!(
@@ -3491,7 +3478,7 @@ mod tests {
         assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while app.analysis.is_busy() {
-            app.poll_processing();
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -3524,75 +3511,33 @@ mod tests {
         app.timeline.set_selection(Some((17, 600)));
         let drain = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while app.audition_preparation.is_busy() {
+            while app.audition.is_preparing() {
                 app.poll_audition();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert!(app.audition.is_none());
+            assert!(!app.audition.is_playing());
         };
-        app.audition(true);
-        assert_eq!(app.audition_range, Some((17, 600)));
+        app.play(true);
+        assert_eq!(app.audition.waiting(), Some((17, 600)));
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Seek(40),
         ));
-        assert_eq!(app.audition_range, Some((40, 600)));
+        assert_eq!(app.audition.waiting(), Some((40, 600)));
         let _ = app.update(super::Message::Stop);
         drain(&mut app);
-        assert!(app.audition_range.is_none());
-        app.audition(false);
+        assert!(app.audition.waiting().is_none());
+        app.play(false);
         app.install_waveforms(vec![]);
         drain(&mut app);
-        assert!(app.audition_range.is_none());
+        assert!(app.audition.waiting().is_none());
         app.analysis.preview = Some(preview);
         std::fs::remove_file(&path).unwrap();
-        app.audition(false);
+        app.play(false);
         drain(&mut app);
         assert!(!app.messages.is_empty());
-        assert!(app.audition_range.is_none());
+        assert!(app.audition.waiting().is_none());
         std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn padding_control_shows_effective_steps_and_keeps_legacy_value_until_edited() {
-        let mut app = super::CleanSlateApp::default();
-        app.preview_parameters.speech_padding_ms = 300.0;
-        assert_eq!(super::effective_padding_ms(300.0), 288.0);
-        assert_eq!(app.preview_parameters.speech_padding_ms, 300.0);
-        for value in [0.0, 32.0, 320.0, 992.0] {
-            let _ = app.update(super::Message::SpeechPadding(value));
-            assert_eq!(app.preview_parameters.speech_padding_ms, value);
-            let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-            assert_eq!(
-                serde_json::from_str::<crate::AutomixParameters>(&saved).unwrap(),
-                app.preview_parameters
-            );
-        }
-        let _ = app.update(super::Message::SpeechPadding(300.0));
-        assert_eq!(app.preview_parameters.speech_padding_ms, 288.0);
-    }
-
-    #[test]
-    fn sensitivity_control_inverts_threshold_without_changing_legacy_storage() {
-        let legacy: crate::AutomixParameters =
-            serde_json::from_str(r#"{"speech_sensitivity":0.6,"speech_padding_ms":300.0}"#)
-                .unwrap();
-        let mut app = super::CleanSlateApp {
-            preview_parameters: legacy,
-            ..Default::default()
-        };
-        let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-        assert_eq!(
-            serde_json::from_str::<crate::AutomixParameters>(&saved).unwrap(),
-            legacy
-        );
-        let _ = app.update(super::Message::SpeechSensitivity(0.8));
-        assert!((app.preview_parameters.speech_sensitivity - 0.2).abs() < 1e-6);
-        assert!(app.preview_parameters.speech_sensitivity < legacy.speech_sensitivity);
-        assert_eq!(app.preview_parameters.speech_padding_ms, 300.0);
-        let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-        let reopened: crate::AutomixParameters = serde_json::from_str(&saved).unwrap();
-        assert!((reopened.speech_sensitivity - 0.2).abs() < 1e-6);
     }
 
     fn write_wav(path: &std::path::Path, samples: &[f32]) {
@@ -3647,7 +3592,7 @@ mod tests {
         assert_ne!(project.path().parent(), Some(root.as_path()));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         assert_eq!(std::fs::read(&source).unwrap(), original);
-        app.audition_preparation.cancel();
+        app.audition.stop();
         std::fs::set_permissions(&source, original_permissions).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -4216,7 +4161,7 @@ mod tests {
         let _ = app.update(super::Message::CancelChannels);
         assert!(!app.import_dialog);
         assert_eq!(app.project.as_ref().unwrap().sources.len(), 1);
-        app.audition_preparation.cancel();
+        app.audition.stop();
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -4495,7 +4440,7 @@ mod tests {
             iced::keyboard::Key::Character("3".into()),
             iced::keyboard::Modifiers::default(),
         ));
-        assert_eq!(app.audition_mode, super::AuditionMode::Original);
+        assert_eq!(app.audition.mode, super::AuditionMode::Original);
         let _ = app.update(Message::SoundTab(false));
         assert_eq!(app.preview_parameters.open_ms, 123.25);
         let _ = app.update(Message::Mute);
@@ -4574,7 +4519,7 @@ mod tests {
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while app.analysis.is_busy() {
-            app.poll_processing();
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -4608,17 +4553,16 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
-        app.refresh_export_readiness();
         assert!(!app.export_ready());
         let delivery = directory.join("delivery");
-        app.export_to(delivery.clone());
+        app.deliver((delivery.clone(), crate::ExportSettings::default()));
         assert!(!delivery.exists());
         assert!(!delivery.join("report.json").exists());
         assert!(app.messages[0].starts_with("Prepare WAV files"));
         let _ = app.update(super::Message::Attenuation(-12.0));
         assert!(!app.export_ready());
         let blocked = directory.join("during-drag");
-        app.export_to(blocked.clone());
+        app.deliver((blocked.clone(), crate::ExportSettings::default()));
         assert!(!blocked.exists());
         assert!(matches!(
             app.project.as_ref().unwrap().render(),
@@ -4626,7 +4570,6 @@ mod tests {
         ));
         app.preview_parameters = app.project.as_ref().unwrap().parameters();
         std::fs::remove_file(rendered).unwrap();
-        app.refresh_export_readiness();
         assert!(!app.export_ready());
         std::fs::remove_file(source).unwrap();
         app.preview_parameters.attenuation_db = -12.0;
@@ -5035,15 +4978,11 @@ mod update_close_tests {
     #[test]
     fn close_waits_for_export_acknowledgment_and_updater_completion() {
         let mut app = CleanSlateApp::default();
-        let (_sender, result) = mpsc::channel();
-        app.exporting = Some(ExportProcessing {
-            cancelled: Arc::new(AtomicBool::new(false)),
-            result,
-        });
+        app.export.stall();
         assert!(app.close_workers_busy());
         let _ = app.update(Message::RequestClose(false));
-        assert!(app.exporting.is_some());
-        app.exporting = None;
+        assert!(app.export.is_saving());
+        app.export.abandon();
         app.update_dialog = Some(UpdateDialog {
             busy: true,
             ..UpdateDialog::default()
@@ -5186,14 +5125,6 @@ fn open_app_link(link: AppLink) -> Result<(), String> {
     }
 }
 
-struct ReferenceAudition {
-    mode: AuditionMode,
-    solo: u64,
-    range: TimeRange,
-    source_generation: u64,
-    paused: bool,
-}
-
 pub struct CleanSlateApp {
     preset_dialog: Option<presets::PresetDialog>,
     update_dialog: Option<UpdateDialog>,
@@ -5222,26 +5153,13 @@ pub struct CleanSlateApp {
     sound_typing: bool,
     sound_menu: Option<SoundParameter>,
     sound_modifiers: keyboard::Modifiers,
-    reference_audition: Option<ReferenceAudition>,
     project: Option<Project>,
     imports: ImportSession,
     import_dialog: bool,
     track_name_draft: Option<(usize, String)>,
     messages: Vec<String>,
-    processing: Option<Processing>,
-    exporting: Option<ExportProcessing>,
-    export_dialog: Option<ExportDialog>,
-    pending_export: Option<(PathBuf, crate::ExportSettings)>,
-    render_generation: Arc<crate::RenderGeneration>,
-    audition: Option<LiveAudition>,
-    idle_audition: Option<LiveAudition>,
-    audition_output: Option<std::rc::Rc<crate::audition::AuditionOutput>>,
-    audition_requested_at: Option<Instant>,
-    audition_preparation: AuditionPreparation,
-    audition_ready: bool,
-    audition_range: Option<(TimePosition, TimePosition)>,
-    audition_mode: AuditionMode,
-    monitor_db: f32,
+    export: ExportSession,
+    audition: AuditionSession,
     selecting_range: bool,
     calibrating: bool,
     calibration_timing: bool,
@@ -5260,7 +5178,6 @@ pub struct CleanSlateApp {
     playback_scroll: PlaybackScroll,
     meters_at_playhead: bool,
     waveform_display: timeline_canvas::WaveformDisplay,
-    solo_tracks: u64,
     drawing_revision: u64,
     window_minimized: bool,
     window_visibility_generation: u64,
@@ -5271,7 +5188,6 @@ pub struct CleanSlateApp {
     gain_constraints: crate::GainConstraints,
     selected_gain_point: Option<(usize, u64, usize)>,
     replace_gain_constraints: bool,
-    export_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5342,7 +5258,6 @@ impl Default for CleanSlateApp {
             preferences_path: None,
             appearance_error: None,
             settings_selected: 0,
-            reference_audition: None,
             project: None,
             imports: ImportSession::default(),
             import_dialog: false,
@@ -5365,20 +5280,8 @@ impl Default for CleanSlateApp {
             sound_menu: None,
             sound_modifiers: keyboard::Modifiers::default(),
             messages: vec![],
-            processing: None,
-            exporting: None,
-            render_generation: Arc::new(crate::RenderGeneration::default()),
-            export_dialog: None,
-            pending_export: None,
-            audition: None,
-            idle_audition: None,
-            audition_output: None,
-            audition_requested_at: None,
-            audition_preparation: AuditionPreparation::default(),
-            audition_ready: false,
-            audition_range: None,
-            audition_mode: AuditionMode::Original,
-            monitor_db: -6.0,
+            export: ExportSession::default(),
+            audition: AuditionSession::default(),
             selecting_range: false,
             calibrating: false,
             calibration_timing: false,
@@ -5397,7 +5300,6 @@ impl Default for CleanSlateApp {
             playback_scroll: PlaybackScroll::Page,
             meters_at_playhead: true,
             waveform_display: timeline_canvas::WaveformDisplay::Both,
-            solo_tracks: 0,
             drawing_revision: 0,
             window_minimized: false,
             window_visibility_generation: 0,
@@ -5411,39 +5313,11 @@ impl Default for CleanSlateApp {
             },
             selected_gain_point: None,
             replace_gain_constraints: false,
-            export_error: None,
         }
     }
 }
 
 type ImportDisplayRow = (Option<usize>, Option<(usize, usize)>);
-
-struct Processing {
-    cancelled: Arc<AtomicBool>,
-    progress: Arc<AtomicU8>,
-    result: Receiver<Result<crate::PublishedSupervisedRender, String>>,
-    snapshot: crate::SupervisedRenderSnapshot,
-    generation: u64,
-}
-impl Drop for Processing {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
-struct ExportProcessing {
-    cancelled: Arc<AtomicBool>,
-    result: Receiver<Result<PathBuf, String>>,
-}
-
-struct ExportDialog {
-    settings: crate::ExportSettings,
-    destination: Option<PathBuf>,
-}
-impl Drop for ExportProcessing {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -5504,8 +5378,6 @@ enum Message {
     FileDropped(PathBuf),
     Relink(usize),
     Validate,
-    #[cfg(test)]
-    Process,
     Cancel,
     Tick,
     PlaybackFrame,
@@ -5519,8 +5391,6 @@ enum Message {
     SetupDetails(bool),
     AnalysisDetails(bool),
     ToggleCatchUp,
-    #[cfg(test)]
-    SpeechSensitivity(f32),
     Attenuation(f32),
     EditSound(SoundParameter),
     SoundText(String),
@@ -5533,8 +5403,6 @@ enum Message {
     SoundMenu(SoundParameter),
     ResetSound(SoundParameter),
     Mute,
-    #[cfg(test)]
-    SpeechPadding(f32),
     OpenTime(f32),
     CloseTime(f32),
     MinimumGap(f32),
@@ -5990,15 +5858,7 @@ impl CleanSlateApp {
         self.calibration_error = None;
         self.reference_speakers.clear();
         self.analysis.reset(self.project.as_ref());
-        self.audition_preparation.cancel();
-        self.audition_ready = false;
-        self.audition_range = None;
-        if let Some(audition) = self.audition.take() {
-            audition.stop();
-        }
-        self.idle_audition = None;
-        self.audition_output = None;
-        self.audition_requested_at = None;
+        self.audition.reset();
         self.gain_drag = None;
         self.gain_constraints = self.project.as_ref().map_or(
             crate::GainConstraints {
@@ -6013,16 +5873,14 @@ impl CleanSlateApp {
         self.waveforms = waveforms;
         if let Some(project) = &self.project {
             match crate::original_envelopes(project) {
-                Ok(_) => self
-                    .audition_preparation
-                    .request_sources(project.audio_sources()),
+                Ok(_) => self.audition.prepare(project),
                 Err(error) => self.messages.push(format!("Playback unavailable: {error}")),
             }
         }
     }
 
     fn add_stems(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
-        if self.processing.is_some() {
+        if self.export.is_rendering() {
             self.messages =
                 vec!["Wait for WAV preparation to finish before importing tracks.".into()];
         } else if self.imports.queue(paths, self.project.as_ref()) {
@@ -6054,10 +5912,10 @@ impl CleanSlateApp {
                     self.import_dialog = self.imports.has_pending_files();
                     self.preview_parameters = session.project.parameters();
                     self.project = Some(session.project);
-                    self.solo_tracks = 0;
+                    self.audition.solo = 0;
                     self.messages = session.warnings;
                     self.install_waveforms(waveforms);
-                    self.export_error = session.export_error;
+                    self.export.error = session.export_error;
                 }
                 ImportUpdate::Settled => self.start_preview(),
             }
@@ -6068,21 +5926,16 @@ impl CleanSlateApp {
         let Some(project) = &self.project else { return };
         self.waveforms.extend(waveforms);
         self.analysis.sources_added();
-        if let Some(snapshot) = &mut self.reference_audition {
-            snapshot.source_generation = self.analysis.source_generation();
-        }
         self.gain_constraints = project.gain_constraints();
-        self.audition_preparation.invalidate();
-        self.audition_ready = false;
-        if self.audition.is_none() {
-            self.audition_preparation
-                .request_sources(project.audio_sources());
-        } else {
+        if self
+            .audition
+            .sources_added(project, self.analysis.source_generation())
+        {
             self.messages.push(
                 "New recording is ready. It joins the mix the next time playback starts.".into(),
             );
         }
-        self.render_generation.invalidate();
+        self.export.invalidate();
     }
 
     fn cancel_pending_imports(&mut self) {
@@ -6092,7 +5945,7 @@ impl CleanSlateApp {
 
     fn begin_source_loading(&mut self, request: SourceRequest) {
         self.cancel_pending_imports();
-        if self.imports.loading().is_some() || self.processing.is_some() {
+        if self.imports.loading().is_some() || self.export.is_rendering() {
             return;
         }
         self.close_reference_menu();
@@ -6140,7 +5993,7 @@ impl CleanSlateApp {
         if !self.can_prepare_export() {
             return;
         }
-        self.export_dialog = Some(ExportDialog {
+        self.export.dialog = Some(ExportDialog {
             settings: crate::ExportSettings {
                 layout: crate::ExportLayout::SeparateMono,
                 encoding: self.project.as_ref().unwrap().export_encoding(),
@@ -6151,8 +6004,7 @@ impl CleanSlateApp {
 
     fn can_prepare_export(&self) -> bool {
         self.imports.loading().is_none()
-            && self.processing.is_none()
-            && self.exporting.is_none()
+            && !self.export.is_busy()
             && self.project.as_ref().is_some_and(|project| {
                 project.parameters() == self.preview_parameters
                     && self
@@ -6166,7 +6018,7 @@ impl CleanSlateApp {
         if !self.can_prepare_export() {
             return;
         }
-        let Some(dialog) = &self.export_dialog else {
+        let Some(dialog) = &self.export.dialog else {
             return;
         };
         let Some(destination) = dialog.destination.clone() else {
@@ -6182,176 +6034,65 @@ impl CleanSlateApp {
             self.messages = vec![error.to_string()];
             return;
         }
-        self.export_dialog = None;
-        self.pending_export = Some((destination, settings));
-        self.start_processing();
-        if self.processing.is_none() {
-            self.pending_export = None;
-        }
+        self.export.dialog = None;
+        self.prepare_render(Some((destination, settings)));
     }
 
-    fn start_processing(&mut self) {
-        if self.processing.is_some() {
+    fn prepare_render(&mut self, then: Option<Delivery>) {
+        if self.export.is_rendering() {
             return;
         }
         let Some(project) = &self.project else {
             self.messages = vec!["Final export requires current supervised analysis.".into()];
             return;
         };
-        let CurrentAnalysis {
-            analysis,
-            effective,
-            snapshot,
-        } = match self
+        let started = self
             .analysis
             .current_snapshot(project, self.gain_drag.is_some())
-        {
-            Ok(current) => current,
-            Err(error) => {
-                self.messages = vec![error];
-                return;
-            }
-        };
-        let project = project.clone();
-        let generation = self.render_generation.current();
-        let gate = self.render_generation.clone();
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let working = match crate::storage::working_directory(project.path()) {
-            Ok(path) => path,
-            Err(error) => {
-                self.messages = vec![error.to_string()];
-                return;
-            }
-        };
-        let destination = working
-            .join("renders")
-            .join(format!("{}-{generation}-{nonce}", std::process::id()));
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(AtomicU8::new(0));
-        let (sender, result) = mpsc::channel();
-        let worker_cancel = cancelled.clone();
-        let worker_progress = progress.clone();
-        let worker_snapshot = snapshot.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let completed = (|| {
-                let private = crate::prepare_render(
-                    &project,
-                    &analysis,
-                    &effective,
-                    &worker_snapshot,
-                    &destination,
-                    crate::ExportEncoding::Float32,
-                    &worker_progress,
-                    Some(&worker_cancel),
-                )?;
-                private.publish(&project, &gate, generation, Some(&worker_cancel))
-            })()
-            .map_err(|error: crate::RenderBlocker| error.to_string());
-            let _ = sender.send(completed);
-        }) {
-            self.messages = vec![format!("Could not start WAV preparation: {error}")];
-            return;
-        }
-        self.processing = Some(Processing {
-            cancelled,
-            progress,
-            result,
-            snapshot,
-            generation,
-        });
-        self.messages = vec!["Preparing processed WAV files at the original sample rates.".into()];
+            .and_then(|current| self.export.prepare_render(project, current, then));
+        self.messages = vec![match started {
+            Ok(()) => "Preparing processed WAV files at the original sample rates.".into(),
+            Err(error) => error,
+        }];
     }
 
-    #[cfg(test)]
-    fn export_to(&mut self, destination: PathBuf) {
-        self.export_to_settings(destination, crate::ExportSettings::default());
-    }
-
-    fn export_to_settings(&mut self, destination: PathBuf, settings: crate::ExportSettings) {
+    fn deliver(&mut self, delivery: Delivery) {
         if !self.export_ready() {
             self.messages =
                 vec!["Prepare WAV files with the current settings before saving.".into()];
             return;
         }
-        let Some(project) = &self.project else { return };
         let source_order = self.export_source_order();
-        let project = project.clone();
-        let gate = self.render_generation.clone();
-        let generation = gate.current();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancelled.clone();
-        let (sender, result) = mpsc::channel();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let completed = (|| {
-                let private = crate::prepare_export_in_order(
-                    &project,
-                    &destination,
-                    settings,
-                    &source_order,
-                    Some(&worker_cancel),
-                )?;
-                private.publish(&project, &gate, generation, Some(&worker_cancel))?;
-                Ok(destination)
-            })()
-            .map_err(|error: crate::RenderBlocker| error.to_string());
-            let _ = sender.send(completed);
-        }) {
-            self.messages = vec![format!("Could not start WAV saving: {error}")];
-            return;
-        }
-        self.exporting = Some(ExportProcessing { cancelled, result });
-        self.messages = vec!["Checking and saving WAV files in the background.".into()];
+        let Some(project) = &self.project else { return };
+        self.messages = vec![
+            match self.export.export_to(project, delivery, source_order) {
+                Ok(()) => "Checking and saving WAV files in the background.".into(),
+                Err(error) => error,
+            },
+        ];
     }
 
-    fn poll_exporting(&mut self) {
-        let Some(exporting) = &self.exporting else {
+    fn poll_export(&mut self) {
+        let Some(update) = self.export.poll(self.project.as_mut()) else {
             return;
         };
-        let completed = match exporting.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("Saving WAV files stopped unexpectedly".into())
-            }
-        };
-        self.exporting = None;
-        self.messages = vec![match completed {
-            Ok(destination) => format!("WAV files saved to {}", destination.display()),
-            Err(error) => format!("WAV files were not saved: {error}"),
-        }];
+        self.messages = vec![update.message];
+        if let Some(delivery) = update.deliver {
+            self.deliver(delivery);
+        }
     }
     fn export_ready(&self) -> bool {
         self.imports.loading().is_none()
             && self.gain_drag.is_none()
-            && self.processing.is_none()
-            && self.exporting.is_none()
-            && self.export_error.is_none()
             && self.project.as_ref().is_some_and(|project| {
                 self.analysis.is_current(project)
-                    && project.sources.iter().all(|source| source.available)
                     && project.parameters() == self.preview_parameters
-                    && matches!(project.render(), RenderState::Current { identity } if identity.is_file())
+                    && self.export.is_ready(project)
             })
     }
 
-    fn refresh_export_readiness(&mut self) {
-        // Strong source/report/payload verification runs on the delivery worker.
-        self.export_error = self.project.as_ref().and_then(|project| {
-            if matches!(project.render(), RenderState::Current { .. }) {
-                project
-                    .validate_interactive_sources()
-                    .err()
-                    .map(|error| error.to_string())
-            } else {
-                None
-            }
-        });
-    }
     fn can_start_new_project(&self) -> bool {
-        self.imports.loading().is_none() && self.processing.is_none() && self.exporting.is_none()
+        self.imports.loading().is_none() && !self.export.is_busy()
     }
 
     fn reset_project(&mut self, confirmed: bool) {
@@ -6360,7 +6101,7 @@ impl CleanSlateApp {
         }
         self.stop_audition();
         self.cancel_pending_imports();
-        self.render_generation.invalidate();
+        self.export.invalidate();
         *self = Self {
             appearance: self.appearance,
             shortcuts: self.shortcuts.clone(),
@@ -6372,6 +6113,54 @@ impl CleanSlateApp {
             messages: vec!["New project. Import tracks to begin.".into()],
             ..Self::default()
         };
+    }
+
+    fn save_project(&mut self, choose: bool) -> bool {
+        let Some(project) = self.project.as_mut() else {
+            return false;
+        };
+        let path = if choose || project.save_destination().is_none() {
+            let mut dialog = rfd::FileDialog::new()
+                .add_filter("CleanSlate project", &["cleanslate"])
+                .set_file_name("Episode.cleanslate");
+            if let Some(destination) = project.save_destination() {
+                if let Some(parent) = destination.parent() {
+                    dialog = dialog.set_directory(parent);
+                }
+                if let Some(name) = destination.file_name() {
+                    dialog = dialog.set_file_name(name.to_string_lossy());
+                }
+            }
+            let Some(path) = dialog.save_file() else {
+                return false;
+            };
+            Some(path)
+        } else {
+            None
+        };
+        let result = if let Some(path) = path {
+            project.save_as(&path)
+        } else {
+            project.save_named()
+        };
+        match result {
+            Ok(()) => {
+                self.messages = vec![format!(
+                    "Project saved to {}",
+                    project.save_destination().unwrap().display()
+                )];
+                if let Some(warning) = project.save_warning() {
+                    self.messages.push(warning.into());
+                }
+                true
+            }
+            Err(error) => {
+                self.messages.push(format!(
+                    "Project was not saved. Local recovery and work are retained: {error}"
+                ));
+                false
+            }
+        }
     }
 
     fn open_project(&mut self) {
@@ -6410,8 +6199,8 @@ impl CleanSlateApp {
     }
 
     fn envelopes_changed(&mut self) {
-        if let (Some(audition), Some(envelopes)) = (&self.audition, self.analysis.envelopes()) {
-            audition.replace_envelopes(envelopes);
+        if let Some(envelopes) = self.analysis.envelopes() {
+            self.audition.replace_envelopes(envelopes);
         }
         self.drawing_revision = self.drawing_revision.wrapping_add(1);
     }
@@ -6423,111 +6212,15 @@ impl CleanSlateApp {
             self.envelopes_changed();
         }
     }
-    fn audition(&mut self, selection_only: bool) {
+    fn play(&mut self, selection_only: bool) {
         let Some(project) = &self.project else { return };
-        let envelopes = match crate::editor_audition_envelopes(
+        if let Err(error) = self.audition.start(
             project,
             self.analysis.preview.as_ref(),
-            self.audition_mode,
+            self.timeline.playhead(),
+            self.timeline.selection().filter(|_| selection_only),
         ) {
-            Ok(envelopes) => envelopes,
-            Err(error) => {
-                self.messages = vec![error.to_string()];
-                return;
-            }
-        };
-        let selection = if selection_only {
-            self.timeline.selection()
-        } else {
-            None
-        };
-        let start = selection.map_or(self.timeline.playhead(), |range| range.0.min(range.1));
-        let end = selection.map_or_else(
-            || {
-                envelopes
-                    .iter()
-                    .map(|envelope| envelope.duration())
-                    .max()
-                    .unwrap_or(start)
-            },
-            |range| range.0.max(range.1),
-        );
-        if let Some(playing) = self.audition.take() {
-            playing.stop();
-            self.idle_audition = Some(playing);
-        }
-        self.audition_requested_at = Some(Instant::now());
-        if let Some(prepared) = self
-            .audition_preparation
-            .ready_sources(&project.audio_sources())
-        {
-            self.audition_range = None;
-            self.audition_preparation.cancel();
-            if let Err(error) =
-                self.start_prepared_audition(prepared, envelopes, TimeRange { start, end })
-            {
-                self.messages = vec![error.to_string()];
-            }
-            return;
-        }
-        self.audition_range = Some((start, end));
-        if !self.audition_preparation.is_requested() {
-            self.audition_preparation
-                .request_sources(project.audio_sources());
-        }
-    }
-
-    fn start_prepared_audition(
-        &mut self,
-        prepared: crate::audition::PreparedAudio,
-        envelopes: Vec<crate::GainEnvelope>,
-        range: TimeRange,
-    ) -> Result<(), crate::RenderBlocker> {
-        let monitor = 10.0_f32.powf(self.monitor_db / 20.0);
-        if let Some(idle) = self.idle_audition.take()
-            && idle.restart(
-                &prepared,
-                envelopes.clone(),
-                self.audition_mode,
-                monitor,
-                range,
-                self.solo_tracks,
-                self.reference_audition.is_some(),
-            )?
-        {
-            self.audition = Some(idle);
-            return Ok(());
-        }
-        self.audition = Some(LiveAudition::start_on_output(
-            &mut self.audition_output,
-            prepared,
-            envelopes,
-            self.audition_mode,
-            monitor,
-            range,
-            self.solo_tracks,
-            self.reference_audition.is_some(),
-        )?);
-        Ok(())
-    }
-
-    fn audition_status(&self) -> Option<&'static str> {
-        if !self
-            .audition_requested_at
-            .is_some_and(|started| started.elapsed() >= Duration::from_millis(150))
-        {
-            return None;
-        }
-        if self.audition_range.is_some() && self.audition_preparation.is_requested() {
-            Some("Preparing audio…")
-        } else if self
-            .audition
-            .as_ref()
-            .is_some_and(LiveAudition::is_buffering)
-        {
-            Some("Buffering audio…")
-        } else {
-            None
+            self.messages = vec![error.to_string()];
         }
     }
 
@@ -6541,38 +6234,27 @@ impl CleanSlateApp {
         if end > self.timeline.total_samples() {
             return;
         }
-        self.reference_audition = Some(ReferenceAudition {
-            mode: self.audition_mode,
-            solo: self.solo_tracks,
-            range,
-            source_generation: self.analysis.source_generation(),
-            paused: false,
-        });
-        self.audition_mode = AuditionMode::Original;
-        self.solo_tracks = 0;
-        self.audition(true);
+        self.audition
+            .begin_reference(range, self.analysis.source_generation());
+        self.play(true);
     }
 
     fn close_reference_menu(&mut self) {
         self.reference_menu = None;
-        if let Some(snapshot) = self.reference_audition.take() {
+        if self.audition.has_reference() {
             self.stop_audition();
-            self.audition_mode = snapshot.mode;
-            self.solo_tracks = snapshot.solo;
+            self.audition.end_reference();
         }
     }
 
     fn toggle_reference_audition(&mut self) {
-        if let Some(audition) = &self.audition {
-            audition.toggle_pause();
-            if let Some(snapshot) = &mut self.reference_audition {
-                snapshot.paused = !snapshot.paused;
-            }
-        } else if self.audition_range.is_some() {
+        if self.audition.toggle_pause() {
+            return;
+        }
+        if self.audition.is_waiting() {
             self.stop_audition();
-        } else if let Some(snapshot) = &mut self.reference_audition {
-            snapshot.paused = false;
-            self.audition(true);
+        } else if self.audition.resume_reference() {
+            self.play(true);
         }
     }
 
@@ -6581,7 +6263,7 @@ impl CleanSlateApp {
             let _ = self.update(Message::Timeline(TimelineEvent::FitRange(start, end)));
             return;
         }
-        self.render_generation.invalidate();
+        self.export.invalidate();
         match event {
             crate::GainEditorEvent::FitRange(_, _) => unreachable!(),
             crate::GainEditorEvent::Begin(id, point) => {
@@ -6761,7 +6443,7 @@ impl CleanSlateApp {
                     })
             }
             Play => Some(
-                if self.audition.is_some() || self.audition_range.is_some() {
+                if self.audition.is_playing() || self.audition.is_waiting() {
                     Message::Stop
                 } else {
                     Message::Audition
@@ -6808,7 +6490,7 @@ impl CleanSlateApp {
                     match result {
                         Ok(()) => {
                             self.preview_parameters = project.parameters();
-                            self.render_generation.invalidate();
+                            self.export.invalidate();
                             self.analysis.update_parameters(project);
                         }
                         Err(error) => self.messages.push(error.to_string()),
@@ -6871,154 +6553,50 @@ impl CleanSlateApp {
         }
     }
 
-    fn poll_processing(&mut self) {
+    fn poll_analysis(&mut self) {
         let update = self.analysis.poll(self.project.as_mut());
         self.apply_analysis(update);
-        let Some(processing) = &self.processing else {
-            return;
-        };
-        let completed = match processing.result.try_recv() {
-            Ok(completed) => completed,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("WAV preparation stopped unexpectedly".into())
-            }
-        };
-        let processing = self.processing.take().unwrap();
-        let current = !processing.cancelled.load(Ordering::Relaxed)
-            && self.render_generation.current() == processing.generation
-            && self
-                .project
-                .as_ref()
-                .is_some_and(|project| processing.snapshot.matches(project));
-        let mut accepted = false;
-        match completed {
-            Ok(artifact) if current => {
-                let project = self.project.as_mut().unwrap();
-                match artifact.accept(project) {
-                    Ok(()) => {
-                        accepted = true;
-                        self.messages = vec!["WAV files prepared · ready to save".into()];
-                        self.refresh_export_readiness();
-                    }
-                    Err(error) => {
-                        self.messages = vec![format!("WAV preparation failed validation: {error}")]
-                    }
-                }
-            }
-            Ok(_) => {
-                self.messages = vec![
-                    "Settings changed during WAV preparation. Previous output is still available."
-                        .into(),
-                ]
-            }
-            Err(error) => self.messages = vec![format!("WAV files could not be prepared: {error}")],
-        }
-        if let Some((destination, settings)) = self.pending_export.take()
-            && accepted
-        {
-            self.export_to_settings(destination, settings);
-        }
     }
     fn poll_audition(&mut self) {
-        if self.reference_audition.as_ref().is_some_and(|snapshot| {
-            self.reference_menu.is_none()
-                || snapshot.source_generation != self.analysis.source_generation()
-                || self.timeline.selection() != Some((snapshot.range.start, snapshot.range.end))
-                || self.calibration_selection != Some((snapshot.range.start, snapshot.range.end))
-        }) {
+        let selection = self.timeline.selection();
+        if self.audition.has_reference()
+            && (self.reference_menu.is_none()
+                || self.calibration_selection != selection
+                || !self
+                    .audition
+                    .reference_is_current(self.analysis.source_generation(), selection))
+        {
             self.close_reference_menu();
         }
-        if let Some(result) = self.audition_preparation.poll() {
-            self.audition_ready = result.is_ok();
-            if let Err(error) = &result {
-                self.messages = vec![format!("Playback unavailable: {error}")];
-            }
-            if let Some((start, end)) = self.audition_range.take() {
-                match result {
-                    Ok(prepared) => {
-                        if let Some(project) = &self.project {
-                            let envelopes = crate::editor_audition_envelopes(
-                                project,
-                                self.analysis.preview.as_ref(),
-                                self.audition_mode,
-                            );
-                            match envelopes {
-                                Ok(envelopes)
-                                    if prepared.is_current_sources(&project.audio_sources())
-                                        && project.source_stamps().is_ok_and(|sources| {
-                                            prepared.matches_sources(&sources)
-                                        }) =>
-                                {
-                                    match self.start_prepared_audition(
-                                        prepared,
-                                        envelopes,
-                                        TimeRange { start, end },
-                                    ) {
-                                        Ok(()) => {}
-                                        Err(error) => self.messages = vec![error.to_string()],
-                                    }
-                                }
-                                Ok(_) => {
-                                    self.audition_preparation.invalidate();
-                                    self.audition_ready = false;
-                                    self.messages = vec![
-                                    "Sources changed; prepare the session again before audition."
-                                        .into(),
-                                ];
-                                }
-                                Err(error) => self.messages = vec![error.to_string()],
-                            }
-                        }
-                    }
-                    Err(error) => self.messages = vec![error.to_string()],
-                }
-            }
+        if let Some(error) = self
+            .audition
+            .poll(self.project.as_ref(), self.analysis.preview.as_ref())
+        {
+            self.messages = vec![error];
         }
         self.update_playback_position();
     }
 
     fn update_playback_position(&mut self) {
-        let Some(audition) = &self.audition else {
-            return;
+        let (position, finished) = match self.audition.progress() {
+            None => return,
+            Some(Playback::Failed) => {
+                self.timeline.cancel_catch_up();
+                self.messages =
+                    vec!["Audio output stopped. Check the device and press Play to retry.".into()];
+                return;
+            }
+            // Audio and completion checks continue while optional playhead/meter drawing sleeps.
+            Some(Playback::Playing(_)) if self.window_minimized => return,
+            Some(Playback::Playing(position)) => (position, false),
+            Some(Playback::Finished(position)) => (position, true),
         };
-        if audition.failed() {
-            self.timeline.cancel_catch_up();
-            self.messages =
-                vec!["Audio output stopped. Check the device and press Play to retry.".into()];
-            self.audition = None;
-            self.idle_audition = None;
-            self.audition_output = None;
-            self.audition_preparation.invalidate();
-            self.audition_ready = false;
-            return;
-        }
-        // Audio and completion checks continue while optional playhead/meter drawing sleeps.
-        if self.window_minimized && !audition.is_finished() {
-            return;
-        }
-        self.timeline.advance_playhead(audition.position());
+        self.timeline.advance_playhead(position);
         if self.timeline.follow_playhead(self.playback_scroll) {
             self.drawing_revision = self.drawing_revision.wrapping_add(1);
         }
-        if audition.is_finished()
-            && let Some(finished) = self.audition.take()
-        {
+        if finished {
             self.timeline.cancel_catch_up();
-            finished.stop();
-            self.idle_audition = Some(finished);
-        }
-    }
-    fn set_audition_mode(&mut self, mode: AuditionMode) {
-        if self.reference_audition.is_some() {
-            return;
-        }
-        if mode != AuditionMode::Original && self.analysis.preview.is_none() {
-            return;
-        }
-        self.audition_mode = mode;
-        if let Some(audition) = &self.audition {
-            audition.set_mode(mode);
         }
     }
 
@@ -7029,15 +6607,7 @@ impl CleanSlateApp {
         if self.timeline.is_middle_panning() {
             self.update_playback_position();
         }
-        if let Some(snapshot) = &mut self.reference_audition {
-            snapshot.paused = true;
-        }
-        self.audition_range = None;
-        self.audition_preparation.cancel();
-        if let Some(audition) = self.audition.take() {
-            audition.stop();
-            self.idle_audition = Some(audition);
-        }
+        self.audition.stop();
     }
 
     fn seek_to_selection_start(&mut self) {
@@ -7047,12 +6617,7 @@ impl CleanSlateApp {
             .map_or(0, |range| range.0.min(range.1));
         self.timeline.seek(start);
         self.timeline.follow_playhead(self.playback_scroll);
-        if let Some(range) = &mut self.audition_range {
-            range.0 = start.min(range.1);
-        }
-        if let Some(audition) = &self.audition {
-            audition.seek(start);
-        }
+        self.audition.seek(start);
     }
 
     fn can_protect_selection(&self) -> bool {
@@ -7187,7 +6752,7 @@ impl CleanSlateApp {
     fn workspace_input_active(&self) -> bool {
         !self.app_support_open()
             && !self.import_dialog
-            && self.export_dialog.is_none()
+            && self.export.dialog.is_none()
             && self.reference_menu.is_none()
             && self.gain_menu.is_none()
     }
@@ -7267,10 +6832,10 @@ impl CleanSlateApp {
                 return self.project.is_some()
                     && !self.app_support_open()
                     && !self.import_dialog
-                    && self.export_dialog.is_none()
+                    && self.export.dialog.is_none()
                     && self.gain_menu.is_none()
                     && self.imports.loading().is_none()
-                    && self.processing.is_none()
+                    && !self.export.is_rendering()
                     && self.sound_draft.is_none()
                     && self.track_name_draft.is_none();
             }
@@ -7278,7 +6843,7 @@ impl CleanSlateApp {
                 return self.project.is_some()
                     && self.workspace_input_active()
                     && self.imports.loading().is_none()
-                    && self.processing.is_none()
+                    && !self.export.is_rendering()
                     && self.sound_draft.is_none()
                     && self.track_name_draft.is_none()
                     && match command {
@@ -7382,11 +6947,10 @@ impl CleanSlateApp {
 
     fn close_workers_busy(&self) -> bool {
         crate::worker_lifetime::active()
-            || self.processing.is_some()
-            || self.exporting.is_some()
+            || self.export.is_busy()
             || self.analysis.is_busy()
             || self.imports.is_busy()
-            || self.audition_preparation.is_busy()
+            || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
     }
     fn update_status(&mut self, status: String) {
@@ -7409,7 +6973,7 @@ impl CleanSlateApp {
             || self.calibrating
             || self.selecting_range
             || self.import_dialog
-            || self.export_dialog.is_some()
+            || self.export.dialog.is_some()
         {
             self.update_status("Finish or cancel the current edit/dialog before closing or restarting. Your session remains open.".into());
             return Task::none();
@@ -8064,16 +7628,16 @@ impl CleanSlateApp {
             && !self.sound_input_owns_keyboard()
             && (self.track_name_draft.is_none()
                 || self.import_dialog
-                || self.export_dialog.is_some())
+                || self.export.dialog.is_some())
         {
             return crate::gui_controls::focus_next(modifiers.shift());
         }
-        if self.export_dialog.is_some() {
+        if self.export.dialog.is_some() {
             if matches!(
                 &message,
                 Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Escape), _)
             ) {
-                self.export_dialog = None;
+                self.export.dialog = None;
                 return Task::none();
             }
             if !matches!(
@@ -8156,7 +7720,7 @@ impl CleanSlateApp {
                 | Message::FileDropped(_)
                 | Message::Relink(_)
         ) {
-            self.render_generation.invalidate();
+            self.export.invalidate();
         }
         let previous_parameters = self.preview_parameters;
         match message {
@@ -8213,7 +7777,7 @@ impl CleanSlateApp {
                         Ok(()) => {
                             self.track_name_draft = None;
                             self.messages.clear();
-                            self.render_generation.invalidate();
+                            self.export.invalidate();
                             self.mark_reference_edit();
                         }
                         Err(error) => self.messages = vec![error.to_string()],
@@ -8237,7 +7801,7 @@ impl CleanSlateApp {
                         self.timeline.seek(start);
                     }
                     if play {
-                        self.audition(true);
+                        self.play(true);
                     }
                 }
             }
@@ -8428,18 +7992,12 @@ impl CleanSlateApp {
             Message::ToggleMeterPlacement => self.meters_at_playhead = !self.meters_at_playhead,
             Message::WaveformDisplay(display) => self.waveform_display = display,
             Message::SoloTrack(track) => {
-                if self.reference_audition.is_some() {
-                    return Task::none();
-                }
                 if self
                     .project
                     .as_ref()
                     .is_some_and(|p| track < p.sources.len())
                 {
-                    self.solo_tracks ^= 1u64 << track;
-                    if let Some(audition) = &self.audition {
-                        audition.set_solo(self.solo_tracks);
-                    }
+                    self.audition.toggle_solo(track);
                 }
             }
             Message::ContextReference(speakers, replace) => {
@@ -8514,24 +8072,16 @@ impl CleanSlateApp {
                     }
                 }
             }
-            #[cfg(test)]
-            Message::Process => self.start_processing(),
             Message::Cancel => {
-                self.pending_export = None;
-                if let Some(processing) = &self.processing {
-                    processing.cancelled.store(true, Ordering::Relaxed);
-                }
-                if let Some(exporting) = &self.exporting {
-                    exporting.cancelled.store(true, Ordering::Relaxed);
-                }
+                self.export.cancel();
             }
             Message::Tick => {
                 self.poll_sources();
                 if self.imports.loading().is_none() {
-                    self.poll_processing();
+                    self.poll_analysis();
                 }
                 self.poll_audition();
-                self.poll_exporting();
+                self.poll_export();
             }
             Message::PlaybackFrame
             | Message::RequestClose(_)
@@ -8549,10 +8099,6 @@ impl CleanSlateApp {
             | Message::RestoreShortcut(_)
             | Message::RestoreAllShortcuts
             | Message::UnbindShortcut(_) => {}
-            #[cfg(test)]
-            Message::SpeechSensitivity(value) => {
-                self.preview_parameters.speech_sensitivity = 1.0 - value
-            }
             Message::EditSound(parameter) => {
                 if self.sound_modifiers.control() {
                     return self.update(Message::ResetSound(parameter));
@@ -8631,10 +8177,6 @@ impl CleanSlateApp {
             Message::Attenuation(value) => {
                 SoundParameter::Attenuation.set(&mut self.preview_parameters, value)
             }
-            #[cfg(test)]
-            Message::SpeechPadding(value) => {
-                self.preview_parameters.speech_padding_ms = effective_padding_ms(value)
-            }
             Message::OpenTime(value) => self.preview_parameters.open_ms = value,
             Message::CloseTime(value) => self.preview_parameters.close_ms = value,
             Message::MinimumGap(value) => self.preview_parameters.minimum_gap_ms = value,
@@ -8652,25 +8194,21 @@ impl CleanSlateApp {
                     Message::Processed => AuditionMode::Processed,
                     _ => AuditionMode::Removed,
                 };
-                self.set_audition_mode(mode);
+                self.audition
+                    .set_mode(mode, self.analysis.preview.is_some());
             }
             Message::Audition => {
-                if self.reference_audition.is_some() {
+                if self.audition.has_reference() {
                     self.toggle_reference_audition();
                 } else {
-                    self.audition(false);
+                    self.play(false);
                 }
             }
             Message::Stop => {
                 self.stop_audition();
             }
             Message::Previous => self.seek_to_selection_start(),
-            Message::MonitorGain(value) => {
-                self.monitor_db = value;
-                if let Some(audition) = &self.audition {
-                    audition.set_monitor(10.0_f32.powf(value / 20.0));
-                }
-            }
+            Message::MonitorGain(value) => self.audition.set_monitor(value),
             Message::KeyPressed(key, modifiers) => {
                 if self.sound_typing {
                     return Task::none();
@@ -8841,12 +8379,12 @@ impl CleanSlateApp {
             }
             Message::Export => self.export_current(),
             Message::ExportLayout(layout) => {
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.settings.layout = layout;
                 }
             }
             Message::ExportEncoding(encoding) => {
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.settings.encoding = encoding;
                 }
             }
@@ -8855,11 +8393,11 @@ impl CleanSlateApp {
                     .set_directory(dialog_start_directory())
                     .pick_folder()
                     .map(|path| available_export_path(&path));
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.destination = destination;
                 }
             }
-            Message::CancelExportDialog => self.export_dialog = None,
+            Message::CancelExportDialog => self.export.dialog = None,
             Message::Help => {
                 self.help_open = true;
                 self.help_close_selected = false;
@@ -8995,12 +8533,7 @@ impl CleanSlateApp {
                 | TimelineEvent::DragEnd(sample) => {
                     self.timeline.seek(sample);
                     self.timeline.follow_playhead(self.playback_scroll);
-                    if let Some(range) = &mut self.audition_range {
-                        range.0 = sample.min(range.1);
-                    }
-                    if let Some(audition) = &self.audition {
-                        audition.seek(sample);
-                    }
+                    self.audition.seek(sample);
                 }
                 TimelineEvent::Zoom {
                     cursor_x,
@@ -9081,11 +8614,10 @@ impl CleanSlateApp {
         } else {
             |event, status, _| application_input_event(event, status, false)
         });
-        let processing = if self.processing.is_some()
-            || self.exporting.is_some()
+        let processing = if self.export.is_busy()
             || self.imports.is_busy()
             || self.analysis.is_busy()
-            || self.audition_preparation.is_busy()
+            || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
         {
             let interval = if self.analysis.is_busy() || self.imports.is_busy() {
@@ -9097,13 +8629,13 @@ impl CleanSlateApp {
         } else {
             Subscription::none()
         };
-        let playback = if self.audition.is_some() && !self.window_minimized {
+        let playback = if self.audition.is_playing() && !self.window_minimized {
             window::frames().map(|_| Message::PlaybackFrame)
         } else {
             Subscription::none()
         };
         // Iced has no minimized event. Query only during playback, at two checks per second.
-        let visibility = if self.audition.is_some() {
+        let visibility = if self.audition.is_playing() {
             iced::time::every(Duration::from_millis(500)).map(|_| Message::CheckWindowVisibility)
         } else {
             Subscription::none()
@@ -9643,7 +9175,7 @@ impl CleanSlateApp {
             })
             .into();
         }
-        if let Some(dialog) = &self.export_dialog {
+        if let Some(dialog) = &self.export.dialog {
             return stack![
                 responsive(|size| self.workspace(
                     compact_workspace(size.width),
@@ -10243,12 +9775,9 @@ impl CleanSlateApp {
 
     fn export_controls(&self) -> Element<'_, Message> {
         let mut controls = column![].spacing(8);
-        if let Some(processing) = &self.processing {
+        if let Some(percent) = self.export.render_progress() {
             controls = controls
-                .push(text(format!(
-                    "Preparing WAV files: {}%",
-                    processing.progress.load(Ordering::Relaxed)
-                )))
+                .push(text(format!("Preparing WAV files: {percent}%")))
                 .push(
                     button("Cancel WAV preparation")
                         .style(secondary_button)
@@ -10268,14 +9797,14 @@ impl CleanSlateApp {
                     .on_press_maybe(self.can_prepare_export().then_some(LegacyButton::Export)),
             );
         }
-        if self.exporting.is_some() {
+        if self.export.is_saving() {
             controls = controls.push(text("Checking and saving WAV files…")).push(
                 button("Cancel saving")
                     .style(secondary_button)
                     .on_press(LegacyButton::Cancel),
             );
         }
-        if let Some(error) = &self.export_error {
+        if let Some(error) = &self.export.error {
             controls = controls.push(
                 container(scrollable(
                     text(format!("Export blocked: {error}"))
@@ -10473,7 +10002,7 @@ impl CleanSlateApp {
                     .then_some(LegacyButton::NewProject)
             ),
             button("Open project").style(quiet_button).on_press_maybe(
-                (!self.imports.is_busy() && self.processing.is_none())
+                (!self.imports.is_busy() && !self.export.is_rendering())
                     .then_some(LegacyButton::OpenProject)
             ),
             self.action_control(
@@ -10646,19 +10175,19 @@ impl CleanSlateApp {
                 };
                 let mut header = row![
                     button(
-                        text(if self.solo_tracks & (1u64 << index) != 0 {
+                        text(if self.audition.is_soloed(index) {
                             "Solo · on"
                         } else {
                             "Solo"
                         })
                         .size(14)
                     )
-                    .style(if self.solo_tracks & (1u64 << index) != 0 {
+                    .style(if self.audition.is_soloed(index) {
                         selected_button
                     } else {
                         secondary_button
                     })
-                    .selected(self.solo_tracks & (1u64 << index) != 0)
+                    .selected(self.audition.is_soloed(index))
                     .on_press(LegacyButton::SoloTrack(index)),
                     title,
                     text(if self.editing_track() == Some(index) {
@@ -11189,19 +10718,15 @@ impl CleanSlateApp {
             inspector.into()
         };
         let can_audition = self.analysis.preview.is_some()
-            || self.audition_mode == AuditionMode::Original
+            || self.audition.mode == AuditionMode::Original
                 && self
                     .project
                     .as_ref()
                     .is_some_and(|project| crate::original_envelopes(project).is_ok());
-        let can_stop = self.audition.is_some()
-            || self.audition_range.is_some()
-            || self.audition_preparation.is_busy();
-        let playback_icon = if self
-            .reference_audition
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.paused)
-        {
+        let can_stop = self.audition.is_playing()
+            || self.audition.is_waiting()
+            || self.audition.is_preparing();
+        let playback_icon = if self.audition.reference_paused() == Some(false) {
             ToolbarIcon::Pause
         } else {
             ToolbarIcon::Play
@@ -11211,9 +10736,9 @@ impl CleanSlateApp {
             self.timeline.playhead() / TICKS_PER_SECOND / 60,
             (self.timeline.playhead() % (TICKS_PER_SECOND * 60)) as f64 / TICKS_PER_SECOND as f64
         ))];
-        if let Some(status) = self.audition_status().or_else(|| {
-            self.audition_preparation
-                .is_busy()
+        if let Some(status) = self.audition.status().or_else(|| {
+            self.audition
+                .is_preparing()
                 .then_some("Preparing playback…")
         }) {
             timestamp = timestamp.push(text(status).size(13));
@@ -11288,7 +10813,7 @@ impl CleanSlateApp {
                 LegacyButton::Removed,
             ),
         ] {
-            let selected = self.audition_mode == mode;
+            let selected = self.audition.mode == mode;
             let enabled = mode == AuditionMode::Original || self.analysis.preview.is_some();
             listening_modes = listening_modes.push(
                 self.shortcut_control(
@@ -11312,8 +10837,8 @@ impl CleanSlateApp {
         }
         let listening = row![
             listening_modes,
-            text(format!("Monitor {:+.1} dB", self.monitor_db)),
-            slider(-24.0..=6.0, self.monitor_db, Message::MonitorGain)
+            text(format!("Monitor {:+.1} dB", self.audition.monitor_db)),
+            slider(-24.0..=6.0, self.audition.monitor_db, Message::MonitorGain)
                 .step(1.0_f32)
                 .width(120),
         ]
@@ -11483,9 +11008,9 @@ impl CleanSlateApp {
                     );
                 }
             }
-            if let Some(status) = self.audition_status() {
+            if let Some(status) = self.audition.status() {
                 menu = menu.push(text(status).size(14));
-            } else if self.reference_audition.as_ref().is_some_and(|s| s.paused) {
+            } else if self.audition.reference_paused() == Some(true) {
                 menu = menu.push(
                     text(format!(
                         "Audition paused · {} resumes",
@@ -11493,7 +11018,7 @@ impl CleanSlateApp {
                     ))
                     .size(14),
                 );
-            } else if self.audition.is_none()
+            } else if !self.audition.is_playing()
                 && let Some(error) = self.messages.first()
             {
                 menu = menu.push(text(error).size(14));

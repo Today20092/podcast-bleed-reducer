@@ -11,6 +11,8 @@ mod appearance;
 mod audio_io;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod audition;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod audition_session;
 #[cfg(feature = "desktop-ui")]
 mod button_action;
 mod delivery;
@@ -20,6 +22,8 @@ mod editor_benchmark;
 mod editor_drawing;
 mod editor_workflow;
 mod effective_envelope;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod export_session;
 #[cfg(feature = "desktop-ui")]
 mod gain_editor;
 #[cfg(feature = "desktop-ui")]
