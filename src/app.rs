@@ -10,8 +10,9 @@ use crate::{
     shortcuts::{Binding, Command, Context, DEFINITIONS, Shortcuts},
     timebase::{TICKS_PER_SECOND, TimePosition},
     timeline::{PlaybackScroll, TimelineEvent, TimelineViewport},
+    timeline_canvas::{self, ExampleEvent, TimelineCanvas},
     validate_export,
-    waveform::{self, ExampleEvent, TimelineCanvas, WaveformCache},
+    waveform_cache::{self, WaveformCache},
 };
 use iced::{
     Element, Fill, Length, Subscription, Task, Theme, keyboard,
@@ -1965,7 +1966,7 @@ mod tests {
 
     fn drawn_waveform(
         app: &super::CleanSlateApp,
-        state: &crate::waveform::TimelineCanvasState,
+        state: &crate::timeline_canvas::TimelineCanvasState,
         renderer: &iced::Renderer,
         theme: &iced::Theme,
         bounds: iced::Rectangle,
@@ -2051,8 +2052,8 @@ mod tests {
 
     #[test]
     fn waveform_display_modes_change_geometry_without_changing_audio_or_reusing_stale_cache() {
-        use crate::waveform::WaveformDisplay;
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        use crate::timeline_canvas::WaveformDisplay;
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.5; 4096]);
         let waveform = builder.finish(48_000);
         let mut app = super::CleanSlateApp {
@@ -2071,7 +2072,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let mut shapes = vec![];
         let audio_mode = app.audition_mode;
@@ -2119,7 +2120,7 @@ mod tests {
         write_wav(&source, &[0.25; 4096]);
         let project = synchronized_project(root.join("session.cleanslate"), vec![source]).unwrap();
         let envelope = crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         let waveform = builder.finish(48_000);
         let mut app = super::CleanSlateApp {
@@ -2153,7 +2154,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let waveform_state = crate::waveform::TimelineCanvasState::default();
+        let waveform_state = crate::timeline_canvas::TimelineCanvasState::default();
         let gain_state = crate::gain_editor::GainCanvasState::default();
         let mut previous_waveform = None;
         let mut previous_gain = None;
@@ -2224,7 +2225,7 @@ mod tests {
     #[test]
     fn visibility_observations_preserve_canvas_and_background_job_delivery() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
@@ -2232,7 +2233,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let before = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         let (sender, result) = std::sync::mpsc::channel();
@@ -2262,7 +2263,7 @@ mod tests {
     #[test]
     fn unchanged_worker_polls_retain_the_drawn_waveform() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
@@ -2276,7 +2277,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let mut previous = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         let started = std::time::Instant::now();
@@ -2301,7 +2302,7 @@ mod tests {
     #[test]
     fn polled_source_waveforms_replace_cached_drawing_and_failure_restores_it() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
@@ -2309,7 +2310,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let previous = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         let (sender, events) = std::sync::mpsc::channel();
@@ -2322,7 +2323,7 @@ mod tests {
             publish: None,
             committing: false,
         });
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[-0.5; 4096]);
         sender
             .send(super::SourceEvent::Waveform(0, builder.finish(48_000)))
@@ -2414,7 +2415,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let source = root.join("voice.wav");
         write_wav(&source, &vec![0.0; 48000]);
-        let waveforms = crate::waveform::load_or_build(
+        let waveforms = crate::waveform_cache::load_or_build(
             &root.join("session.cleanslate"),
             std::slice::from_ref(&source),
         )
@@ -5515,7 +5516,7 @@ pub struct CleanSlateApp {
     timeline: TimelineViewport,
     playback_scroll: PlaybackScroll,
     meters_at_playhead: bool,
-    waveform_display: waveform::WaveformDisplay,
+    waveform_display: timeline_canvas::WaveformDisplay,
     solo_tracks: u64,
     drawing_revision: u64,
     window_minimized: bool,
@@ -5674,7 +5675,7 @@ impl Default for CleanSlateApp {
             timeline: TimelineViewport::default(),
             playback_scroll: PlaybackScroll::Page,
             meters_at_playhead: true,
-            waveform_display: waveform::WaveformDisplay::Both,
+            waveform_display: timeline_canvas::WaveformDisplay::Both,
             solo_tracks: 0,
             drawing_revision: 0,
             window_minimized: false,
@@ -5832,7 +5833,7 @@ fn load_sources(
         })
         .map_err(|error| error.to_string())?;
     let _ = sender.send(SourceEvent::Stage("Loading waveforms"));
-    let waveform_result = waveform::load_source_waveforms(&inputs, |index, waveform| {
+    let waveform_result = waveform_cache::load_source_waveforms(&inputs, |index, waveform| {
         let _ = sender.send(SourceEvent::Waveform(index, waveform.clone()));
     });
     let mut warnings: Vec<_> = local_project_notice.into_iter().collect();
@@ -6026,7 +6027,7 @@ enum Message {
     LockPlayhead,
     CenterPlayhead,
     ToggleMeterPlacement,
-    WaveformDisplay(waveform::WaveformDisplay),
+    WaveformDisplay(timeline_canvas::WaveformDisplay),
     SoloTrack(usize),
     SetupDetails(bool),
     AnalysisDetails(bool),
@@ -6177,7 +6178,7 @@ legacy_buttons! {
     UndoGain => "UndoGain: Legacy command pending migration; existing availability and keyboard binding retained.",
     UndoReferences => "UndoReferences: Legacy command pending migration; existing availability and keyboard binding retained.",
     Validate => "Validate: Legacy command pending migration; existing availability and keyboard binding retained.",
-    WaveformDisplay(a: waveform::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
+    WaveformDisplay(a: timeline_canvas::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
 }
 
 struct RegisteredButton(Command);
@@ -12231,9 +12232,9 @@ impl CleanSlateApp {
         );
         let mut waveform_modes = row![].spacing(4).align_y(iced::Center);
         for mode in [
-            waveform::WaveformDisplay::Original,
-            waveform::WaveformDisplay::Processed,
-            waveform::WaveformDisplay::Both,
+            timeline_canvas::WaveformDisplay::Original,
+            timeline_canvas::WaveformDisplay::Processed,
+            timeline_canvas::WaveformDisplay::Both,
         ] {
             let selected = self.waveform_display == mode;
             let control = button(container(ToolbarIcon::Waveform(mode).view(None)).center(Fill))

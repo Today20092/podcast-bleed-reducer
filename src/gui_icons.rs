@@ -6,7 +6,7 @@ use iced::{
 
 #[derive(Clone, Copy)]
 pub(crate) enum ToolbarIcon {
-    Waveform(crate::waveform::WaveformDisplay),
+    Waveform(crate::timeline_canvas::WaveformDisplay),
     CatchUp,
     Lock { locked: bool },
     Center,
@@ -20,13 +20,13 @@ pub(crate) enum ToolbarIcon {
 impl ToolbarIcon {
     pub(crate) fn view<Message: 'static>(self, tint: Option<Color>) -> Element<'static, Message> {
         let bytes: &'static [u8] = match self {
-            Self::Waveform(crate::waveform::WaveformDisplay::Original) => {
+            Self::Waveform(crate::timeline_canvas::WaveformDisplay::Original) => {
                 include_bytes!("../assets/ui/waveform-original.svg")
             }
-            Self::Waveform(crate::waveform::WaveformDisplay::Processed) => {
+            Self::Waveform(crate::timeline_canvas::WaveformDisplay::Processed) => {
                 include_bytes!("../assets/ui/waveform-processed.svg")
             }
-            Self::Waveform(crate::waveform::WaveformDisplay::Both) => {
+            Self::Waveform(crate::timeline_canvas::WaveformDisplay::Both) => {
                 include_bytes!("../assets/ui/waveform-both.svg")
             }
             Self::CatchUp => include_bytes!("../assets/lucide/arrow-right-to-line.svg"),

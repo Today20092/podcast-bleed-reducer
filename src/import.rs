@@ -1,7 +1,7 @@
 //! Transient recording jobs. Provisional audio never enters a Project.
 use crate::{
     AudioSource, RenderBlocker, SourceMetadata, SourceStamp, project::SourceIdentity,
-    waveform::WaveformCache,
+    waveform_cache::WaveformCache,
 };
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -159,14 +159,14 @@ fn prepare(
     let cached = fingerprints
         .iter()
         .zip(&metadata)
-        .map(|(h, m)| crate::waveform::import_cache(h, *m))
+        .map(|(h, m)| crate::waveform_cache::import_cache(h, *m))
         .collect::<Option<Vec<_>>>();
     if let Some(cached) = &cached {
         send(sender, Event::Preview(cached.clone()))?;
     }
     let mut builders: Vec<_> = sources
         .iter()
-        .map(|_| crate::waveform::WaveformBuilder::default())
+        .map(|_| crate::waveform_cache::WaveformBuilder::default())
         .collect();
     let mut counts = vec![0_u64; sources.len()];
     let mut last_refinement = Instant::now();
@@ -244,7 +244,7 @@ fn prepare(
         fingerprints.into_iter().zip(metadata).zip(&waveforms)
     {
         crate::prepared_analysis::check_cancelled(Some(cancelled))?;
-        crate::waveform::save_import_cache(fingerprint, metadata, waveform);
+        crate::waveform_cache::save_import_cache(fingerprint, metadata, waveform);
     }
     eprintln!(
         "IMPORT_STAGES preview_ms={preview_ms} hash_ms={} validation_ms={} total_ms={} container_hashes=1 selected_channels={}",
@@ -437,7 +437,8 @@ mod tests {
                     assert_eq!(identity.metadata, source.metadata(None).unwrap());
                 }
                 assert!(waveforms.iter().all(|w| w.sample_count == 30_001));
-                let reopened = crate::waveform::load_source_waveforms(&sources, |_, _| {}).unwrap();
+                let reopened =
+                    crate::waveform_cache::load_source_waveforms(&sources, |_, _| {}).unwrap();
                 assert_eq!(
                     serde_json::to_value(waveforms).unwrap(),
                     serde_json::to_value(reopened).unwrap()

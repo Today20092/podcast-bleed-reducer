@@ -59,11 +59,12 @@ mod temporal_ownership;
 mod timebase;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 pub mod timeline;
+#[cfg(feature = "desktop-ui")]
+mod timeline_canvas;
 pub mod updater;
 mod vad;
 mod wav_delivery;
-#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
-mod waveform;
+pub mod waveform_cache;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod worker_lifetime;
 
