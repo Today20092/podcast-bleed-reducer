@@ -11,9 +11,6 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-pub const REFERENCE_MAPPING_RECIPE: &str =
-    "trusted-solo-mean0.6-margin0.2-coverage0.75-room0.3-one-to-one-v1";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReferenceLabel {
     pub id: u64,

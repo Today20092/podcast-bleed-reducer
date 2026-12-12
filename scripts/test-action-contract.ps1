@@ -1,6 +1,8 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/button_action.rs'))
+$controls = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/gui_controls.rs'))
+$contract = [regex]::Match($controls, '(?s)pub\(crate\) trait ButtonAction<Message> \{.*?\n\}\s+pub\(crate\) fn message<Message>.*?\n\}').Value
+if (-not $contract) { throw 'ButtonAction and its message function must stay together in src/gui_controls.rs.' }
 $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ("cleanslate-action-contract-" + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($fixtureRoot) | Out-Null
 $fixture = Join-Path $fixtureRoot 'contract.rs'
@@ -8,7 +10,7 @@ $metadata = Join-Path $fixtureRoot 'contract.rmeta'
 $diagnostics = Join-Path $fixtureRoot 'diagnostics.txt'
 try {
     $example = @"
-mod contract { include!(r#"$source"#); }
+mod contract { $contract }
 struct Message;
 struct NewAction;
 fn omitted_registration() { let _: Message = contract::message(NewAction); }

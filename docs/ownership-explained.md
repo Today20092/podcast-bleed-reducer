@@ -226,6 +226,6 @@ Independent recording evaluation and owner listening acceptance remain pending.
 - [Fixed speech detection](../src/vad.rs)
 - [Editor analysis order](../src/editor_workflow.rs)
 - [Bleed and acoustic measurements](../src/acoustics.rs)
-- [Model training and inference](../src/ownership_model.rs)
+- [Model training and inference](../crates/ownership-model/src/lib.rs)
 - [Ownership decisions over time](../src/temporal_ownership.rs)
 - [Architecture decision](adr/0006-offline-supervised-editable-envelopes.md)

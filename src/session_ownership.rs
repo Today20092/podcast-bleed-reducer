@@ -11,6 +11,12 @@ use std::{
         atomic::{AtomicBool, AtomicU8},
     },
 };
+
+impl From<cleanslate_ownership_model::RenderBlocker> for crate::RenderBlocker {
+    fn from(error: cleanslate_ownership_model::RenderBlocker) -> Self {
+        Self(error.0)
+    }
+}
 pub const OWNERSHIP_FEATURE_RECIPE: &str =
     "acoustic-raw-silero-acoustic08-uniontruth-centers-fulltime-classcap2048-trackbound-v3";
 pub const OWNERSHIP_FRAME_TICKS: u64 = TICKS_PER_SECOND * 32 / 1000;
@@ -303,7 +309,7 @@ impl SessionOwnershipCache {
             .max()
             .unwrap_or(0);
         let key = crate::storage::json_sha256(
-            &serde_json::json!({"recipe":OWNERSHIP_FEATURE_RECIPE,"model":crate::OWNERSHIP_MODEL_RECIPE,"mapping":mapping.cache_key,"acoustics":acoustics.cache_key,"settings":settings}),
+            &serde_json::json!({"recipe":OWNERSHIP_FEATURE_RECIPE,"model":cleanslate_ownership_model::OWNERSHIP_MODEL_RECIPE,"mapping":mapping.cache_key,"acoustics":acoustics.cache_key,"settings":settings}),
         );
         if let Some(accepted) = &self.accepted
             && accepted.cache_key == key

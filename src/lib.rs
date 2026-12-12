@@ -13,8 +13,6 @@ mod audio_io;
 mod audition;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod audition_session;
-#[cfg(feature = "desktop-ui")]
-mod button_action;
 mod delivery;
 pub mod detector_quality;
 mod editor_benchmark;
@@ -38,7 +36,6 @@ mod import;
 mod import_session;
 pub mod legacy;
 mod media;
-mod ownership_model;
 mod package_check;
 #[cfg(feature = "desktop-ui")]
 mod parameter_dial;
@@ -68,7 +65,7 @@ pub mod waveform_cache;
 mod worker_lifetime;
 
 pub use acoustic_transfer::AcousticEstimatorComparison;
-pub use acoustics::*;
+pub use acoustics::{AcousticEvidenceCache, TrackAcousticFeatures, TransferStatus};
 pub use analysis_audio::{
     ANALYSIS_RESAMPLER_RECIPE, ANALYSIS_SAMPLE_RATE, AUDIO_DECODER_RECIPE, AnalysisAudioIdentity,
     PreparedAnalysisAudio, prepare_analysis_audio, prepare_analysis_audio_in,
@@ -79,27 +76,48 @@ pub use audio_io::{
     validate_cancellable, wav_channel_sources,
 };
 pub use audition::{AuditionMode, AuditionPlayback, PreparedAudio};
+pub use cleanslate_ownership_model::{
+    OwnershipModel, OwnershipTrainingExample, OwnershipTrainingSettings,
+};
 pub use delivery::{
     ExportEncoding, ExportLayout, ExportSettings, PreparedExport, PreparedSupervisedRender,
     PublishedSupervisedRender, RenderGeneration, SupervisedRenderSnapshot, export, prepare_export,
     prepare_export_in_order, prepare_export_with_settings, prepare_render, validate_export,
 };
-pub use editor_benchmark::*;
+pub use editor_benchmark::{
+    benchmark_editor_gain_edits, benchmark_editor_project_command, measure_editor_cancellation,
+};
 pub use editor_drawing::{
     GainDrawingBucket, OverviewBand, OverviewState, OwnershipOverview, visible_automatic_buckets,
     visible_gain_buckets, visible_gain_curve,
 };
-pub use editor_workflow::*;
-pub use effective_envelope::*;
+pub use editor_workflow::{
+    AnalysisPreview, EDITOR_ANALYSIS_RECIPE, EditorAnalysisIdentity, EditorAnalysisResult,
+    EditorAnalysisWorker, editor_audition_envelopes, original_envelopes, project_fade_settings,
+};
+pub use effective_envelope::{
+    AutomaticEnvelope, BoundedGainBounds, EFFECTIVE_ENVELOPE_RECIPE, EffectiveEnvelopeCache,
+    EffectiveEnvelopes, GainEnvelope, GainFadeSettings,
+};
 #[cfg(feature = "desktop-ui")]
 pub use gain_editor::{GainEditorEvent, GainPointer, hit_gain_point};
-pub use ownership_model::*;
 pub use package_check::package_self_check;
-pub use project::*;
-pub use session_ownership::*;
+pub use project::{
+    AnalysisRecipe, BoundProtection, EnvelopePoint, GainConstraints, GainEditDraft, GainPointDrag,
+    GainRegionAction, ManualGainEdit, ManualInterpolation, Project, Protection, ReferenceLabel,
+    RenderState, ResultState, ReviewState, SourceBinding, SourceIdentity, SpeakerId,
+    SpeakerMapping, TrackId, WorkflowStep, reference_readiness,
+};
+pub use session_ownership::{
+    OWNERSHIP_FEATURE_RECIPE, OWNERSHIP_FRAME_TICKS, OwnershipCacheStats, SessionOwnership,
+    SessionOwnershipCache, SessionOwnershipModels,
+};
 pub use sound::{AutomixParameters, SoundSettings};
 pub use storage::{RenderBlocker, SourceStamp};
-pub use temporal_ownership::*;
+pub use temporal_ownership::{
+    ReviewWarning, TemporalEvidence, TemporalEvidenceGrid, TemporalOwnership,
+    TemporalOwnershipCache, TemporalSettings, TemporalTrackState, TemporalWarning,
+};
 pub use timebase::{
     Rounding, SourceTimebase, TICKS_PER_SECOND, TimePosition, TimeRange, time_from_seconds,
 };

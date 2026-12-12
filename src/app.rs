@@ -505,7 +505,7 @@ mod tests {
         use super::{CleanSlateApp, Command, Message, PlaybackScroll};
         use iced::keyboard::{Key, Modifiers};
         let mut app = CleanSlateApp::default();
-        let button = crate::button_action::message(super::RegisteredButton(Command::CatchUp));
+        let button = crate::gui_controls::message(super::RegisteredButton(Command::CatchUp));
         let _ = app.update(button);
         assert_eq!(app.playback_scroll, PlaybackScroll::Off);
         let _ = app.update(Message::KeyPressed(
@@ -618,7 +618,7 @@ mod tests {
         let mode = app.playback_scroll;
         let _ = app.update(Message::Settings);
         assert!(!app.action_available(Command::CatchUp));
-        let _ = app.update(crate::button_action::message(super::RegisteredButton(
+        let _ = app.update(crate::gui_controls::message(super::RegisteredButton(
             Command::CatchUp,
         )));
         let _ = app.update(Message::KeyPressed(
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(app.playback_scroll, mode);
         let _ = app.update(Message::CloseHelp);
         assert!(app.action_available(Command::CatchUp));
-        let _ = app.update(crate::button_action::message(super::RegisteredButton(
+        let _ = app.update(crate::gui_controls::message(super::RegisteredButton(
             Command::CatchUp,
         )));
         assert_ne!(app.playback_scroll, mode);
@@ -5035,7 +5035,7 @@ fn menu_action(index: usize) -> Message {
     if index == 6 {
         return Message::InvokeAction(Command::Support);
     }
-    crate::button_action::message(legacy_menu_action(index))
+    crate::gui_controls::message(legacy_menu_action(index))
 }
 
 fn version_info(version: &str, build: Option<&str>, os: &str, arch: &str) -> String {
@@ -5450,7 +5450,7 @@ macro_rules! legacy_buttons {
     ($($variant:ident $(($($arg:ident: $ty:ty),*))? => $reason:literal),* $(,)?) => {
         #[derive(Clone)]
         enum LegacyButton { $($variant $(($($ty),*))?),* }
-        impl crate::button_action::ButtonAction<Message> for LegacyButton {
+        impl crate::gui_controls::ButtonAction<Message> for LegacyButton {
             fn into_message(self) -> Message {
                 match self { $(Self::$variant $(($($arg),*))? => {
                     let _reason = $reason;
@@ -5527,7 +5527,7 @@ legacy_buttons! {
 }
 
 struct RegisteredButton(Command);
-impl crate::button_action::ButtonAction<Message> for RegisteredButton {
+impl crate::gui_controls::ButtonAction<Message> for RegisteredButton {
     fn into_message(self) -> Message {
         Message::InvokeAction(self.0)
     }
