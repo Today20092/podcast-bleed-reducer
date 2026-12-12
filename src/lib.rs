@@ -1,6 +1,8 @@
 mod acoustic_transfer;
 mod acoustics;
 mod analysis_audio;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod analysis_session;
 #[cfg(feature = "desktop-ui")]
 pub mod app;
 // Core builds retain mixed cache/display modules; their desktop-only helpers have no callers.
@@ -26,8 +28,10 @@ mod gui_controls;
 mod gui_disclosure;
 #[cfg(feature = "desktop-ui")]
 mod gui_icons;
-#[cfg(feature = "desktop-ui")]
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod import;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod import_session;
 pub mod legacy;
 mod media;
 mod ownership_model;

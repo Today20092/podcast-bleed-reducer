@@ -74,9 +74,10 @@ impl CleanSlateApp {
                 });
             match result {
                 Ok(true) => {
-                    self.preview_parameters = self.project.as_ref().unwrap().parameters();
+                    let project = self.project.as_ref().unwrap();
+                    self.preview_parameters = project.parameters();
+                    self.analysis.update_parameters(project);
                     self.render_generation.invalidate();
-                    self.queue_preview(Duration::from_millis(40));
                 }
                 Ok(false) => {}
                 Err(error) => self.preset_dialog.as_mut().unwrap().error = Some(error),

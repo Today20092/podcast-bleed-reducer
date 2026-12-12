@@ -202,21 +202,6 @@ impl Project {
         path: impl Into<PathBuf>,
         inputs: Vec<crate::AudioSource>,
     ) -> io::Result<Self> {
-        Self::create_sources(path.into(), inputs, false)
-    }
-
-    pub(crate) fn prepare_from_sources(
-        path: PathBuf,
-        inputs: Vec<crate::AudioSource>,
-    ) -> io::Result<Self> {
-        Self::create_sources(path, inputs, true)
-    }
-
-    fn create_sources(
-        path: PathBuf,
-        inputs: Vec<crate::AudioSource>,
-        deferred_save: bool,
-    ) -> io::Result<Self> {
         let sources = inputs
             .into_iter()
             .enumerate()
@@ -224,7 +209,7 @@ impl Project {
                 SourceIdentity::read(path, TrackId(index as u64 + 1), SpeakerId(index as u64 + 1))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        Self::create_identities(path, sources, deferred_save)
+        Self::create_identities(path.into(), sources, false)
     }
 
     fn create_identities(
