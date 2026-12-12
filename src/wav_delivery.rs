@@ -94,7 +94,7 @@ pub(crate) fn encode_delivery(
         .collect();
     let mut remaining = frames;
     while remaining > 0 {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let count = remaining.min(block_frames as u64) as usize;
         for (channel, reader) in readers.iter_mut().enumerate() {
             let mut read = 0;

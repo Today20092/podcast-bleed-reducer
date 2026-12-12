@@ -1,5 +1,6 @@
 //! Read-only source evaluation; writes metrics, never audio.
-use rust_app::{CalibrationExample, CalibrationKind, OwnershipSettings, SourceStamp};
+use rust_app::SourceStamp;
+use rust_app::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
 use std::{fs, io::Write, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

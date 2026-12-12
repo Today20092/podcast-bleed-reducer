@@ -127,7 +127,7 @@ fn prepare(
         .iter()
         .map(|s| s.metadata(Some(cancelled)))
         .collect::<Result<Vec<_>, _>>()?;
-    crate::engine::validate_source_metadata(&metadata)?;
+    crate::audio_io::validate_source_metadata(&metadata)?;
     send(
         sender,
         Event::Metadata(
@@ -230,7 +230,7 @@ fn prepare(
             "Source changed during import; Retry to inspect it again.".into(),
         ));
     }
-    crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+    crate::storage::check_cancelled(Some(cancelled))?;
     let identities = sources
         .iter()
         .cloned()
@@ -243,7 +243,7 @@ fn prepare(
     for ((fingerprint, metadata), waveform) in
         fingerprints.into_iter().zip(metadata).zip(&waveforms)
     {
-        crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+        crate::storage::check_cancelled(Some(cancelled))?;
         crate::waveform_cache::save_import_cache(fingerprint, metadata, waveform);
     }
     eprintln!(
@@ -283,7 +283,7 @@ fn coarse_preview(
         let file_length = reader.inner.seek(SeekFrom::End(0))?;
         reader.inner.seek(SeekFrom::Start(12))?;
         let data_start = loop {
-            crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+            crate::storage::check_cancelled(Some(cancelled))?;
             let mut chunk = [0_u8; 8];
             reader.inner.read_exact(&mut chunk)?;
             let start = reader.inner.stream_position()?;
@@ -345,7 +345,7 @@ fn sampled_preview(
     let mut buffer = vec![0.0_f32; 128 * channels];
     let mut peaks = vec![Vec::new(); sources.len()];
     for start in (0..count).step_by(bucket) {
-        crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+        crate::storage::check_cancelled(Some(cancelled))?;
         let length = 128.min(count - start);
         let read = read(start, length, &mut buffer[..length * channels])?;
         if read != length {

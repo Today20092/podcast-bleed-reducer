@@ -54,9 +54,6 @@ mod storage {
     pub fn atomic_save(_: &std::path::Path, _: &[u8]) -> Result<(), crate::RenderBlocker> {
         unreachable!("probe never saves files")
     }
-}
-pub use editor_drawing::{visible_automatic_buckets, visible_gain_buckets};
-mod prepared_analysis {
     pub fn check_cancelled(
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), crate::RenderBlocker> {
@@ -67,6 +64,7 @@ mod prepared_analysis {
         }
     }
 }
+pub use editor_drawing::{visible_automatic_buckets, visible_gain_buckets};
 
 fn main() {
     use iced::widget::canvas::Program;
@@ -164,7 +162,6 @@ fn main() {
     let constraints = project.gain_constraints();
     let preview = AnalysisPreview {
         stems: project.source_paths(),
-        regions: vec![],
         envelopes: effective.clone(),
         protections: vec![],
         parameters: project.parameters(),

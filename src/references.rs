@@ -66,7 +66,7 @@ pub fn reference_readiness(
         .iter()
         .filter(|label| label.active_speakers.is_empty())
     {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if !project.reference_label_is_current(label) {
             result.issues.push(format!(
                 "Reference {} has changed source bindings; relink and review it.",
@@ -88,7 +88,7 @@ pub fn reference_readiness(
         .iter()
         .filter(|label| !label.active_speakers.is_empty())
     {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if !project.reference_label_is_current(label) {
             result.issues.push(format!(
                 "Reference {} has changed source bindings; relink and review it.",
@@ -133,7 +133,7 @@ fn reference_rms(
     let mut mean = 0.0;
     let mut square = 0.0;
     while start < end {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let next = start.saturating_add(4096).min(end);
         for sample in audio.read_frames(start..next)? {
             count += 1;

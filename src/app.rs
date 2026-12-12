@@ -1,8 +1,5 @@
-#[cfg(test)]
-use crate::CalibrationKind;
 use crate::{
-    AnalysisPreview, AutomixParameters, Comparison, Project, RenderState, ReviewWorkspace,
-    SpeakerId, TimeRange,
+    AnalysisPreview, AutomixParameters, Project, RenderState, SpeakerId, TimeRange,
     appearance::{self, Appearance, colors},
     audition::{AuditionMode, AuditionPreparation, LiveAudition},
     gui_controls::button,
@@ -1050,7 +1047,6 @@ mod tests {
         app.audition_range = Some((0, crate::TICKS_PER_SECOND));
         app.preview = Some(crate::AnalysisPreview {
             stems: vec![source.clone()],
-            regions: vec![],
             envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)],
             protections: vec![],
             parameters: Default::default(),
@@ -1085,7 +1081,7 @@ mod tests {
             &app.render_generation
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
-        assert!(app.review.is_none() && app.preview.is_none());
+        assert!(app.preview.is_none());
         assert!(app.supervised_result.is_none() && app.effective_result.is_none());
         assert!(app.preview_processing.is_none() && app.preview_pending.is_none());
         assert!(app.audition.is_none() && app.audition_range.is_none());
@@ -2061,7 +2057,6 @@ mod tests {
             waveforms: vec![waveform],
             preview: Some(crate::AnalysisPreview {
                 stems: vec![],
-                regions: vec![],
                 protections: vec![],
                 envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()],
                 parameters: Default::default(),
@@ -2131,7 +2126,6 @@ mod tests {
         };
         app.preview = Some(crate::AnalysisPreview {
             stems: app.project.as_ref().unwrap().source_paths(),
-            regions: vec![],
             envelopes: vec![envelope.clone()],
             protections: vec![],
             parameters: app.project.as_ref().unwrap().parameters(),
@@ -3180,26 +3174,6 @@ mod tests {
             "Inspector selection has no track binding"
         );
         let _ = app.update(Message::TrackTimeline(0, TimelineEvent::Select(start, end)));
-        let mut review = crate::ReviewWorkspace::default();
-        review.warnings.push(
-            serde_json::from_value(serde_json::json!({
-                "start": 0,
-                "end": start,
-                "label": "Quiet speech",
-                "affected_tracks": [1],
-                "region": 0,
-                "analysis_identity": null
-            }))
-            .unwrap(),
-        );
-        app.review = Some(review);
-        let _ = app.update(Message::SelectSupervisedWarning(0));
-        assert_eq!(app.timeline.selection(), Some((0, start)));
-        let _ = app.update(Message::OpenReferenceMenu(0, point));
-        assert!(
-            app.reference_menu.is_none(),
-            "Review navigation cannot reuse an old track binding"
-        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3495,24 +3469,15 @@ mod tests {
         assert!(app.project.as_ref().unwrap().protections().is_empty());
         let source = app.project.as_ref().unwrap().source_paths()[0].clone();
         write_wav(&source, &vec![0.0; 96_000]);
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::RoomTone,
-            0,
-        ));
+        app.reference_speakers.clear();
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error
                 .as_deref()
                 .unwrap()
                 .contains("changed")
         );
-        assert!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .is_empty()
-        );
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
         assert!(app.preview_processing.is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -3532,67 +3497,43 @@ mod tests {
         };
         app.timeline
             .set_total_samples(crate::timebase::detector_time(48_000));
-        let _ = app.update(super::Message::CalibrationMode(true));
+        app.calibrating = true;
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Select(
                 crate::timebase::detector_time(24_001),
                 crate::timebase::detector_time(1),
             ),
         ));
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::RoomTone,
-            0,
-        ));
+        app.reference_speakers.clear();
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error.is_none(),
             "{:?}",
             app.calibration_error
         );
+        let labels = app.project.as_ref().unwrap().reference_labels();
+        assert_eq!(labels.len(), 1);
+        let label = labels[0].clone();
+        assert!(label.active_speakers.is_empty());
         assert_eq!(
-            app.project.as_ref().unwrap().ownership_settings().examples,
-            vec![crate::CalibrationExample {
-                kind: crate::CalibrationKind::RoomTone,
-                track: 0,
-                start: crate::timebase::detector_time(1),
-                end: crate::timebase::detector_time(24_001),
-            }]
+            (label.range.start, label.range.end),
+            (
+                crate::timebase::detector_time(1),
+                crate::timebase::detector_time(24_001)
+            )
         );
         assert!(app.project.as_ref().unwrap().protections().is_empty());
         assert!(app.reference_stale);
         assert!(app.preview_pending.is_none());
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::SoloSpeech,
-            0,
-        ));
+        app.reference_speakers = vec![app.project.as_ref().unwrap().sources[0].speaker_id];
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error.is_some(),
             "contradictory truth must be rejected"
         );
-        assert_eq!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .len(),
-            1
-        );
-        let _ = app.update(super::Message::RemoveCalibration(0));
-        assert!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .is_empty()
-        );
-        let _ = app.update(super::Message::OwnershipMode(false));
-        assert!(
-            !crate::Project::open(app.project.as_ref().unwrap().path())
-                .unwrap()
-                .ownership_settings()
-                .enabled
-        );
+        assert_eq!(app.project.as_ref().unwrap().reference_labels().len(), 1);
+        let _ = app.update(super::Message::RemoveReference(label.id));
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while app.preview_processing.is_some() || app.preview_pending.is_some() {
             app.poll_processing();
@@ -3618,7 +3559,6 @@ mod tests {
         };
         let preview = crate::AnalysisPreview {
             stems: vec![path.clone()],
-            regions: vec![],
             envelopes: vec![crate::GainEnvelope::constant(1537, 1.0)],
             protections: vec![],
             parameters: Default::default(),
@@ -5486,7 +5426,6 @@ pub struct CleanSlateApp {
     export_dialog: Option<ExportDialog>,
     pending_export: Option<(PathBuf, crate::ExportSettings)>,
     render_generation: Arc<crate::RenderGeneration>,
-    review: Option<ReviewWorkspace>,
     audition: Option<LiveAudition>,
     idle_audition: Option<LiveAudition>,
     audition_output: Option<std::rc::Rc<crate::audition::AuditionOutput>>,
@@ -5645,7 +5584,6 @@ impl Default for CleanSlateApp {
             render_generation: Arc::new(crate::RenderGeneration::default()),
             export_dialog: None,
             pending_export: None,
-            review: None,
             audition: None,
             idle_audition: None,
             audition_output: None,
@@ -5735,7 +5673,6 @@ impl Drop for SourceInspection {
 struct LoadedSession {
     project: Project,
     warnings: Vec<String>,
-    review: Option<ReviewWorkspace>,
     export_error: Option<String>,
 }
 
@@ -5889,13 +5826,6 @@ fn load_sources(
         SourceRequest::Open(_) => {}
     }
     let project = project.ok_or("No session was loaded.")?;
-    let review = if opening {
-        project
-            .review_identity()
-            .and_then(|identity| ReviewWorkspace::open(identity, &paths).ok())
-    } else {
-        None
-    };
     let export_error = if matches!(project.render(), RenderState::Current { .. }) {
         validate_export(&project)
             .err()
@@ -5906,7 +5836,6 @@ fn load_sources(
     Ok(LoadedSession {
         project,
         warnings,
-        review,
         export_error,
     })
 }
@@ -6060,15 +5989,7 @@ enum Message {
     Previous,
     MonitorGain(f32),
     KeyPressed(keyboard::Key, keyboard::Modifiers),
-    #[cfg(test)]
-    OwnershipMode(bool),
-    #[cfg(test)]
-    CalibrationMode(bool),
     CalibrationTiming(bool),
-    #[cfg(test)]
-    SaveCalibration(CalibrationKind, usize),
-    #[cfg(test)]
-    RemoveCalibration(usize),
     ReferenceSpeaker(SpeakerId, bool),
     SaveReference(bool),
     RemoveReference(u64),
@@ -6085,8 +6006,6 @@ enum Message {
     DeleteGain,
     InsertGainPoint,
     RebindSource(usize),
-    #[cfg(test)]
-    SelectSupervisedWarning(usize),
     SaveProject,
     PresetSelected(String),
     PresetName(String),
@@ -7020,7 +6939,6 @@ impl CleanSlateApp {
                             self.solo_tracks = 0;
                             self.messages = loaded.warnings;
                             self.install_waveforms(loading.waveforms);
-                            self.review = loaded.review;
                             self.export_error = loaded.export_error;
                         }
                         Err(error) => self.messages = vec![error],
@@ -8077,8 +7995,6 @@ impl CleanSlateApp {
                                     self.preview_sources = processing.sources.clone();
                                     self.preview = Some(preview);
                                     self.effective_result = Some(effective);
-                                    self.review =
-                                        Some(ReviewWorkspace::from_ownership(&analysis.temporal));
                                     self.supervised_result = Some(analysis);
                                     self.reference_stale = false;
                                     self.gain_constraints = project.gain_constraints();
@@ -8227,9 +8143,6 @@ impl CleanSlateApp {
         if self.timeline.follow_playhead(self.playback_scroll) {
             self.drawing_revision = self.drawing_revision.wrapping_add(1);
         }
-        if let Some(review) = &mut self.review {
-            review.seek(self.timeline.playhead());
-        }
         if audition.is_finished()
             && let Some(finished) = self.audition.take()
         {
@@ -8282,34 +8195,10 @@ impl CleanSlateApp {
         if let Some(audition) = &self.audition {
             audition.seek(start);
         }
-        if let Some(review) = &mut self.review {
-            review.seek(start);
-        }
     }
 
     fn can_protect_selection(&self) -> bool {
         self.project.is_some() && self.timeline.selection().is_some()
-    }
-
-    #[cfg(test)]
-    fn save_calibration(&mut self, kind: CalibrationKind, track: usize) {
-        let Some(project) = &self.project else {
-            self.calibration_error = Some("Import sources before labeling.".into());
-            return;
-        };
-        if !project.ownership_settings().enabled {
-            self.calibration_error = Some("Enable speaker analysis before adding examples.".into());
-            return;
-        }
-        let Some(source) = project.sources.get(track) else {
-            return;
-        };
-        self.reference_speakers = if kind == CalibrationKind::SoloSpeech {
-            vec![source.speaker_id]
-        } else {
-            vec![]
-        };
-        self.save_reference(false);
     }
 
     fn mark_reference_edit(&mut self) {
@@ -9960,15 +9849,6 @@ impl CleanSlateApp {
                     _ => AuditionMode::Removed,
                 };
                 self.set_audition_mode(mode);
-                if mode != AuditionMode::Removed
-                    && let Some(review) = &mut self.review
-                {
-                    review.set_comparison(if matches!(message, Message::Original) {
-                        Comparison::Original
-                    } else {
-                        Comparison::Processed
-                    });
-                }
             }
             Message::Audition => {
                 if self.reference_audition.is_some() {
@@ -10007,28 +9887,9 @@ impl CleanSlateApp {
                     self.calibration_selection = None;
                     self.selected_example = None;
                     self.example_draft = None;
-                    if let Some(review) = &mut self.review {
-                        review.clear_selection();
-                    }
                 }
             }
-            #[cfg(test)]
-            Message::OwnershipMode(enabled) => {
-                if !enabled {
-                    self.calibrating = false;
-                }
-                if let Some(project) = &mut self.project {
-                    match project.set_ownership_enabled(enabled) {
-                        Ok(()) => self.mark_reference_edit(),
-                        Err(error) => self.calibration_error = Some(error.to_string()),
-                    }
-                }
-            }
-            #[cfg(test)]
-            Message::CalibrationMode(enabled) => self.calibrating = enabled,
             Message::CalibrationTiming(enabled) => self.calibration_timing = enabled,
-            #[cfg(test)]
-            Message::SaveCalibration(kind, track) => self.save_calibration(kind, track),
             Message::ReferenceSpeaker(speaker, active) => {
                 self.reference_speakers.retain(|id| *id != speaker);
                 if active {
@@ -10164,38 +10025,8 @@ impl CleanSlateApp {
                     }
                 }
             }
-            #[cfg(test)]
-            Message::SelectSupervisedWarning(index) => {
-                self.close_reference_menu();
-                if let Some(review) = &mut self.review {
-                    self.selection_track = None;
-                    self.reference_menu = None;
-                    review.select_warning(index);
-                    self.timeline.seek(review.playhead());
-                    self.timeline.set_selection(review.selection());
-                    if let Some(audition) = &self.audition {
-                        audition.seek(review.playhead());
-                    }
-                }
-            }
             Message::SaveProject => {
                 self.save_project(false);
-            }
-            #[cfg(test)]
-            Message::RemoveCalibration(index) => {
-                let id = self
-                    .project
-                    .as_ref()
-                    .and_then(|project| project.reference_labels().get(index))
-                    .map(|label| label.id);
-                if let Some(id) = id
-                    && let Some(project) = &mut self.project
-                {
-                    match project.remove_reference_label(id) {
-                        Ok(()) => self.mark_reference_edit(),
-                        Err(error) => self.calibration_error = Some(error.to_string()),
-                    }
-                }
             }
             Message::ProtectSelection => {
                 if let (Some(project), Some((start, end))) =
@@ -10368,9 +10199,6 @@ impl CleanSlateApp {
                     if let Some(audition) = &self.audition {
                         audition.seek(sample);
                     }
-                    if let Some(review) = &mut self.review {
-                        review.seek(sample);
-                    }
                 }
                 TimelineEvent::Zoom {
                     cursor_x,
@@ -10406,9 +10234,6 @@ impl CleanSlateApp {
                     }
                     self.timeline
                         .set_selection(Some((start.min(end), start.max(end))));
-                    if let Some(review) = &mut self.review {
-                        review.set_selection(start, end);
-                    }
                 }
             },
         }

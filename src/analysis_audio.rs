@@ -1,5 +1,5 @@
 //! Bounded native decoding into verified, disk-backed analysis-only copies.
-use crate::{RenderBlocker, SourceMetadata, prepared_analysis::check_cancelled};
+use crate::{RenderBlocker, SourceMetadata, storage::check_cancelled};
 use rubato::{FftFixedIn, Resampler};
 use sha2::{Digest, Sha256};
 use std::{

@@ -114,7 +114,7 @@ fn measure_ownership(
             for (range, _) in intervals.iter().filter(|(_, k)| *k == kind) {
                 let mut position = range.start as u64;
                 while position < range.end as u64 {
-                    crate::prepared_analysis::check_cancelled(Some(cancel))?;
+                    crate::storage::check_cancelled(Some(cancel))?;
                     let time = source
                         .metadata
                         .grid
@@ -382,7 +382,7 @@ pub fn frozen_baseline_csv(
     let mut names = BTreeSet::new();
     let mut csv = String::from("track,start_seconds,end_seconds,label,notes\n");
     for source in &project.sources {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         let name = source
             .path
             .file_name()
@@ -507,7 +507,7 @@ pub fn run_frozen_comparison(
     }
     let mut process = OwnedFrozenProcess(command.spawn()?);
     loop {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         if let Some(status) = process.0.try_wait()? {
             if !status.success() {
                 return Err(RenderBlocker(format!(
@@ -559,7 +559,7 @@ pub fn run_frozen_comparison(
     };
     let (mut input_energy, mut output_energy) = (0.0_f64, 0.0_f64);
     for (row, (track, range, kind)) in rows.iter().zip(expected) {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         let metrics = &row["metrics"][&selection.variant];
         let count = (range.end - range.start) as u64;
         let expected_kind = match kind {
@@ -661,7 +661,7 @@ impl FrozenEvaluationManifest {
         json: &str,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let input: InputManifest =
             serde_json::from_str(json).map_err(|e| RenderBlocker(e.to_string()))?;
         if input.claim == EvaluationClaim::Independent
@@ -757,7 +757,7 @@ impl FrozenEvaluationManifest {
         let mut labels = Vec::<EvaluationLabel>::new();
         for (index, label) in input.labels.iter().enumerate() {
             if index % 256 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             let source = project
                 .sources
@@ -1059,7 +1059,7 @@ fn measure_gain_query(
     let events: Vec<_> = events.into_iter().collect();
     let mut active = std::collections::BTreeMap::<TrackId, usize>::new();
     for window in events.windows(2) {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         for &(track, starts) in &window[0].1 {
             let count = active.entry(track).or_default();
             if starts {

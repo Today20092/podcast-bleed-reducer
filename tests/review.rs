@@ -1,4 +1,5 @@
-use rust_app::{Comparison, Project, RenderState, ReviewState, ReviewWorkspace};
+use rust_app::legacy::{Comparison, ReviewWorkspace};
+use rust_app::{Project, RenderState, ReviewState};
 use std::{
     fs,
     path::PathBuf,

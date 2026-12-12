@@ -33,7 +33,7 @@ pub fn prepare_export(
     let mut files = Vec::new();
     let mut inputs = Vec::new();
     for (name, rendered) in plan {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if fs::metadata(&rendered)?
             .len()
             .checked_sub(8)
@@ -55,7 +55,7 @@ pub fn prepare_export(
                 })?;
             let mut block = [0; 65_536];
             loop {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
                 let count = input.read(&mut block)?;
                 if count == 0 {
                     break;
@@ -78,7 +78,7 @@ pub fn prepare_export(
         inputs.push((rendered, hash.clone()));
         files.push((name, hash, metadata));
     }
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     Ok(PreparedExport {
         output,
         project: project.path().into(),
@@ -131,7 +131,7 @@ impl PreparedExport {
             ));
         }
         project.validate_interactive_sources()?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.output.commit()
     }
 }
@@ -200,7 +200,7 @@ pub fn prepare_export_in_order(
             .collect()
     };
     for (name, paths, index) in groups {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let source = &project.sources[index];
         let (format, bext) = crate::export_settings::source_format(source)?;
         let path = output.path(&name);
@@ -230,7 +230,7 @@ pub fn prepare_export_in_order(
             metadata,
         ));
     }
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     Ok(PreparedExport {
         output,
         project: project.path().into(),

@@ -1,10 +1,10 @@
 //! Validated source facts retained without PCM; one cache belongs to one editor session.
+use super::{OwnershipSettings, Region, engine::gain_envelope, joint_detector::JointFacts};
 use crate::{
-    AnalysisPreview, AutomixParameters, OwnershipSettings, Protection, Region, RenderBlocker,
-    engine::{gain_envelope, validate_source_metadata},
-    joint_detector::JointFacts,
-    storage::SourceStamp,
-    vad,
+    AutomixParameters, GainEnvelope, Protection, RenderBlocker,
+    audio_io::validate_source_metadata,
+    storage::{SourceStamp, check_cancelled, source_stamps},
+    vad::{self, DetectorFacts},
 };
 use std::{
     path::PathBuf,
@@ -13,16 +13,6 @@ use std::{
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
-
-#[derive(Debug)]
-pub(crate) struct DetectorFacts {
-    /// Temporary 48 kHz envelope-coordinate adapter; evidence itself uses 16 kHz.
-    /// This is never the native source frame count.
-    pub sample_count: usize,
-    pub probabilities: Vec<Vec<f32>>,
-    pub energies: Vec<Vec<f32>>,
-    pub noise_floors: Vec<f32>,
-}
 
 #[derive(Debug)]
 struct PreparedAnalysis {
@@ -47,6 +37,16 @@ pub struct PreviewCacheStats {
     pub preparations: usize,
     pub inference_frames: usize,
     pub ownership_derivations: usize,
+}
+
+/// One preview from the superseded detector, with the decisions behind its gain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegacyPreview {
+    pub stems: Vec<PathBuf>,
+    pub regions: Vec<Region>,
+    pub envelopes: Vec<GainEnvelope>,
+    pub protections: Vec<Protection>,
+    pub parameters: AutomixParameters,
 }
 
 /// Cheap to clone for a worker: detector facts and ownership are immutable and shared.
@@ -88,7 +88,7 @@ impl PreviewCache {
         parameters: AutomixParameters,
         progress: &AtomicU8,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<AnalysisPreview, RenderBlocker> {
+    ) -> Result<LegacyPreview, RenderBlocker> {
         self.analyze_with_ownership(
             paths,
             protections,
@@ -108,9 +108,9 @@ impl PreviewCache {
         ownership: &OwnershipSettings,
         progress: &AtomicU8,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<AnalysisPreview, RenderBlocker> {
+    ) -> Result<LegacyPreview, RenderBlocker> {
         check_cancelled(cancelled)?;
-        validate_parameters(parameters)?;
+        parameters.validate()?;
         progress.store(1, Ordering::Relaxed);
         let sources = source_stamps(paths)?;
         validate_calibration(ownership, &sources, None)?;
@@ -139,7 +139,8 @@ impl PreviewCache {
             let sample_count = crate::timebase::detector_frame(duration, crate::Rounding::Ceil)?;
             validate_calibration(ownership, &sources, Some(sample_count))?;
             check_cancelled(cancelled)?;
-            let facts = vad::prepare_analysis_tracks(&tracks, sample_count, progress, cancelled)?;
+            let facts =
+                vad::prepare_analysis_tracks(&tracks, sample_count, progress, cancelled, &|_| {})?;
             let started = std::time::Instant::now();
             let joint = JointFacts::prepare_analysis_tracks(&tracks, cancelled)?;
             let feature_millis = started.elapsed().as_millis();
@@ -237,7 +238,7 @@ impl PreviewCache {
             ));
         }
         progress.store(100, Ordering::Relaxed);
-        Ok(AnalysisPreview {
+        Ok(LegacyPreview {
             stems: paths.to_vec(),
             regions: regions.as_ref().clone(),
             envelopes,
@@ -245,10 +246,6 @@ impl PreviewCache {
             parameters,
         })
     }
-}
-
-pub(crate) fn source_stamps(paths: &[PathBuf]) -> Result<Vec<SourceStamp>, RenderBlocker> {
-    paths.iter().map(|path| SourceStamp::read(path)).collect()
 }
 
 // Source lengths are equal after engine validation; before loading, validate all
@@ -262,40 +259,6 @@ pub(crate) fn validate_calibration(
         sources,
         &vec![sample_count.map_or(u64::MAX, crate::timebase::detector_time); sources.len()],
     )
-}
-
-pub(crate) fn validate_parameters(p: AutomixParameters) -> Result<(), RenderBlocker> {
-    crate::SoundSettings::from(p)
-        .validate()
-        .map_err(|e| RenderBlocker(e.to_string()))?;
-    if ![
-        p.speech_sensitivity,
-        p.bleed_discrimination_db,
-        p.attenuation_db,
-        p.speech_padding_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
-        p.open_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
-        p.close_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
-        p.minimum_gap_ms,
-    ]
-    .iter()
-    .all(|v| v.is_finite())
-        || !(0.0..=1.0).contains(&p.speech_sensitivity)
-        || p.bleed_discrimination_db < 0.0
-        || p.speech_padding_ms < 0.0
-    {
-        return Err(RenderBlocker(
-            "automix parameters must be finite, attenuation-only, and within valid ranges".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), RenderBlocker> {
-    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        Err(RenderBlocker("preview cancelled".into()))
-    } else {
-        Ok(())
-    }
 }
 
 pub fn preview_stage(progress: u8) -> &'static str {

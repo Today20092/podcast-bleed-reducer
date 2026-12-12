@@ -45,3 +45,7 @@ impl SourceStamp {
         Ok(stamp)
     }
 }
+
+pub(crate) fn source_stamps(paths: &[PathBuf]) -> Result<Vec<SourceStamp>, RenderBlocker> {
+    paths.iter().map(|path| SourceStamp::read(path)).collect()
+}

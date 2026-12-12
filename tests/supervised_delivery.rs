@@ -285,12 +285,14 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
         )
         .unwrap();
     artifact.accept(&mut project).unwrap();
-    let reopened_review =
-        rust_app::ReviewWorkspace::open(&destination.join("report.json"), &project.source_paths())
-            .unwrap();
+    let reopened_review = rust_app::legacy::ReviewWorkspace::open(
+        &destination.join("report.json"),
+        &project.source_paths(),
+    )
+    .unwrap();
     assert_eq!(
         reopened_review.warnings,
-        rust_app::ReviewWorkspace::from_ownership(&analysis.temporal).warnings
+        rust_app::legacy::ReviewWorkspace::from_ownership(&analysis.temporal).warnings
     );
     let mut rendered = bwavfile::WaveReader::open(destination.join("01-speaker-0.wav"))
         .unwrap()

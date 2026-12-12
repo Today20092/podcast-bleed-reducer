@@ -198,7 +198,7 @@ impl SourceMetadata {
         path: &Path,
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let mut reader = match open_wave(path) {
             Ok(reader) => reader,
             Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
@@ -397,7 +397,7 @@ pub(crate) fn decode_recording_chunks(
         ));
     }
     let path = &source.path;
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     let mut reader = match open_wave(path) {
         Ok(reader) => reader,
         Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
@@ -513,7 +513,7 @@ pub(crate) fn decode_recording_chunks(
     let mut selected = vec![Vec::with_capacity(block_frames); sources.len()];
     let mut count = 0_u64;
     while count < frame_count {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let requested = usize::try_from((frame_count - count).min(block_frames as u64)).unwrap();
         let read = if let Some(input) = &mut raw {
             use std::io::Read;
@@ -581,6 +581,114 @@ pub(crate) fn waveform(path: &Path, bins: usize) -> Result<Vec<(f32, f32)>, Rend
                 })
         })
         .collect())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Validation {
+    pub warnings: Vec<String>,
+    pub alignment_verified: bool,
+}
+
+impl Validation {
+    pub fn require_alignment(&self, supplied_alignment: bool) -> Result<(), RenderBlocker> {
+        if !self.alignment_verified && !supplied_alignment {
+            return Err(RenderBlocker("alignment unverified: confirm the supplied tracks are synchronized before analysis/export".into()));
+        }
+        Ok(())
+    }
+}
+
+pub fn validate(stems: &[PathBuf]) -> Result<Validation, RenderBlocker> {
+    validate_cancellable(stems, None)
+}
+
+pub fn validate_cancellable(
+    stems: &[PathBuf],
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Validation, RenderBlocker> {
+    if stems.is_empty() || stems.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight mono tracks".into(),
+        ));
+    }
+    let metadata = stems
+        .iter()
+        .map(|path| decode_chunks(path, cancelled, |_, _| Ok(())).map(|decoded| decoded.metadata))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_source_metadata(&metadata)
+}
+
+pub(crate) fn validate_source_metadata(
+    sources: &[crate::SourceMetadata],
+) -> Result<Validation, RenderBlocker> {
+    if sources.is_empty() || sources.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight mono tracks".into(),
+        ));
+    }
+    let first = sources[0].grid;
+    let duration = first.duration()?;
+    for source in sources {
+        if source.channels != 1 || source.grid.frame_count == 0 {
+            return Err(RenderBlocker(
+                "stems contain no audio samples or are not mono".into(),
+            ));
+        }
+        let tolerance = crate::SourceTimebase::new(source.grid.sample_rate, 1)?
+            .duration()?
+            .max(crate::SourceTimebase::new(first.sample_rate, 1)?.duration()?);
+        if source.grid.duration()?.abs_diff(duration) > tolerance {
+            return Err(RenderBlocker("stems have unequal physical durations (unequal sample counts on a shared rate); sources will not be stretched, trimmed or padded".into()));
+        }
+    }
+    if sources
+        .iter()
+        .filter_map(|source| source.timing_origin)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        > 1
+    {
+        return Err(RenderBlocker("conflicting BEXT time references".into()));
+    }
+    let alignment_verified = sources
+        .iter()
+        .all(|source| source.timing_origin.is_some() && source.gapless_timing);
+    let mut warnings = Vec::new();
+    if !alignment_verified {
+        warnings.push("alignment unverified: timing metadata is missing; declare that supplied sources are synchronized".into());
+    }
+    if sources.iter().any(|source| !source.gapless_timing) {
+        warnings.push("AAC-LC is not guaranteed gapless: decoded priming/padding is retained. Check decoded onset/duration; conflicting durations cannot be overridden by an alignment declaration.".into());
+    }
+    Ok(Validation {
+        warnings,
+        alignment_verified,
+    })
+}
+
+pub fn validate_audio_sources(sources: &[crate::AudioSource]) -> Result<Validation, RenderBlocker> {
+    if sources.is_empty() || sources.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight speaker tracks".into(),
+        ));
+    }
+    let metadata = sources
+        .iter()
+        .map(|source| {
+            decode_source_chunks(source, None, |_, _| Ok(())).map(|decoded| decoded.metadata)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut validation = validate_source_metadata(&metadata)?;
+    if sources
+        .iter()
+        .all(|source| source.channel.is_some() && source.path == sources[0].path)
+    {
+        validation.alignment_verified = true;
+        validation
+            .warnings
+            .retain(|warning| !warning.starts_with("alignment unverified:"));
+    }
+    Ok(validation)
 }
 
 #[cfg(test)]

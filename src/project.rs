@@ -1,6 +1,6 @@
+use crate::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
 use crate::{
-    AutomixParameters, CalibrationExample, CalibrationKind, OwnershipSettings, Protection,
-    SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimePosition, TimeRange,
+    AutomixParameters, SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimePosition, TimeRange,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +10,13 @@ use std::{
 };
 
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Protection {
+    pub track: Option<usize>,
+    pub start: crate::TimePosition,
+    pub end: crate::TimePosition,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum WorkflowStep {
@@ -603,7 +610,7 @@ impl Project {
         {
             return Err(invalid("Render identity has invalid source bindings."));
         }
-        crate::prepared_analysis::validate_parameters(self.parameters).map_err(io_error)?;
+        self.parameters.validate().map_err(io_error)?;
         let mut labels = HashSet::new();
         for label in &self.references {
             if label.id == 0 || !labels.insert(label.id) {
@@ -979,7 +986,7 @@ impl Project {
     }
 
     pub fn require_alignment(&self) -> io::Result<()> {
-        crate::engine::validate_source_metadata(
+        crate::audio_io::validate_source_metadata(
             &self
                 .sources
                 .iter()
@@ -1742,7 +1749,7 @@ impl Project {
         if current.is_some() {
             metadata.extend(sources.iter().map(|s| s.metadata));
         }
-        crate::engine::validate_source_metadata(&metadata).map_err(io_error)?;
+        crate::audio_io::validate_source_metadata(&metadata).map_err(io_error)?;
         next.defer_save();
         if current.is_some() {
             next.sources.extend(sources);

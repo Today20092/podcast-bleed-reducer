@@ -487,7 +487,7 @@ pub fn benchmark_editor_gain_edits(
             "Benchmark requires current analysis and 1–10000 iterations.".into(),
         ));
     }
-    crate::prepared_analysis::check_cancelled(Some(cancel))?;
+    crate::storage::check_cancelled(Some(cancel))?;
     let mut cache = crate::EffectiveEnvelopeCache::default();
     let settings = crate::project_fade_settings(project)?;
     let start = Instant::now();
@@ -505,7 +505,7 @@ pub fn benchmark_editor_gain_edits(
     let range = crate::TimeRange::new(0, end)?;
     let mut runs_ms = Vec::with_capacity(iterations);
     for iteration in 0..iterations {
-        crate::prepared_analysis::check_cancelled(Some(cancel))?;
+        crate::storage::check_cancelled(Some(cancel))?;
         let start = Instant::now();
         let draft = project.region_gain_edit(
             source.track_id,

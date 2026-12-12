@@ -1,7 +1,128 @@
 //! Reusable sound values. Recording-specific state and mute are deliberately excluded.
-use crate::AutomixParameters;
-use serde::{Deserialize, Serialize};
+use crate::{
+    RenderBlocker,
+    vad::{ENERGY_MARGIN_DB, SPEECH_PROBABILITY},
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{fs, io, path::Path};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct AutomixParameters {
+    pub speech_sensitivity: f32,
+    pub bleed_discrimination_db: f32,
+    pub attenuation_db: f32,
+    pub mute: bool,
+    pub speech_padding_ms: f32,
+    pub open_ms: f32,
+    pub close_ms: f32,
+    pub minimum_gap_ms: f32,
+}
+
+impl AutomixParameters {
+    pub fn attenuation_gain(self) -> f32 {
+        if self.mute {
+            0.0
+        } else {
+            10.0_f32.powf(self.attenuation_db / 20.0)
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), RenderBlocker> {
+        crate::SoundSettings::from(self)
+            .validate()
+            .map_err(|e| RenderBlocker(e.to_string()))?;
+        if ![
+            self.speech_sensitivity,
+            self.bleed_discrimination_db,
+            self.attenuation_db,
+            self.speech_padding_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
+            self.open_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
+            self.close_ms * crate::timebase::DETECTOR_SAMPLE_RATE as f32 / 1000.0,
+            self.minimum_gap_ms,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            || !(0.0..=1.0).contains(&self.speech_sensitivity)
+            || self.bleed_discrimination_db < 0.0
+            || self.speech_padding_ms < 0.0
+        {
+            return Err(RenderBlocker(
+                "automix parameters must be finite, attenuation-only, and within valid ranges"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for AutomixParameters {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            #[serde(default = "default_speech_sensitivity")]
+            speech_sensitivity: f32,
+            #[serde(default = "default_bleed_discrimination")]
+            bleed_discrimination_db: f32,
+            #[serde(default = "default_attenuation")]
+            attenuation_db: f32,
+            #[serde(default)]
+            mute: bool,
+            #[serde(default = "default_speech_padding")]
+            speech_padding_ms: f32,
+            open_ms: Option<f32>,
+            close_ms: Option<f32>,
+            transition_ms: Option<f32>,
+            #[serde(default = "default_minimum_gap")]
+            minimum_gap_ms: f32,
+        }
+        let stored = Stored::deserialize(deserializer)?;
+        Ok(Self {
+            speech_sensitivity: stored.speech_sensitivity,
+            bleed_discrimination_db: stored.bleed_discrimination_db,
+            attenuation_db: stored.attenuation_db,
+            mute: stored.mute,
+            speech_padding_ms: stored.speech_padding_ms,
+            open_ms: stored.open_ms.or(stored.transition_ms).unwrap_or(50.0),
+            close_ms: stored.close_ms.or(stored.transition_ms).unwrap_or(500.0),
+            minimum_gap_ms: stored.minimum_gap_ms,
+        })
+    }
+}
+
+impl Default for AutomixParameters {
+    fn default() -> Self {
+        Self {
+            speech_sensitivity: SPEECH_PROBABILITY,
+            bleed_discrimination_db: ENERGY_MARGIN_DB,
+            attenuation_db: -18.0,
+            mute: false,
+            speech_padding_ms: 512.0,
+            open_ms: 50.0,
+            close_ms: 500.0,
+            minimum_gap_ms: default_minimum_gap(),
+        }
+    }
+}
+
+fn default_speech_sensitivity() -> f32 {
+    SPEECH_PROBABILITY
+}
+
+fn default_bleed_discrimination() -> f32 {
+    ENERGY_MARGIN_DB
+}
+
+fn default_attenuation() -> f32 {
+    -18.0
+}
+
+fn default_speech_padding() -> f32 {
+    512.0
+}
+
+fn default_minimum_gap() -> f32 {
+    768.0
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -292,5 +413,15 @@ mod tests {
         let permissions = fs::metadata(&root).unwrap().permissions();
         fs::set_permissions(&path, permissions).unwrap();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_transition_time_migrates_to_both_time_constants() {
+        let parameters: AutomixParameters = serde_json::from_str(
+            r#"{"speech_sensitivity":0.6,"bleed_discrimination_db":4.0,"attenuation_db":-12.0,"speech_padding_ms":300.0,"transition_ms":75.0}"#,
+        ).unwrap();
+        assert_eq!(parameters.open_ms, 75.0);
+        assert_eq!(parameters.close_ms, 75.0);
+        assert_eq!(parameters.minimum_gap_ms, 768.0);
     }
 }

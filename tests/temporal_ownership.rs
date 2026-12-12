@@ -60,11 +60,12 @@ fn brief_overlap_survives_and_contradictions_never_establish_silence() {
             .probability,
         Some(0.01)
     );
-    assert!(matches!(
-        result.engine_regions()[5].decision,
-        rust_app::Decision::Uncertain
-    ));
-    let mut review = rust_app::ReviewWorkspace::from_ownership(&result);
+    assert!(
+        result.regions()[5]
+            .states
+            .contains(&TemporalTrackState::UncertainUnity)
+    );
+    let mut review = rust_app::legacy::ReviewWorkspace::from_ownership(&result);
     review.select_warning(0);
     assert_eq!(review.playhead(), review.warnings[0].start);
     assert!(review.warnings[0].key().contains(&result.cache_key));

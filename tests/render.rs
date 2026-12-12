@@ -1,8 +1,6 @@
 use bwavfile::{Bext, WaveFmt, WaveReader, WaveWriter};
-use rust_app::{
-    AutomixParameters, Decision, Protection, Region, RunRequest, run, run_with_parameters,
-    run_with_progress,
-};
+use rust_app::legacy::{Decision, Region, RunRequest, run, run_with_parameters, run_with_progress};
+use rust_app::{AutomixParameters, Protection};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU8, Ordering},

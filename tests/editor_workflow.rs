@@ -332,13 +332,13 @@ fn supervised_review_correction_batch_analysis_and_gain_undo_save_share_one_pipe
         tracks: vec![project.sources[0].track_id],
         reason: "Synthetic navigation warning".into(),
     });
-    let mut review = rust_app::ReviewWorkspace::from_ownership(&review_temporal);
+    let mut review = rust_app::legacy::ReviewWorkspace::from_ownership(&review_temporal);
     assert!(!review.warnings.is_empty());
-    review.set_comparison(rust_app::Comparison::Processed);
+    review.set_comparison(rust_app::legacy::Comparison::Processed);
     review.select_warning(0);
     assert_eq!(review.playhead(), review.warnings[0].start);
     assert!(!review.highlighted_tracks().is_empty());
-    assert_eq!(review.comparison(), rust_app::Comparison::Processed);
+    assert_eq!(review.comparison(), rust_app::legacy::Comparison::Processed);
     project
         .set_review_state(
             review.selected_key().unwrap(),
@@ -726,7 +726,6 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
     assert_eq!(original[0].gain_at(47999), 1.0);
     let preview = rust_app::AnalysisPreview {
         stems: project.source_paths(),
-        regions: vec![],
         envelopes: vec![rust_app::GainEnvelope::constant_at_rate(48000, 48000, 0.25).unwrap()],
         protections: vec![],
         parameters: project.parameters(),

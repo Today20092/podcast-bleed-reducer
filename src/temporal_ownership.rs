@@ -127,6 +127,28 @@ pub struct TemporalWarning {
     pub tracks: Vec<TrackId>,
     pub reason: String,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReviewWarning {
+    pub start: crate::TimePosition,
+    pub end: crate::TimePosition,
+    pub label: String,
+    pub affected_tracks: Vec<usize>,
+    pub(crate) region: usize,
+    pub(crate) analysis_identity: Option<String>,
+}
+
+impl ReviewWarning {
+    pub fn key(&self) -> String {
+        match &self.analysis_identity {
+            Some(identity) => format!(
+                "warning:{identity}:{}:{}:{:?}:{}",
+                self.start, self.end, self.affected_tracks, self.label
+            ),
+            None => format!("warning:{}:{}:{}", self.start, self.end, self.label),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TemporalOwnership {
     pub cache_key: String,
@@ -193,28 +215,34 @@ impl TemporalOwnership {
     pub fn evidence(&self) -> &TemporalEvidenceGrid {
         &self.evidence
     }
-    /// Conservative adapter for the retained renderer: any unresolved track preserves the region.
-    pub fn engine_regions(&self) -> Vec<crate::Region> {
-        self.regions
-            .iter()
-            .map(|region| crate::Region {
-                start: region.start,
-                end: region.end,
-                decision: if region.states.contains(&TemporalTrackState::UncertainUnity) {
-                    crate::Decision::Uncertain
-                } else {
-                    let owners: Vec<_> = region
-                        .states
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, s)| (*s == TemporalTrackState::Owned).then_some(i))
-                        .collect();
-                    if owners.is_empty() {
-                        crate::Decision::NoSpeech
-                    } else {
-                        crate::Decision::Owned(owners)
-                    }
-                },
+    /// Warnings merged across tracks in time order, as review and render reports show them.
+    pub fn review_warnings(&self) -> Vec<ReviewWarning> {
+        let mut grouped = std::collections::BTreeMap::<(u64, u64, String), Vec<usize>>::new();
+        for warning in &self.warnings {
+            let tracks = grouped
+                .entry((warning.start, warning.end, warning.reason.clone()))
+                .or_default();
+            tracks.extend(
+                warning
+                    .tracks
+                    .iter()
+                    .filter_map(|id| self.tracks.iter().position(|track| track == id)),
+            );
+        }
+        grouped
+            .into_iter()
+            .map(|((start, end, label), mut affected_tracks)| {
+                affected_tracks.sort_unstable();
+                affected_tracks.dedup();
+                let region = self.regions.partition_point(|region| region.end <= start);
+                ReviewWarning {
+                    start,
+                    end,
+                    label,
+                    affected_tracks,
+                    region,
+                    analysis_identity: Some(self.cache_key.clone()),
+                }
             })
             .collect()
     }
@@ -295,7 +323,7 @@ impl TemporalOwnershipCache {
         if let Some(old) = &self.accepted
             && old.cache_key == key
         {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             return Ok(old.clone());
         }
         let mut provisional = Self::default();
@@ -337,7 +365,7 @@ impl TemporalOwnershipCache {
         result.regions.clear();
         for (index, range) in boundaries.windows(2).enumerate() {
             if index % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             if range[0] >= duration {
                 continue;
@@ -383,7 +411,7 @@ impl TemporalOwnershipCache {
         result.warnings.clear();
         for (index, warning) in computed.warnings.iter().enumerate() {
             if index % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             let first = result.regions.partition_point(|r| r.end <= warning.start);
             for region in result.regions[first..]
@@ -411,7 +439,7 @@ impl TemporalOwnershipCache {
         project
             .validate_sources_cancellable(cancelled)
             .map_err(|e| RenderBlocker(e.to_string()))?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let result = Arc::new(result);
         self.accepted = Some(result.clone());
         Ok(result)
@@ -422,7 +450,7 @@ impl TemporalOwnershipCache {
         settings: TemporalSettings,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<TemporalOwnership>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if [
             settings.owner_high,
             settings.owner_low,
@@ -452,7 +480,7 @@ impl TemporalOwnershipCache {
             let mut acoustic_owned = false;
             for (frame, row) in rows.iter().enumerate() {
                 if frame % 1024 == 0 {
-                    crate::prepared_analysis::check_cancelled(cancelled)?;
+                    crate::storage::check_cancelled(cancelled)?;
                 }
                 let quiet_global = grid.global_activity[frame] <= settings.quiet_threshold;
                 if row.preservation_reason.is_some()
@@ -525,7 +553,7 @@ impl TemporalOwnershipCache {
         // Empty ownership is insufficient to prove silence when any evidence remains active.
         for frame in 0..frames {
             if frame % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             if states
                 .iter()
@@ -549,7 +577,7 @@ impl TemporalOwnershipCache {
         for (track, rows) in reasons.iter().enumerate() {
             for (frame, reason) in rows.iter().enumerate() {
                 if frame % 1024 == 0 {
-                    crate::prepared_analysis::check_cancelled(cancelled)?;
+                    crate::storage::check_cancelled(cancelled)?;
                 }
                 if let Some(reason) = reason {
                     let start = frame as u64 * OWNERSHIP_FRAME_TICKS;
@@ -571,7 +599,7 @@ impl TemporalOwnershipCache {
                 }
             }
         }
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let regions = (0..frames)
             .map(|frame| TemporalRegion {
                 start: frame as u64 * OWNERSHIP_FRAME_TICKS,
@@ -591,7 +619,7 @@ impl TemporalOwnershipCache {
             source_identity: None,
             reference_identity: None,
         });
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.accepted = Some(result.clone());
         Ok(result)
     }

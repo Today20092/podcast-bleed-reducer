@@ -8,11 +8,20 @@ use std::{
     },
 };
 
+/// Current automatic and manual gain, ready to draw and audition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnalysisPreview {
+    pub stems: Vec<std::path::PathBuf>,
+    pub envelopes: Vec<crate::GainEnvelope>,
+    pub protections: Vec<crate::Protection>,
+    pub parameters: crate::AutomixParameters,
+}
+
 pub const EDITOR_ANALYSIS_RECIPE: &str =
     "offline-supervised-acoustic-model09-temporal10-live-gap-v4";
 
 pub fn original_envelopes(project: &Project) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
-    crate::engine::validate_source_metadata(
+    crate::audio_io::validate_source_metadata(
         &project
             .sources
             .iter()
@@ -197,7 +206,7 @@ impl EditorAnalysisWorker {
         cancel: &AtomicBool,
         feedback: &dyn Fn(&str),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(Some(cancel))?;
+        crate::storage::check_cancelled(Some(cancel))?;
         feedback("Checking source audio integrity");
         let mut timings = EditorAnalysisTimings::default();
         let stage = std::time::Instant::now();
@@ -324,7 +333,7 @@ impl EditorAnalysisWorker {
             runtime_sha256: None,
             mix_recipe: "individual-native-tracks-acoustic-v1".into(),
         };
-        crate::prepared_analysis::check_cancelled(Some(cancel))?;
+        crate::storage::check_cancelled(Some(cancel))?;
         if !snapshot.matches(project) {
             return Err(RenderBlocker(
                 "Sources or references changed before analysis completed.".into(),
@@ -394,7 +403,7 @@ impl EditorAnalysisResult {
         if !result.analysis_current {
             return Err(RenderBlocker("Supervised analysis is not current.".into()));
         }
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         project
             .set_result(
                 crate::ResultState::Current {
@@ -413,7 +422,6 @@ impl EditorAnalysisResult {
     ) -> crate::AnalysisPreview {
         crate::AnalysisPreview {
             stems: project.source_paths(),
-            regions: self.temporal.engine_regions(),
             envelopes: effective.envelopes.clone(),
             protections: project.protections().to_vec(),
             parameters: project.parameters(),

@@ -164,7 +164,7 @@ fn prepare_render(
     cancelled: Option<&AtomicBool>,
     encoding: crate::ExportEncoding,
 ) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     if SupervisedRenderSnapshot::capture(project, analysis, effective)? != *snapshot {
         return Err(RenderBlocker("Final render snapshot changed.".into()));
     }
@@ -188,7 +188,7 @@ fn prepare_render(
     }
     let mut files = Vec::new();
     for (i, source) in project.sources.iter().enumerate() {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let name = format!(
             "{:02}-{}.wav",
             i + 1,
@@ -228,7 +228,7 @@ fn prepare_render(
     let mut regions = Vec::new();
     for (i, region) in analysis.temporal.regions().iter().enumerate() {
         if i % 1024 == 0 {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
         }
         let owners: Vec<_> = region
             .states
@@ -248,9 +248,9 @@ fn prepare_render(
         };
         regions.push(serde_json::json!({"start":region.start,"end":region.end,"decision":decision,"owners":owners,"affected_track":null,"applied_attenuation_db":0,"evidence_reasons":[],"review_warning":null}));
     }
-    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"supervised_warnings":crate::ReviewWorkspace::from_ownership(&analysis.temporal).warnings})) .map_err(|e|RenderBlocker(e.to_string()))?;
+    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"supervised_warnings":analysis.temporal.review_warnings()})) .map_err(|e|RenderBlocker(e.to_string()))?;
     output.write_report(&report)?;
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     progress.store(95, Ordering::Relaxed);
     Ok(PreparedSupervisedRender {
         output,
@@ -290,7 +290,7 @@ impl PreparedSupervisedRender {
         }
         self.output.sync_all()?;
         let _guard = generation.0.lock().unwrap_or_else(|e| e.into_inner());
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if *_guard != expected_generation
             || !self.record.snapshot.matches(project)
             || Project::saved_sound_identity(project.path())? != self.record.snapshot.sound_identity
@@ -301,7 +301,7 @@ impl PreparedSupervisedRender {
             ));
         }
         project.validate_interactive_sources()?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.output.commit()?;
         Ok(PublishedSupervisedRender {
             record: self.record,

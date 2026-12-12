@@ -1,5 +1,6 @@
 use bwavfile::{WaveFmt, WaveWriter};
-use rust_app::{AutomixParameters, PreviewCache, Protection, analyze_preview};
+use rust_app::legacy::{PreviewCache, analyze_preview};
+use rust_app::{AutomixParameters, Protection};
 use std::{
     path::Path,
     sync::{Arc, atomic::AtomicU8},

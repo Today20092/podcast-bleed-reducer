@@ -1,9 +1,9 @@
 //! Read-only detector experiment. Neither app nor render opts into this filter.
 use crate::{
     AutomixParameters, GainEnvelope, RenderBlocker,
-    engine::{gain_envelope, load_and_validate},
+    legacy::detector::{self, Preprocessing},
+    legacy::engine::{gain_envelope, load_and_validate},
     release_gate::{Label, LabelKind},
-    vad::{self, Preprocessing},
 };
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::atomic::AtomicU8};
@@ -177,7 +177,7 @@ pub fn compare(paths: &[PathBuf], csv: &str) -> Result<Value, RenderBlocker> {
     let samples: Vec<_> = stems.iter().map(|stem| stem.samples.as_slice()).collect();
     let mut comparisons = Vec::new();
     for preprocessing in [Preprocessing::Legacy, Preprocessing::AntiAlias] {
-        let facts = vad::prepare(&samples, &AtomicU8::new(0), None, preprocessing)?;
+        let facts = detector::prepare(&samples, &AtomicU8::new(0), None, preprocessing)?;
         for threshold in [0.2, 0.5] {
             let parameters = AutomixParameters {
                 speech_sensitivity: threshold,
@@ -284,10 +284,11 @@ fn ownership_metrics(
 pub fn compare_ownership(
     paths: &[PathBuf],
     csv: &str,
-    guided: &crate::OwnershipSettings,
+    guided: &crate::legacy::OwnershipSettings,
     split: &str,
 ) -> Result<Value, RenderBlocker> {
-    use crate::{OwnershipSettings, PreviewCache, audio_io::Stem};
+    use crate::audio_io::Stem;
+    use crate::legacy::{OwnershipSettings, PreviewCache};
     if !matches!(split, "development" | "holdout" | "all") {
         return Err(RenderBlocker(
             "split must be development, holdout, or all".into(),
@@ -466,7 +467,7 @@ mod tests {
 
     #[test]
     fn ownership_metrics_distinguish_exact_tails_from_added_damage() {
-        use crate::{Decision, Region};
+        use crate::legacy::{Decision, Region};
         let regions = [Region {
             start: crate::timebase::detector_time(0),
             end: crate::timebase::detector_time(4),
@@ -485,7 +486,7 @@ mod tests {
 
     #[test]
     fn measurement_counts_overlap_once_and_measures_applied_gain() {
-        use crate::{Decision, Region};
+        use crate::legacy::{Decision, Region};
         let samples = [vec![1.0; 10], vec![1.0; 10], vec![1.0; 10]];
         let regions = [Region {
             start: crate::timebase::detector_time(0),

@@ -38,7 +38,7 @@ pub(crate) fn decode_channels(
     cancelled: Option<&AtomicBool>,
     mut consume: impl FnMut(u32, &[Vec<f32>]) -> Result<(), RenderBlocker>,
 ) -> Result<SourceMetadata, RenderBlocker> {
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     let aiff_frames = aiff_frame_count(path)?;
     let source = MediaSourceStream::new(
         Box::new(crate::storage::SourceReader::open(path)?),
@@ -129,7 +129,7 @@ pub(crate) fn decode_channels(
         .map_err(|error| failure(path, error))?;
     let mut frame_count = 0_u64;
     loop {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
             Ok(None) => break,

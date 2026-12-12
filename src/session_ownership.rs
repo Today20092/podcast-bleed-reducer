@@ -136,7 +136,7 @@ impl SessionOwnership {
         project: &Project,
         cancelled: Option<&AtomicBool>,
     ) -> Result<crate::TemporalEvidenceGrid, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if self.reference_identity != Self::reference_identity(project) {
             return Err(RenderBlocker(
                 "Ownership analysis does not match current sources and references.".into(),
@@ -145,7 +145,7 @@ impl SessionOwnership {
         let mut rows = vec![Vec::with_capacity(self.frame_count()); self.tracks.len()];
         for frame in 0..self.frame_count() {
             if frame % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             for (track, estimate) in self
                 .estimates_at(frame as u64 * OWNERSHIP_FRAME_TICKS)?
@@ -181,7 +181,7 @@ impl SessionOwnership {
         )?;
         result.bind_upstream_identity(&self.cache_key);
         result.set_acoustic_only(self.acoustic_only);
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         Ok(result)
     }
     pub fn frame_count(&self) -> usize {
@@ -273,7 +273,7 @@ impl SessionOwnershipCache {
         cancelled: Option<&AtomicBool>,
         feedback: &dyn Fn(&str),
     ) -> Result<Arc<SessionOwnership>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         feedback("Measuring acoustic relationships between tracks");
         let acoustics = self.acoustics.analyze(project, audio, cancelled)?;
         let mapping = SpeakerMapping {
@@ -326,7 +326,7 @@ impl SessionOwnershipCache {
                 .checked_mul(3)
                 .and_then(|count| usize::try_from(count).ok())
                 .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
-            let facts = crate::vad::prepare_analysis_tracks_with_feedback(
+            let facts = crate::vad::prepare_analysis_tracks(
                 audio,
                 count,
                 &AtomicU8::new(0),
@@ -361,7 +361,7 @@ impl SessionOwnershipCache {
         let frames = duration.div_ceil(OWNERSHIP_FRAME_TICKS) as usize;
         let mut examples: Vec<Vec<OwnershipTrainingExample>> = vec![vec![]; project.sources.len()];
         for start in (0..frames).step_by(BLOCK) {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             let end = (start + BLOCK).min(frames);
             if !truth.range(start..end).next().is_some() {
                 continue;
@@ -420,7 +420,7 @@ impl SessionOwnershipCache {
         } else {
             let mut models = vec![];
             for (track, source) in project.sources.iter().enumerate() {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
                 let rows = capped_rows(&examples[track]);
                 let model =
                     OwnershipModel::train(names[track].clone(), &rows, settings, cancelled)?;
@@ -462,7 +462,7 @@ impl SessionOwnershipCache {
         };
         feedback("Applying learned speaker activity across the recording");
         for start in (0..frames).step_by(BLOCK) {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             let end = (start + BLOCK).min(frames);
             for frame in start..end {
                 result.global_activity.push(
@@ -499,7 +499,7 @@ impl SessionOwnershipCache {
         // Validate mutable disk boundaries once more before installing a completed derivation.
         feedback("Verifying analysis audio before accepting speaker activity");
         self.acoustics.analyze(project, audio, cancelled)?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.stats.model_fits += new_fits;
         self.stats.probability_passes += 1;
         self.models = Some(Arc::new(result.models.as_ref().unwrap().clone()));

@@ -1,7 +1,5 @@
-use rust_app::{
-    AutomixParameters, Decision, Region, RunRequest, SourceMetadata, TICKS_PER_SECOND,
-    run_with_parameters,
-};
+use rust_app::legacy::{Decision, Region, RunRequest, run_with_parameters};
+use rust_app::{AutomixParameters, SourceMetadata, TICKS_PER_SECOND};
 
 #[test]
 fn mixed_rate_delivery_preserves_native_grids_and_shared_physical_gain() {

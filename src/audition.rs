@@ -1,5 +1,5 @@
 #[cfg(test)]
-use crate::prepared_analysis::source_stamps;
+use crate::storage::source_stamps;
 use crate::{
     GainEnvelope, RenderBlocker,
     storage::SourceStamp,
@@ -192,7 +192,7 @@ impl PreparedAudio {
             })
             .collect::<Result<Vec<_>, _>>()?;
         check_cancelled()?;
-        crate::engine::validate_source_metadata(
+        crate::audio_io::validate_source_metadata(
             &stems
                 .iter()
                 .map(|audio| audio.identity.source)

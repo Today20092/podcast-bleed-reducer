@@ -1,8 +1,6 @@
 use bwavfile::{WaveFmt, WaveWriter};
-use rust_app::{
-    AutomixParameters, CalibrationExample, CalibrationKind, OwnershipSettings, PreviewCache,
-    SourceStamp,
-};
+use rust_app::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings, PreviewCache};
+use rust_app::{AutomixParameters, SourceStamp};
 use std::sync::atomic::AtomicU8;
 
 #[test]
@@ -87,7 +85,8 @@ fn calibration_edits_reuse_prepared_audio_and_reject_stale_sources() {
 
 #[test]
 fn joint_render_matches_preview_gain_and_reports_settings() {
-    use rust_app::{Protection, RunRequest, run_with_ownership};
+    use rust_app::Protection;
+    use rust_app::legacy::{RunRequest, run_with_ownership};
     let root = std::env::temp_dir().join(format!("joint-render-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let paths = vec![root.join("direct.wav"), root.join("copy.wav")];
