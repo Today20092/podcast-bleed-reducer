@@ -201,7 +201,7 @@ impl TimelineViewport {
         self.middle_pan.is_some()
     }
 
-    pub(crate) fn middle_pan_epoch(&self) -> u64 {
+    pub fn middle_pan_epoch(&self) -> u64 {
         self.middle_pan_epoch
     }
 
@@ -326,7 +326,7 @@ impl TimelineViewport {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum TimelineEvent {
+pub enum TimelineEvent {
     FitRange(TimePosition, TimePosition),
     Seek(TimePosition),
     Drag(TimePosition),

@@ -106,12 +106,13 @@ fn prepare_current(
     let snapshot =
         rust_app::SupervisedRenderSnapshot::capture(project, &analysis, &effective).unwrap();
     let gate = rust_app::RenderGeneration::default();
-    rust_app::prepare_supervised_float_render(
+    rust_app::prepare_render(
         project,
         &analysis,
         &effective,
         &snapshot,
         &root.join("render"),
+        rust_app::ExportEncoding::Float32,
         &progress,
         None,
     )

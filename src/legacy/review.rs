@@ -1,32 +1,11 @@
-use crate::audio_io::waveform;
-use serde::{Deserialize, Serialize};
+//! Superseded review list over a written report; retained for historical reports.
+use crate::{ReviewWarning, audio_io::waveform};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ReviewWarning {
-    pub start: crate::TimePosition,
-    pub end: crate::TimePosition,
-    pub label: String,
-    pub affected_tracks: Vec<usize>,
-    region: usize,
-    analysis_identity: Option<String>,
-}
-
-impl ReviewWarning {
-    pub fn key(&self) -> String {
-        match &self.analysis_identity {
-            Some(identity) => format!(
-                "warning:{identity}:{}:{}:{:?}:{}",
-                self.start, self.end, self.affected_tracks, self.label
-            ),
-            None => format!("warning:{}:{}:{}", self.start, self.end, self.label),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Comparison {
@@ -127,37 +106,9 @@ impl ReviewWorkspace {
                 }
             })
             .collect();
-        let mut grouped = BTreeMap::<(u64, u64, String), Vec<usize>>::new();
-        for warning in &ownership.warnings {
-            let tracks = grouped
-                .entry((warning.start, warning.end, warning.reason.clone()))
-                .or_default();
-            tracks.extend(
-                warning
-                    .tracks
-                    .iter()
-                    .filter_map(|id| ownership.tracks.iter().position(|track| track == id)),
-            );
-        }
-        let warnings = grouped
-            .into_iter()
-            .map(|((start, end, label), mut affected_tracks)| {
-                affected_tracks.sort_unstable();
-                affected_tracks.dedup();
-                let region = regions.partition_point(|region| region.end <= start);
-                ReviewWarning {
-                    start,
-                    end,
-                    label,
-                    affected_tracks,
-                    region,
-                    analysis_identity: Some(ownership.cache_key.clone()),
-                }
-            })
-            .collect();
         Self {
+            warnings: ownership.review_warnings(),
             regions,
-            warnings,
             ..Self::default()
         }
     }
@@ -262,9 +213,6 @@ impl ReviewWorkspace {
         self.selection = Some((start.min(end), end.max(start)));
     }
 
-    pub fn clear_selection(&mut self) {
-        self.selection = None;
-    }
     pub fn set_comparison(&mut self, comparison: Comparison) {
         self.comparison = comparison;
     }

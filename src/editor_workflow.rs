@@ -1,6 +1,5 @@
 //! Explicit supervised jobs and current-result installation, independent of widgets.
 use crate::{Project, RenderBlocker, SessionOwnership};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{
@@ -9,11 +8,20 @@ use std::{
     },
 };
 
+/// Current automatic and manual gain, ready to draw and audition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnalysisPreview {
+    pub stems: Vec<std::path::PathBuf>,
+    pub envelopes: Vec<crate::GainEnvelope>,
+    pub protections: Vec<crate::Protection>,
+    pub parameters: crate::AutomixParameters,
+}
+
 pub const EDITOR_ANALYSIS_RECIPE: &str =
     "offline-supervised-acoustic-model09-temporal10-live-gap-v4";
 
 pub fn original_envelopes(project: &Project) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
-    crate::engine::validate_source_metadata(
+    crate::audio_io::validate_source_metadata(
         &project
             .sources
             .iter()
@@ -66,77 +74,6 @@ pub fn editor_audition_envelopes(
         ));
     }
     original_envelopes(project)
-}
-
-#[derive(Clone, Debug)]
-pub struct GainPointDrag {
-    draft: crate::GainEditDraft,
-    edit: usize,
-    point: usize,
-    duration: u64,
-}
-impl GainPointDrag {
-    pub fn begin(
-        project: &Project,
-        track: crate::TrackId,
-        id: u64,
-        point: usize,
-    ) -> Result<Self, RenderBlocker> {
-        let draft = project.begin_gain_edit();
-        let edit = draft
-            .constraints
-            .manual_edits
-            .iter()
-            .position(|edit| edit.id == id && edit.source.track == track)
-            .ok_or_else(|| RenderBlocker("Choose a manual envelope point.".into()))?;
-        if point >= draft.constraints.manual_edits[edit].points.len() {
-            return Err(RenderBlocker("Manual point is unavailable.".into()));
-        }
-        project
-            .validate_gain_edit(&draft)
-            .map_err(|e| RenderBlocker(e.to_string()))?;
-        let duration = project
-            .sources
-            .iter()
-            .find(|s| s.track_id == track)
-            .ok_or_else(|| RenderBlocker("Track is unavailable.".into()))?
-            .metadata
-            .grid
-            .duration()?;
-        Ok(Self {
-            draft,
-            edit,
-            point,
-            duration,
-        })
-    }
-    pub fn move_to(&mut self, time: u64, gain: f32) -> Result<(), RenderBlocker> {
-        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-            return Err(RenderBlocker("Gain must be finite attenuation.".into()));
-        }
-        let points = &mut self.draft.constraints.manual_edits[self.edit].points;
-        let lower = if self.point == 0 {
-            0
-        } else {
-            points[self.point - 1].time + 1
-        };
-        let upper = if self.point + 1 == points.len() {
-            self.duration
-        } else {
-            points[self.point + 1].time - 1
-        };
-        points[self.point] = crate::EnvelopePoint {
-            time: time.clamp(lower, upper),
-            gain,
-        };
-        Ok(())
-    }
-    pub fn draft(&self) -> &crate::GainEditDraft {
-        &self.draft
-    }
-    pub fn finish(self) -> crate::GainEditDraft {
-        self.draft
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,7 +135,7 @@ impl EditorAnalysisWorker {
         cancel: &AtomicBool,
         feedback: &dyn Fn(&str),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(Some(cancel))?;
+        crate::storage::check_cancelled(Some(cancel))?;
         feedback("Checking source audio integrity");
         let mut timings = EditorAnalysisTimings::default();
         let stage = std::time::Instant::now();
@@ -325,7 +262,7 @@ impl EditorAnalysisWorker {
             runtime_sha256: None,
             mix_recipe: "individual-native-tracks-acoustic-v1".into(),
         };
-        crate::prepared_analysis::check_cancelled(Some(cancel))?;
+        crate::storage::check_cancelled(Some(cancel))?;
         if !snapshot.matches(project) {
             return Err(RenderBlocker(
                 "Sources or references changed before analysis completed.".into(),
@@ -395,7 +332,7 @@ impl EditorAnalysisResult {
         if !result.analysis_current {
             return Err(RenderBlocker("Supervised analysis is not current.".into()));
         }
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         project
             .set_result(
                 crate::ResultState::Current {
@@ -414,7 +351,6 @@ impl EditorAnalysisResult {
     ) -> crate::AnalysisPreview {
         crate::AnalysisPreview {
             stems: project.source_paths(),
-            regions: self.temporal.engine_regions(),
             envelopes: effective.envelopes.clone(),
             protections: project.protections().to_vec(),
             parameters: project.parameters(),
@@ -431,16 +367,13 @@ impl EditorAnalysisIdentity {
             .map_err(|e| RenderBlocker(e.to_string()))?;
         Ok(Self {
             project: project.path().into(),
-            key: format!(
-                "{:x}",
-                Sha256::digest(
-                    serde_json::to_vec(&(
-                        EDITOR_ANALYSIS_RECIPE,
-                        SessionOwnership::reference_identity(project),
-                        project.supplied_alignment(),
-                    ))
-                    .map_err(|e| RenderBlocker(e.to_string()))?
-                )
+            key: crate::storage::sha256_hex(
+                serde_json::to_vec(&(
+                    EDITOR_ANALYSIS_RECIPE,
+                    SessionOwnership::reference_identity(project),
+                    project.supplied_alignment(),
+                ))
+                .map_err(|e| RenderBlocker(e.to_string()))?,
             ),
         })
     }

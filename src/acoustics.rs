@@ -1,13 +1,15 @@
 //! Reference-derived acoustic evidence; never an audio subtractor or ownership decision.
-use crate::joint_detector::JointFacts;
 use crate::{
     PreparedAnalysisAudio, Project, RenderBlocker, TICKS_PER_SECOND, TimePosition, TrackId,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
 };
+
+pub(crate) mod speech_band;
+use speech_band::SpeechBandFacts;
+
 pub const ACOUSTIC_RECIPE: &str = "speechband32ms-trusted-scalar-or-heldout-ridge2tap-lag12ms-v2";
 const STEP: u64 = TICKS_PER_SECOND * 32 / 1000;
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,7 +40,7 @@ pub struct AcousticTransfer {
 #[derive(Debug)]
 struct FixedAcoustics {
     key: String,
-    joint: JointFacts,
+    band: SpeechBandFacts,
     tracks: Vec<TrackId>,
     duration: TimePosition,
 }
@@ -101,11 +103,11 @@ impl SessionAcoustics {
             ));
         }
         let frame = (time / STEP) as usize;
-        if self.fixed.joint.acoustic_levels(0).get(frame).is_none() {
+        if self.fixed.band.levels(0).get(frame).is_none() {
             return Err(RenderBlocker("No complete acoustic frame covers the terminal analysis roundoff; preserve this source tail.".into()));
         }
         let levels: Vec<_> = (0..self.fixed.tracks.len())
-            .map(|track| self.fixed.joint.acoustic_levels(track)[frame])
+            .map(|track| self.fixed.band.levels(track)[frame])
             .collect();
         Ok(self
             .fixed
@@ -126,8 +128,11 @@ impl SessionAcoustics {
                     .enumerate()
                     .filter(|(source, _)| *source != target)
                     .map(|(source, &id)| {
-                        let explained = self.fixed.joint.acoustic_pair(source, target).unwrap()
-                            [frame]
+                        let explained = self
+                            .fixed
+                            .band
+                            .explained_correlation(source, target)
+                            .unwrap()[frame]
                             .clamp(0.0, 1.0);
                         let fit = self.transfer(id, track).unwrap();
                         let residual = levels[target] - levels[source] + db(1.0 - explained);
@@ -175,10 +180,10 @@ impl AcousticEvidenceCache {
         audio: &[PreparedAnalysisAudio],
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<SessionAcoustics>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         project.require_alignment()?;
         for copy in audio {
-            if crate::project::fingerprint_cancellable(copy.path(), cancelled)?
+            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
                 != copy.audio_sha256()
             {
                 return Err(RenderBlocker("Analysis payload changed; regenerate current analysis copies before acoustic fitting.".into()));
@@ -192,8 +197,8 @@ impl AcousticEvidenceCache {
                 readiness.issues.join("; ")
             )));
         }
-        let key = hash(
-            serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
+        let key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
         );
         let fixed = if let Some(fixed) = &self.fixed
             && fixed.key == key
@@ -202,7 +207,7 @@ impl AcousticEvidenceCache {
         } else {
             Arc::new(FixedAcoustics {
                 key,
-                joint: JointFacts::prepare_analysis_tracks(audio, cancelled)?,
+                band: SpeechBandFacts::prepare_analysis_tracks(audio, cancelled)?,
                 tracks: project
                     .sources
                     .iter()
@@ -218,8 +223,8 @@ impl AcousticEvidenceCache {
                     .unwrap_or(0),
             })
         };
-        let derived_key = hash(
-            serde_json::json!({"fixed":fixed.key,"labels":project.reference_labels(),"speakers":project.sources.iter().map(|source|(source.track_id,source.speaker_id)).collect::<Vec<_>>() }),
+        let derived_key = crate::storage::json_sha256(
+            &serde_json::json!({"fixed":fixed.key,"labels":project.reference_labels(),"speakers":project.sources.iter().map(|source|(source.track_id,source.speaker_id)).collect::<Vec<_>>() }),
         );
         if let Some(derived) = &self.derived
             && derived.cache_key == derived_key
@@ -234,11 +239,8 @@ impl AcousticEvidenceCache {
             if label.active_speakers.is_empty() {
                 for (track, source) in project.sources.iter().enumerate() {
                     if label.reference_track.is_none_or(|id| id == source.track_id) {
-                        rooms[track].extend(
-                            frames
-                                .clone()
-                                .map(|frame| fixed.joint.acoustic_levels(track)[frame]),
-                        );
+                        rooms[track]
+                            .extend(frames.clone().map(|frame| fixed.band.levels(track)[frame]));
                     }
                 }
             } else if label.active_speakers.len() == 1 {
@@ -258,7 +260,7 @@ impl AcousticEvidenceCache {
         let mut candidates = vec![];
         let mut comparisons = vec![];
         for (source, &id) in fixed.tracks.iter().enumerate() {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             let mut selected = solos.get(&id).cloned().unwrap_or_default();
             selected.sort_unstable();
             selected.dedup();
@@ -271,9 +273,7 @@ impl AcousticEvidenceCache {
                 let selected: Vec<_> = selected
                     .iter()
                     .copied()
-                    .filter(|&frame| {
-                        fixed.joint.acoustic_levels(source)[frame] > floors[source] + 6.0
-                    })
+                    .filter(|&frame| fixed.band.levels(source)[frame] > floors[source] + 6.0)
                     .collect();
                 let mut fit = AcousticTransfer {
                     estimator: "unavailable".into(),
@@ -289,13 +289,14 @@ impl AcousticEvidenceCache {
                     let levels: Vec<_> = selected
                         .iter()
                         .map(|&frame| {
-                            fixed.joint.acoustic_levels(target)[frame]
-                                - fixed.joint.acoustic_levels(source)[frame]
+                            fixed.band.levels(target)[frame] - fixed.band.levels(source)[frame]
                         })
                         .collect();
                     let explanations: Vec<_> = selected
                         .iter()
-                        .map(|&frame| fixed.joint.acoustic_pair(source, target).unwrap()[frame])
+                        .map(|&frame| {
+                            fixed.band.explained_correlation(source, target).unwrap()[frame]
+                        })
                         .collect();
                     let explained = median(explanations).unwrap();
                     let level = median(levels.clone()).unwrap();
@@ -303,9 +304,10 @@ impl AcousticEvidenceCache {
                         .iter()
                         .map(|value| (value - level).abs())
                         .fold(0.0_f32, f32::max);
-                    if selected.iter().all(|&frame| {
-                        fixed.joint.acoustic_levels(target)[frame] <= floors[target] + 3.0
-                    }) {
+                    if selected
+                        .iter()
+                        .all(|&frame| fixed.band.levels(target)[frame] <= floors[target] + 3.0)
+                    {
                         fit.status = TransferStatus::BelowRoomFloor;
                         fit.reliability = 1.0;
                         fit.reason=Some("Leakage is below the measured room floor; a coefficient is not identified.".into());
@@ -318,11 +320,13 @@ impl AcousticEvidenceCache {
                             selected
                                 .iter()
                                 .map(|&frame| {
-                                    fixed.joint.acoustic_levels(target)[frame]
-                                        - fixed.joint.acoustic_levels(source)[frame]
+                                    fixed.band.levels(target)[frame]
+                                        - fixed.band.levels(source)[frame]
                                         + db(1.0
-                                            - fixed.joint.acoustic_pair(source, target).unwrap()
-                                                [frame])
+                                            - fixed
+                                                .band
+                                                .explained_correlation(source, target)
+                                                .unwrap()[frame])
                                 })
                                 .collect(),
                         )
@@ -348,8 +352,8 @@ impl AcousticEvidenceCache {
                             let differences = selected
                                 .iter()
                                 .map(|&frame| {
-                                    fixed.joint.acoustic_levels(target)[frame]
-                                        - fixed.joint.acoustic_levels(source)[frame]
+                                    fixed.band.levels(target)[frame]
+                                        - fixed.band.levels(source)[frame]
                                 })
                                 .collect();
                             fit.level_db =
@@ -364,7 +368,7 @@ impl AcousticEvidenceCache {
                 transfers.push(fit);
             }
         }
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if project
             .reference_labels()
             .iter()
@@ -383,7 +387,7 @@ impl AcousticEvidenceCache {
             })
             .collect();
         for copy in audio {
-            if crate::project::fingerprint_cancellable(copy.path(), cancelled)?
+            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
                 != copy.audio_sha256()
             {
                 return Err(RenderBlocker(
@@ -420,7 +424,4 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 }
 fn db(power: f32) -> f32 {
     10.0 * power.max(1e-12).log10()
-}
-fn hash(value: serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }

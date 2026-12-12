@@ -1,5 +1,6 @@
 //! Read-only benchmark: preview_benchmark <iterations> [--supplied-alignment] [--ownership settings.json] <source> ...
-use rust_app::{AutomixParameters, OwnershipSettings, PreviewCache, Protection};
+use rust_app::legacy::{OwnershipSettings, PreviewCache};
+use rust_app::{AutomixParameters, Protection};
 use std::{collections::BTreeMap, path::PathBuf, sync::atomic::AtomicU8, time::Instant};
 
 fn distribution(mut milliseconds: Vec<f64>) -> serde_json::Value {

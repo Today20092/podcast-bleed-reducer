@@ -1,15 +1,21 @@
-use crate::{
-    AutomixParameters, CalibrationExample, CalibrationKind, OwnershipSettings, Protection,
-    SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimePosition, TimeRange,
+//! The durable session aggregate: sources, human decisions and current-result identity.
+mod constraints;
+mod persistence;
+mod references;
+
+pub use constraints::{
+    BoundProtection, EnvelopePoint, GainConstraints, GainEditDraft, GainPointDrag,
+    GainRegionAction, ManualGainEdit, ManualInterpolation, Protection,
 };
+pub use references::{ReferenceLabel, SpeakerMapping, reference_readiness};
+
+use crate::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
+use crate::{AutomixParameters, SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimeRange};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
-    io::{self, Read, Write},
+    io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
@@ -61,55 +67,6 @@ pub struct SourceBinding {
     pub fingerprint: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReferenceLabel {
-    pub id: u64,
-    pub range: TimeRange,
-    pub active_speakers: Vec<SpeakerId>,
-    pub sources: Vec<SourceBinding>,
-    // Retained detector room-floor adapter. New room labels apply to all tracks.
-    #[serde(default)]
-    pub reference_track: Option<TrackId>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EnvelopePoint {
-    pub time: TimePosition,
-    pub gain: f32,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ManualGainEdit {
-    pub id: u64,
-    pub source: SourceBinding,
-    pub points: Vec<EnvelopePoint>,
-    #[serde(default)]
-    pub interpolation: ManualInterpolation,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ManualInterpolation {
-    #[default]
-    Linear,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GainConstraints {
-    pub manual_edits: Vec<ManualGainEdit>,
-    pub protections: Vec<BoundProtection>,
-}
-#[derive(Clone, Debug)]
-pub struct GainEditDraft {
-    pub constraints: GainConstraints,
-    base: GainConstraints,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum GainRegionAction {
-    Preserve,
-    Attenuate(f32),
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BoundProtection {
-    pub track: Option<TrackId>,
-    pub range: TimeRange,
-    pub sources: Vec<SourceBinding>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnalysisRecipe {
     pub decoder: String,
     pub resampler: String,
@@ -123,6 +80,43 @@ pub enum ResultState {
     None,
     Current { identity: String },
     Stale { identity: String },
+}
+
+/// Undo and redo snapshots of one kind of decision. Runtime only: projects never save it.
+#[derive(Clone, Debug)]
+struct UndoStack<T> {
+    undo: Vec<T>,
+    redo: Vec<T>,
+}
+impl<T> Default for UndoStack<T> {
+    fn default() -> Self {
+        Self {
+            undo: vec![],
+            redo: vec![],
+        }
+    }
+}
+impl<T> UndoStack<T> {
+    /// Remember the value a new edit replaces; redo is no longer reachable.
+    fn record(&mut self, previous: T) {
+        self.undo.push(previous);
+        self.redo.clear();
+    }
+    /// The value an undo (or redo) would restore, so callers can refuse a stale one.
+    fn next(&self, redo: bool) -> Option<&T> {
+        if redo { &self.redo } else { &self.undo }.last()
+    }
+    /// Take the value to restore and keep `current` reachable in the other direction.
+    fn step(&mut self, redo: bool, current: T) -> Option<T> {
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let restored = from.pop()?;
+        to.push(current);
+        Some(restored)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -152,17 +146,11 @@ pub struct Project {
     #[serde(default)]
     next_reference_id: u64,
     #[serde(skip)]
-    reference_undo: Vec<Vec<ReferenceLabel>>,
+    reference_history: UndoStack<Vec<ReferenceLabel>>,
     #[serde(skip)]
-    reference_redo: Vec<Vec<ReferenceLabel>>,
+    gain_history: UndoStack<GainConstraints>,
     #[serde(skip)]
-    gain_undo: Vec<GainConstraints>,
-    #[serde(skip)]
-    gain_redo: Vec<GainConstraints>,
-    #[serde(skip)]
-    sound_undo: Vec<AutomixParameters>,
-    #[serde(skip)]
-    sound_redo: Vec<AutomixParameters>,
+    sound_history: UndoStack<AutomixParameters>,
     manual_edits: Vec<ManualGainEdit>,
     bound_protections: Vec<BoundProtection>,
     pending_rebind: Vec<TrackId>,
@@ -183,7 +171,7 @@ pub struct Project {
     last_render: Option<PathBuf>,
     render_sources: Vec<SourceBinding>,
     #[serde(default)]
-    render_record: Option<crate::supervised_render::RenderRecord>,
+    render_record: Option<crate::delivery::RenderRecord>,
     step: WorkflowStep,
     #[serde(default)]
     export_encoding: crate::ExportEncoding,
@@ -211,21 +199,6 @@ impl Project {
         path: impl Into<PathBuf>,
         inputs: Vec<crate::AudioSource>,
     ) -> io::Result<Self> {
-        Self::create_sources(path.into(), inputs, false)
-    }
-
-    pub(crate) fn prepare_from_sources(
-        path: PathBuf,
-        inputs: Vec<crate::AudioSource>,
-    ) -> io::Result<Self> {
-        Self::create_sources(path, inputs, true)
-    }
-
-    fn create_sources(
-        path: PathBuf,
-        inputs: Vec<crate::AudioSource>,
-        deferred_save: bool,
-    ) -> io::Result<Self> {
         let sources = inputs
             .into_iter()
             .enumerate()
@@ -233,7 +206,7 @@ impl Project {
                 SourceIdentity::read(path, TrackId(index as u64 + 1), SpeakerId(index as u64 + 1))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        Self::create_identities(path, sources, deferred_save)
+        Self::create_identities(path.into(), sources, false)
     }
 
     fn create_identities(
@@ -257,12 +230,9 @@ impl Project {
             legacy_native_analysis: false,
             references: vec![],
             next_reference_id: 1,
-            reference_undo: vec![],
-            reference_redo: vec![],
-            gain_undo: vec![],
-            gain_redo: vec![],
-            sound_undo: vec![],
-            sound_redo: vec![],
+            reference_history: UndoStack::default(),
+            gain_history: UndoStack::default(),
+            sound_history: UndoStack::default(),
             manual_edits: vec![],
             bound_protections: vec![],
             pending_rebind: vec![],
@@ -284,199 +254,6 @@ impl Project {
         project.rebuild_runtime()?;
         project.save()?;
         Ok(project)
-    }
-
-    pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
-        let path = path.into();
-        let mut project: Self = serde_json::from_slice(&fs::read(&path)?).map_err(invalid_json)?;
-        project.path = path;
-        project.validate_contract()?;
-        if !project.is_recovery_copy() {
-            project.named_destination = Some(fs::canonicalize(&project.path)?);
-            project.recovery_path = None;
-            project.named_snapshot = Some(project.content_identity()?);
-        }
-        if project.analysis_recipe.as_ref().is_some_and(|recipe| {
-            !recipe
-                .feature_recipe
-                .starts_with(crate::EDITOR_ANALYSIS_RECIPE)
-        }) {
-            project.invalidate(
-                "Analysis recipe changed; Analyze once to enable the current gap control.",
-            );
-        }
-        if project.legacy_native_analysis
-            || project
-                .analysis_recipe
-                .as_ref()
-                .is_some_and(|recipe| recipe.model_sha256.is_some())
-        {
-            project.invalidate("Experimental native analysis was removed. Labels and gain edits are preserved; Analyze again for acoustic results.");
-            project.legacy_native_analysis = false;
-        }
-        for source in &mut project.sources {
-            source.loaded_stamp = SourceStamp::read_source(&source.audio_source()).ok();
-            source.available = source.matches_disk();
-        }
-        if project.sources.iter().any(|source| !source.available) {
-            project.step = WorkflowStep::Import;
-            project.invalidate("Source recordings changed or are missing. Human decisions remain recorded; relink and review before they apply.");
-        } else if matches!(&project.render, RenderState::Current { identity } if !identity.is_file())
-        {
-            project.step = WorkflowStep::Process;
-            project.render = RenderState::Stale;
-        }
-        project.rebuild_runtime()?;
-        project.unsaved_changes = project.named_snapshot.is_none()
-            || Some(project.content_identity()?) != project.named_snapshot;
-        Ok(project)
-    }
-
-    pub fn save(&self) -> io::Result<()> {
-        let bytes = self.saved_bytes()?;
-        if self.deferred_save {
-            return Ok(());
-        }
-        atomic_save(&self.path, &bytes)
-    }
-
-    fn saved_bytes(&self) -> io::Result<Vec<u8>> {
-        self.validate_contract()?;
-        if !self.runtime_order.is_empty()
-            && self.runtime_order != self.sources.iter().map(|s| s.track_id).collect::<Vec<_>>()
-        {
-            return Err(invalid(
-                "Use reorder_tracks to change track order without transferring decisions.",
-            ));
-        }
-        serde_json::to_vec_pretty(self).map_err(invalid_json)
-    }
-
-    pub fn save_destination(&self) -> Option<&Path> {
-        self.named_destination.as_deref()
-    }
-    fn is_recovery_copy(&self) -> bool {
-        crate::storage::is_local_project(&self.path)
-            && self.recovery_path.as_ref().is_some_and(|recovery| {
-                fs::canonicalize(recovery)
-                    .ok()
-                    .zip(fs::canonicalize(&self.path).ok())
-                    .is_some_and(|(a, b)| a == b)
-            })
-    }
-    pub fn save_warning(&self) -> Option<&str> {
-        self.save_warning.as_deref()
-    }
-
-    fn content_identity(&self) -> io::Result<String> {
-        let mut value = serde_json::to_value(self).map_err(invalid_json)?;
-        let object = value.as_object_mut().unwrap();
-        for key in ["named_destination", "recovery_path", "named_snapshot"] {
-            object.remove(key);
-        }
-        Ok(format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&value).map_err(invalid_json)?)
-        ))
-    }
-
-    pub fn has_unsaved_changes(&self) -> bool {
-        self.unsaved_changes
-    }
-
-    pub fn save_named(&mut self) -> io::Result<()> {
-        let path = self
-            .named_destination
-            .clone()
-            .ok_or_else(|| invalid("Choose a project destination with Save As."))?;
-        self.save_as(&path)
-    }
-
-    /// Explicit saves publish a snapshot; automatic editing saves keep using the recovery path.
-    pub fn save_as(&mut self, path: &Path) -> io::Result<()> {
-        self.validate_contract()?;
-        if !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cleanslate"))
-        {
-            return Err(invalid(
-                "Choose a .cleanslate project file; source recordings cannot be replaced.",
-            ));
-        }
-        let path = fs::canonicalize(
-            path.parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        )?
-        .join(
-            path.file_name()
-                .ok_or_else(|| invalid("Choose a project filename."))?,
-        );
-        if self.sources.iter().any(|s| {
-            fs::canonicalize(&s.path)
-                .ok()
-                .zip(fs::canonicalize(&path).ok())
-                .is_some_and(|(a, b)| a == b)
-        }) {
-            return Err(invalid("A project cannot replace source media."));
-        }
-        let mut next = self.clone();
-        if fs::canonicalize(&path)
-            .ok()
-            .zip(fs::canonicalize(&self.path).ok())
-            .is_some_and(|(a, b)| a == b)
-        {
-            next.path = crate::storage::new_project()?;
-        }
-        for source in &mut next.sources {
-            if source.path.is_relative() {
-                let current = source.stamp_is_current();
-                source.path = std::env::current_dir()?.join(&source.path);
-                if current {
-                    source.loaded_stamp = SourceStamp::read_source(&source.audio_source()).ok();
-                }
-            }
-        }
-        next.named_destination = Some(path.clone());
-        next.named_snapshot = Some(next.content_identity()?);
-        next.unsaved_changes = false;
-        next.recovery_path = Some(std::path::absolute(&next.path)?);
-        let mut snapshot = next.clone();
-        snapshot.named_destination = None;
-        snapshot.named_snapshot = None;
-        snapshot.recovery_path = None;
-        atomic_save(&path, &snapshot.saved_bytes()?)?;
-        // The named file is committed: a recovery-association error must not report a failed Save.
-        next.save_warning = next.save().err().map(|error| format!("The named project was saved, but local recovery could not remember its destination. Keep the named file and retry Save before relying on recovery: {error}"));
-        *self = next;
-        Ok(())
-    }
-
-    /// GUI autosaves use local storage even when the opened project is on removable media.
-    pub(crate) fn localize_for_editing(&mut self) -> io::Result<bool> {
-        if self.is_recovery_copy() && !fs::metadata(&self.path)?.permissions().readonly() {
-            return Ok(false);
-        }
-        let previous = self.clone();
-        self.path = crate::storage::new_project()?;
-        self.recovery_path = Some(self.path.clone());
-        if let Err(error) = self.save() {
-            *self = previous;
-            return Err(error);
-        }
-        Ok(true)
-    }
-
-    pub(crate) fn defer_save(&mut self) {
-        self.deferred_save = true;
-    }
-
-    pub(crate) fn publish_prepared(&mut self) -> io::Result<()> {
-        if self.deferred_save {
-            self.deferred_save = false;
-            self.save()?;
-        }
-        Ok(())
     }
 
     fn transaction(&mut self, change: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
@@ -607,114 +384,9 @@ impl Project {
         {
             return Err(invalid("Render identity has invalid source bindings."));
         }
-        crate::prepared_analysis::validate_parameters(self.parameters).map_err(io_error)?;
-        let mut labels = HashSet::new();
-        for label in &self.references {
-            if label.id == 0 || !labels.insert(label.id) {
-                return Err(invalid("Reference IDs must be nonzero and unique."));
-            }
-            self.validate_bindings(&label.sources, label.range)?;
-            if label.range.end - label.range.start < TICKS_PER_SECOND / 4 {
-                return Err(invalid("References require at least 0.25 seconds."));
-            }
-            if label
-                .active_speakers
-                .iter()
-                .any(|id| !speakers.contains(id))
-                || label.active_speakers.iter().collect::<HashSet<_>>().len()
-                    != label.active_speakers.len()
-            {
-                return Err(invalid("Invalid active speaker set."));
-            }
-            if label
-                .reference_track
-                .is_some_and(|id| !tracks.contains(&id))
-            {
-                return Err(invalid("Invalid reference track."));
-            }
-            if label.active_speakers.iter().any(|id| {
-                !self.sources.iter().any(|source| {
-                    source.speaker_id == *id
-                        && label
-                            .sources
-                            .iter()
-                            .any(|binding| binding.track == source.track_id)
-                })
-            }) {
-                return Err(invalid(
-                    "Active speakers must be bound to their dedicated source tracks.",
-                ));
-            }
-        }
-        for (index, label) in self.references.iter().enumerate() {
-            for other in &self.references[index + 1..] {
-                if label.range.start < other.range.end && other.range.start < label.range.end {
-                    let mut left = label.active_speakers.clone();
-                    left.sort_unstable();
-                    let mut right = other.active_speakers.clone();
-                    right.sort_unstable();
-                    if left != right {
-                        return Err(invalid(
-                            "Contradictory overlapping references require explicit replacement.",
-                        ));
-                    }
-                }
-            }
-        }
-        for protection in &self.bound_protections {
-            self.validate_bindings(&protection.sources, protection.range)?;
-            if protection
-                .track
-                .is_some_and(|id| !protection.sources.iter().any(|b| b.track == id))
-            {
-                return Err(invalid("Protection binding does not include its track."));
-            }
-        }
-        let mut edits = HashSet::new();
-        for edit in &self.manual_edits {
-            if edit.id == 0 || !edits.insert(edit.id) || edit.points.len() < 2 {
-                return Err(invalid("Manual edit IDs/points are invalid."));
-            }
-            let range = TimeRange::new(edit.points[0].time, edit.points.last().unwrap().time)
-                .map_err(io_error)?;
-            self.validate_bindings(std::slice::from_ref(&edit.source), range)?;
-            if edit
-                .points
-                .iter()
-                .any(|p| !p.gain.is_finite() || !(0.0..=1.0).contains(&p.gain))
-                || edit.points.windows(2).any(|p| p[0].time >= p[1].time)
-            {
-                return Err(invalid(
-                    "Manual envelope points must be ordered, finite and attenuation-only.",
-                ));
-            }
-            for protection in &self.bound_protections {
-                if protection.track.is_none_or(|t| t == edit.source.track)
-                    && protection
-                        .sources
-                        .iter()
-                        .any(|binding| binding.track == edit.source.track)
-                    && protection.range.start < range.end
-                    && range.start < protection.range.end
-                {
-                    return Err(invalid(
-                        "Conflicting manual edit and protection require explicit replacement.",
-                    ));
-                }
-            }
-        }
-        for (index, edit) in self.manual_edits.iter().enumerate() {
-            for other in &self.manual_edits[index + 1..] {
-                if edit.source.track == other.source.track
-                    && edit.points[0].time < other.points.last().unwrap().time
-                    && other.points[0].time < edit.points.last().unwrap().time
-                {
-                    return Err(invalid(
-                        "Overlapping manual edits require explicit replacement.",
-                    ));
-                }
-            }
-        }
+        self.parameters.validate().map_err(io_error)?;
+        self.validate_references()?;
+        self.validate_constraints()?;
         if let Some(recipe) = &self.analysis_recipe
             && (recipe.decoder.is_empty()
                 || recipe.resampler.is_empty()
@@ -879,38 +551,25 @@ impl Project {
             &self.result,
         ))
         .map_err(invalid_json)?;
-        Ok(format!("{:x}", Sha256::digest(data)))
-    }
-    pub(crate) fn saved_sound_identity(path: &Path) -> io::Result<String> {
-        let project: Self = serde_json::from_slice(&fs::read(path)?).map_err(invalid_json)?;
-        project.validate_contract()?;
-        project.sound_identity()
+        Ok(crate::storage::sha256_hex(data))
     }
     pub(crate) fn delivery_identity(&self) -> io::Result<String> {
-        Ok(format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(
-                    self.sound_identity()?,
-                    &self.render,
-                    &self.render_record,
-                    self.export_encoding
-                ))
-                .map_err(invalid_json)?
-            )
+        Ok(crate::storage::sha256_hex(
+            serde_json::to_vec(&(
+                self.sound_identity()?,
+                &self.render,
+                &self.render_record,
+                self.export_encoding,
+            ))
+            .map_err(invalid_json)?,
         ))
     }
-    pub(crate) fn saved_delivery_identity(path: &Path) -> io::Result<String> {
-        let project: Self = serde_json::from_slice(&fs::read(path)?).map_err(invalid_json)?;
-        project.validate_contract()?;
-        project.delivery_identity()
-    }
-    pub(crate) fn render_record(&self) -> Option<&crate::supervised_render::RenderRecord> {
+    pub(crate) fn render_record(&self) -> Option<&crate::delivery::RenderRecord> {
         self.render_record.as_ref()
     }
     pub(crate) fn install_render_record(
         &mut self,
-        record: crate::supervised_render::RenderRecord,
+        record: crate::delivery::RenderRecord,
     ) -> io::Result<()> {
         self.transaction(|next| {
             if !record.snapshot.matches(next) {
@@ -929,13 +588,6 @@ impl Project {
     pub fn step(&self) -> WorkflowStep {
         self.step
     }
-    pub fn protections(&self) -> &[Protection] {
-        if self.sources.iter().all(SourceIdentity::stamp_is_current) {
-            &self.protections
-        } else {
-            &[]
-        }
-    }
     pub fn parameters(&self) -> AutomixParameters {
         self.parameters
     }
@@ -944,22 +596,6 @@ impl Project {
     }
     pub fn calibration_notice(&self) -> Option<&str> {
         self.calibration_notice.as_deref()
-    }
-    pub fn reference_labels(&self) -> &[ReferenceLabel] {
-        &self.references
-    }
-    pub fn reference_label_is_current(&self, label: &ReferenceLabel) -> bool {
-        label.sources.len() == self.sources.len()
-            && label
-                .sources
-                .iter()
-                .all(|binding| self.binding_current(binding))
-    }
-    pub fn manual_gain_edits(&self) -> &[ManualGainEdit] {
-        &self.manual_edits
-    }
-    pub fn recorded_protections(&self) -> &[BoundProtection] {
-        &self.bound_protections
     }
     pub fn pending_source_reviews(&self) -> &[TrackId] {
         &self.pending_rebind
@@ -986,7 +622,7 @@ impl Project {
     }
 
     pub fn require_alignment(&self) -> io::Result<()> {
-        crate::engine::validate_source_metadata(
+        crate::audio_io::validate_source_metadata(
             &self
                 .sources
                 .iter()
@@ -1056,7 +692,7 @@ impl Project {
             if !container_hashes.contains_key(&source.path) {
                 container_hashes.insert(
                     source.path.clone(),
-                    fingerprint_cancellable(&source.path, cancelled)?,
+                    crate::storage::fingerprint_cancellable(&source.path, cancelled)?,
                 );
             }
             if !source.available
@@ -1078,13 +714,6 @@ impl Project {
         Ok(())
     }
 
-    pub fn set_ownership_enabled(&mut self, enabled: bool) -> io::Result<()> {
-        self.transaction(|next| {
-            next.ownership_enabled = enabled;
-            next.invalidate("Analysis settings changed; Analyze is required.");
-            Ok(())
-        })
-    }
     pub fn set_ownership_settings(&mut self, settings: OwnershipSettings) -> io::Result<()> {
         if !settings.examples.is_empty() {
             let stamps = self
@@ -1130,224 +759,6 @@ impl Project {
             Ok(())
         })
     }
-    pub fn replace_reference_labels(&mut self, labels: Vec<ReferenceLabel>) -> io::Result<()> {
-        if labels
-            .iter()
-            .any(|l| !l.sources.iter().all(|b| self.binding_current(b)))
-        {
-            return Err(invalid(
-                "Sources changed; new labels require current source bindings after relink and review.",
-            ));
-        }
-        self.transaction(|next| {
-            if next.references == labels {
-                return Ok(());
-            }
-            next.reference_undo.push(next.references.clone());
-            next.reference_redo.clear();
-            next.next_reference_id = next.next_reference_id.max(
-                labels
-                    .iter()
-                    .map(|label| label.id)
-                    .max()
-                    .unwrap_or(0)
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("Reference ID overflow."))?,
-            );
-            next.references = labels;
-            next.invalidate("Reference labels changed; Analyze is required.");
-            Ok(())
-        })
-    }
-    pub fn add_reference_label(
-        &mut self,
-        range: TimeRange,
-        mut active_speakers: Vec<SpeakerId>,
-        replacing: &[u64],
-    ) -> io::Result<u64> {
-        if replacing.iter().collect::<HashSet<_>>().len() != replacing.len()
-            || replacing
-                .iter()
-                .any(|id| !self.references.iter().any(|label| label.id == *id))
-        {
-            return Err(invalid(
-                "Reference replacement must name existing unique label IDs.",
-            ));
-        }
-        active_speakers.sort_unstable();
-        let id = self.next_reference_id.max(
-            self.references
-                .iter()
-                .map(|label| label.id)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(|| invalid("Reference ID overflow."))?,
-        );
-        let mut labels: Vec<_> = self
-            .references
-            .iter()
-            .filter(|label| !replacing.contains(&label.id))
-            .cloned()
-            .collect();
-        labels.push(ReferenceLabel {
-            id,
-            range,
-            active_speakers,
-            sources: self.bindings(),
-            reference_track: None,
-        });
-        self.replace_reference_labels(labels)?;
-        Ok(id)
-    }
-    pub fn remove_reference_label(&mut self, id: u64) -> io::Result<()> {
-        if !self.references.iter().any(|label| label.id == id) {
-            return Err(invalid("Unknown reference label."));
-        }
-        self.replace_reference_labels(
-            self.references
-                .iter()
-                .filter(|label| label.id != id)
-                .cloned()
-                .collect(),
-        )
-    }
-    pub fn undo_reference_labels(&mut self) -> io::Result<bool> {
-        self.restore_reference_history(false)
-    }
-    pub fn redo_reference_labels(&mut self) -> io::Result<bool> {
-        self.restore_reference_history(true)
-    }
-    fn restore_reference_history(&mut self, redo: bool) -> io::Result<bool> {
-        let history = if redo {
-            &self.reference_redo
-        } else {
-            &self.reference_undo
-        };
-        let Some(labels) = history.last().cloned() else {
-            return Ok(false);
-        };
-        if labels.iter().any(|label| {
-            !label
-                .sources
-                .iter()
-                .all(|binding| self.binding_current(binding))
-        }) {
-            return Err(invalid(
-                "Source recordings changed; review before undoing bound labels.",
-            ));
-        }
-        self.transaction(|next| {
-            if redo {
-                next.reference_redo.pop();
-                next.reference_undo.push(next.references.clone());
-            } else {
-                next.reference_undo.pop();
-                next.reference_redo.push(next.references.clone());
-            }
-            next.references = labels;
-            next.invalidate("Reference labels changed; Analyze is required.");
-            Ok(())
-        })?;
-        Ok(true)
-    }
-    pub fn replace_manual_gain_edits(&mut self, edits: Vec<ManualGainEdit>) -> io::Result<()> {
-        self.replace_gain_constraints(GainConstraints {
-            manual_edits: edits,
-            protections: self.bound_protections.clone(),
-        })
-    }
-    pub fn gain_constraints(&self) -> GainConstraints {
-        GainConstraints {
-            manual_edits: self.manual_edits.clone(),
-            protections: self.bound_protections.clone(),
-        }
-    }
-    pub fn begin_gain_edit(&self) -> GainEditDraft {
-        let base = self.gain_constraints();
-        GainEditDraft {
-            constraints: base.clone(),
-            base,
-        }
-    }
-    /// A region action is a draft so conflicting records can be explicitly replaced before one commit.
-    pub fn region_gain_edit(
-        &self,
-        track: TrackId,
-        range: TimeRange,
-        action: GainRegionAction,
-    ) -> io::Result<GainEditDraft> {
-        let source = self.source(track)?;
-        let binding = SourceBinding {
-            track,
-            fingerprint: source.fingerprint.clone(),
-        };
-        let mut draft = self.begin_gain_edit();
-        match action {
-            GainRegionAction::Preserve => draft.constraints.protections.push(BoundProtection {
-                track: Some(track),
-                range,
-                sources: vec![binding],
-            }),
-            GainRegionAction::Attenuate(gain) => {
-                if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-                    return Err(invalid("Region gain must be finite attenuation."));
-                }
-                let id = draft
-                    .constraints
-                    .manual_edits
-                    .iter()
-                    .map(|edit| edit.id)
-                    .max()
-                    .unwrap_or(0)
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("Manual gain edit IDs exhausted."))?;
-                draft.constraints.manual_edits.push(ManualGainEdit {
-                    id,
-                    source: binding,
-                    points: vec![
-                        EnvelopePoint {
-                            time: range.start,
-                            gain,
-                        },
-                        EnvelopePoint {
-                            time: range.end,
-                            gain,
-                        },
-                    ],
-                    interpolation: ManualInterpolation::Linear,
-                });
-            }
-        }
-        Ok(draft)
-    }
-    pub fn validate_gain_edit(&self, draft: &GainEditDraft) -> io::Result<()> {
-        if draft.base != self.gain_constraints() {
-            return Err(invalid(
-                "Gain constraints changed during this edit; start a new drag.",
-            ));
-        }
-        self.validate_gain_constraints(&draft.constraints)
-    }
-    pub fn validate_gain_constraints(&self, constraints: &GainConstraints) -> io::Result<()> {
-        if constraints
-            .manual_edits
-            .iter()
-            .any(|e| !self.binding_current(&e.source))
-            || constraints
-                .protections
-                .iter()
-                .any(|p| p.sources.iter().any(|b| !self.binding_current(b)))
-        {
-            return Err(invalid(
-                "Gain constraints require current, reviewed source bindings.",
-            ));
-        }
-        let mut next = self.clone();
-        next.manual_edits = constraints.manual_edits.clone();
-        next.bound_protections = constraints.protections.clone();
-        next.validate_contract()
-    }
     pub(crate) fn validate_interactive_sources(&self) -> io::Result<()> {
         if self.sources.iter().any(|s| {
             !self.binding_current(&SourceBinding {
@@ -1361,145 +772,6 @@ impl Project {
         }
         Ok(())
     }
-    pub fn commit_gain_edit(&mut self, draft: GainEditDraft) -> io::Result<()> {
-        self.validate_gain_edit(&draft)?;
-        self.replace_gain_constraints(draft.constraints)
-    }
-    pub fn replace_gain_constraints(&mut self, constraints: GainConstraints) -> io::Result<()> {
-        self.validate_gain_constraints(&constraints)?;
-        if self.gain_constraints() == constraints {
-            return Ok(());
-        }
-        self.transaction(|next| {
-            next.gain_undo.push(next.gain_constraints());
-            next.gain_redo.clear();
-            next.manual_edits = constraints.manual_edits;
-            next.bound_protections = constraints.protections;
-            next.render = RenderState::Stale;
-            Ok(())
-        })
-    }
-    pub fn undo_gain_edit(&mut self) -> io::Result<bool> {
-        self.restore_gain_history(false)
-    }
-    pub fn redo_gain_edit(&mut self) -> io::Result<bool> {
-        self.restore_gain_history(true)
-    }
-    fn restore_gain_history(&mut self, redo: bool) -> io::Result<bool> {
-        let history = if redo {
-            &self.gain_redo
-        } else {
-            &self.gain_undo
-        };
-        let Some(constraints) = history.last().cloned() else {
-            return Ok(false);
-        };
-        self.validate_gain_constraints(&constraints)?;
-        self.transaction(|next| {
-            let current = next.gain_constraints();
-            if redo {
-                next.gain_redo.pop();
-                next.gain_undo.push(current);
-            } else {
-                next.gain_undo.pop();
-                next.gain_redo.push(current);
-            }
-            next.manual_edits = constraints.manual_edits;
-            next.bound_protections = constraints.protections;
-            next.render = RenderState::Stale;
-            Ok(())
-        })?;
-        Ok(true)
-    }
-    pub fn replace_protections(&mut self, protections: Vec<Protection>) -> io::Result<()> {
-        let mut bound = vec![];
-        for protection in protections {
-            let track = protection
-                .track
-                .map(|index| {
-                    self.sources
-                        .get(index)
-                        .map(|s| s.track_id)
-                        .ok_or_else(|| invalid("Unknown protection track."))
-                })
-                .transpose()?;
-            let bindings: Vec<_> = self
-                .bindings()
-                .into_iter()
-                .filter(|b| track.is_none_or(|id| b.track == id))
-                .collect();
-            if bindings.iter().any(|b| !self.binding_current(b)) {
-                return Err(invalid("New protections require current source bindings."));
-            }
-            let end = if protection.end == u64::MAX {
-                bindings
-                    .iter()
-                    .map(|b| {
-                        self.source(b.track)?
-                            .metadata
-                            .grid
-                            .duration()
-                            .map_err(io_error)
-                    })
-                    .collect::<io::Result<Vec<_>>>()?
-                    .into_iter()
-                    .min()
-                    .unwrap_or(0)
-            } else {
-                protection.end
-            };
-            bound.push(BoundProtection {
-                track,
-                range: TimeRange::new(protection.start, end).map_err(io_error)?,
-                sources: bindings,
-            });
-        }
-        self.replace_gain_constraints(GainConstraints {
-            manual_edits: self.manual_edits.clone(),
-            protections: bound,
-        })
-    }
-    fn add_protections(&mut self, added: Vec<Protection>) -> io::Result<()> {
-        if self.bound_protections.len() != self.protections.len() {
-            return Err(invalid(
-                "Review dormant protections before replacing manual constraints.",
-            ));
-        }
-        let mut all = self.protections.clone();
-        all.extend(added);
-        self.replace_protections(all)
-    }
-    pub fn protect_track(&mut self, track: usize) -> io::Result<()> {
-        self.add_protections(vec![Protection {
-            track: Some(track),
-            start: 0,
-            end: u64::MAX,
-        }])
-    }
-    pub fn protect_range(&mut self, start: TimePosition, end: TimePosition) -> io::Result<()> {
-        self.add_protections(vec![Protection {
-            track: None,
-            start,
-            end,
-        }])
-    }
-    pub fn protect_region(
-        &mut self,
-        tracks: &[usize],
-        start: TimePosition,
-        end: TimePosition,
-    ) -> io::Result<()> {
-        self.add_protections(
-            tracks
-                .iter()
-                .map(|&track| Protection {
-                    track: Some(track),
-                    start,
-                    end,
-                })
-                .collect(),
-        )
-    }
     pub fn mark_validated(&mut self) -> io::Result<()> {
         self.transaction(|next| {
             next.step = WorkflowStep::Process;
@@ -1512,8 +784,7 @@ impl Project {
             return Ok(());
         }
         self.transaction(|next| {
-            next.sound_undo.push(next.parameters);
-            next.sound_redo.clear();
+            next.sound_history.record(next.parameters);
             next.parameters = parameters;
             next.render = RenderState::Stale;
             Ok(())
@@ -1527,10 +798,10 @@ impl Project {
         Ok(changed)
     }
     pub fn can_undo_sound(&self) -> bool {
-        !self.sound_undo.is_empty()
+        self.sound_history.next(false).is_some()
     }
     pub fn can_redo_sound(&self) -> bool {
-        !self.sound_redo.is_empty()
+        self.sound_history.next(true).is_some()
     }
     pub fn undo_sound(&mut self) -> io::Result<()> {
         self.restore_sound(false)
@@ -1540,18 +811,7 @@ impl Project {
     }
     fn restore_sound(&mut self, redo: bool) -> io::Result<()> {
         self.transaction(|next| {
-            let stack = if redo {
-                &mut next.sound_redo
-            } else {
-                &mut next.sound_undo
-            };
-            if let Some(parameters) = stack.pop() {
-                let other = if redo {
-                    &mut next.sound_undo
-                } else {
-                    &mut next.sound_redo
-                };
-                other.push(next.parameters);
+            if let Some(parameters) = next.sound_history.step(redo, next.parameters) {
                 next.parameters = parameters;
                 next.render = RenderState::Stale;
             }
@@ -1749,7 +1009,7 @@ impl Project {
         if current.is_some() {
             metadata.extend(sources.iter().map(|s| s.metadata));
         }
-        crate::engine::validate_source_metadata(&metadata).map_err(io_error)?;
+        crate::audio_io::validate_source_metadata(&metadata).map_err(io_error)?;
         next.defer_save();
         if current.is_some() {
             next.sources.extend(sources);
@@ -1839,65 +1099,24 @@ impl SourceIdentity {
 fn invalid_json(error: serde_json::Error) -> io::Error {
     invalid(error.to_string())
 }
-pub(crate) fn fingerprint_cancellable(
-    path: &Path,
-    cancelled: Option<&std::sync::atomic::AtomicBool>,
-) -> io::Result<String> {
-    fingerprint_progress(path, cancelled, |_, _| {})
-}
 
-pub(crate) fn fingerprint_progress(
-    path: &Path,
-    cancelled: Option<&std::sync::atomic::AtomicBool>,
-    mut progress: impl FnMut(u64, u64),
-) -> io::Result<String> {
-    let mut hash = Sha256::new();
-    let mut file = crate::storage_io::SourceReader::open(path)?;
-    let total = file.len();
-    let mut completed = 0;
-    let mut buffer = [0; 65_536];
-    loop {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Source validation cancelled.",
-            ));
-        }
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-        completed += count as u64;
-        progress(completed, total);
+#[cfg(test)]
+mod tests {
+    use super::UndoStack;
+
+    #[test]
+    fn undo_stack_restores_both_ways_and_a_new_edit_drops_redo() {
+        let mut history = UndoStack::default();
+        assert_eq!(history.step(false, 9), None);
+        assert_eq!(history.next(true), None, "an empty step records nothing");
+        history.record(1);
+        history.record(2);
+        assert_eq!(history.step(false, 3), Some(2));
+        assert_eq!(history.next(true), Some(&3));
+        assert_eq!(history.step(true, 2), Some(3));
+        assert_eq!(history.step(false, 3), Some(2));
+        history.record(2);
+        assert_eq!(history.next(true), None);
+        assert_eq!(history.next(false), Some(&2));
     }
-    Ok(format!("{:x}", hash.finalize()))
-}
-pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .ok_or_else(|| invalid("Project requires a file name."))?;
-    let staging = parent.join(format!(
-        ".{}.{}-{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staging)
-        .map_err(|e| crate::storage_io::context("create saved file", path, e))?;
-    let result = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&staging, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(staging);
-    }
-    result.map_err(|e| crate::storage_io::context("save file", path, e))
 }

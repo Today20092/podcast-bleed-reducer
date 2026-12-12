@@ -1,17 +1,14 @@
 use crate::RenderBlocker;
 use crate::SourceTimebase;
 use bwavfile::{Bext, CommonFormat, WaveFmt, WaveReader, WaveWriter};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn open_wave(
     path: &Path,
-) -> Result<WaveReader<std::io::BufReader<crate::storage_io::SourceReader>>, bwavfile::Error> {
-    WaveReader::new(std::io::BufReader::new(
-        crate::storage_io::SourceReader::open(path)?,
-    ))
+) -> Result<WaveReader<std::io::BufReader<crate::storage::SourceReader>>, bwavfile::Error> {
+    WaveReader::new(std::io::BufReader::new(crate::storage::SourceReader::open(
+        path,
+    )?))
 }
 
 pub(crate) fn wav_error(
@@ -20,113 +17,11 @@ pub(crate) fn wav_error(
     error: bwavfile::Error,
 ) -> RenderBlocker {
     match error {
-        bwavfile::Error::IOError(error) => {
-            crate::storage_io::context(operation, path, error).into()
-        }
+        bwavfile::Error::IOError(error) => crate::storage::context(operation, path, error).into(),
         error => RenderBlocker(format!(
             "Could not {operation} '{}': {error}",
             path.display()
         )),
-    }
-}
-
-pub(crate) struct AtomicOutput {
-    staging: PathBuf,
-    destination: PathBuf,
-    committed: bool,
-}
-
-impl AtomicOutput {
-    pub(crate) fn new(destination: &Path) -> Result<Self, RenderBlocker> {
-        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)
-            .map_err(|e| crate::storage_io::context("create export parent folder", parent, e))?;
-        let name = destination
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("rendered");
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let staging = loop {
-            let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = parent.join(format!(
-                ".{name}.{}.{nonce}.{sequence}.tmp",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => break path,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(crate::storage_io::context(
-                        "create temporary output folder",
-                        &path,
-                        error,
-                    )
-                    .into());
-                }
-            }
-        };
-        Ok(Self {
-            staging,
-            destination: destination.into(),
-            committed: false,
-        })
-    }
-
-    pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.staging.join(name)
-    }
-    pub(crate) fn write_report(&self, report: &str) -> Result<(), RenderBlocker> {
-        let path = self.path("report.json");
-        fs::write(&path, report)
-            .map_err(|e| crate::storage_io::context("write render report", &path, e).into())
-    }
-    pub(crate) fn sync_all(&self) -> Result<(), RenderBlocker> {
-        self.sync_with(|path| fs::OpenOptions::new().write(true).open(path)?.sync_all())
-    }
-
-    fn sync_with(
-        &self,
-        mut sync: impl FnMut(&Path) -> std::io::Result<()>,
-    ) -> Result<(), RenderBlocker> {
-        for entry in fs::read_dir(&self.staging)
-            .map_err(|e| crate::storage_io::context("inspect prepared output", &self.staging, e))?
-        {
-            let path = entry?.path();
-            sync(&path)
-                .map_err(|e| crate::storage_io::context("flush completed output", &path, e))?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn commit(mut self) -> Result<(), RenderBlocker> {
-        if self.destination.exists() {
-            // remove_dir is atomic and refuses a nonempty directory, including a
-            // destination filled by another attempt after its initial check.
-            fs::remove_dir(&self.destination).map_err(|e| {
-                crate::storage_io::context(
-                    "publish output without replacing existing files",
-                    &self.destination,
-                    e,
-                )
-            })?;
-        }
-        fs::rename(&self.staging, &self.destination).map_err(|e| {
-            crate::storage_io::context("publish completed output", &self.destination, e)
-        })?;
-        self.committed = true;
-        Ok(())
-    }
-}
-
-impl Drop for AtomicOutput {
-    fn drop(&mut self) {
-        if !self.committed {
-            let _ = fs::remove_dir_all(&self.staging);
-        }
     }
 }
 
@@ -179,18 +74,16 @@ impl AudioSource {
         &self,
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<String, std::io::Error> {
-        let fingerprint = crate::project::fingerprint_cancellable(&self.path, cancelled)?;
+        let fingerprint = crate::storage::fingerprint_cancellable(&self.path, cancelled)?;
         Ok(self.fingerprint_from_container(&fingerprint))
     }
 
     pub(crate) fn fingerprint_from_container(&self, fingerprint: &str) -> String {
-        use sha2::{Digest, Sha256};
         self.channel.map_or_else(
             || fingerprint.to_owned(),
             |channel| {
-                format!(
-                    "{:x}",
-                    Sha256::digest(format!("{fingerprint}/wav-channel-{channel}").as_bytes())
+                crate::storage::sha256_hex(
+                    format!("{fingerprint}/wav-channel-{channel}").as_bytes(),
                 )
             },
         )
@@ -211,7 +104,7 @@ impl AudioSource {
 pub fn wav_channel_sources(path: &Path) -> Result<Vec<AudioSource>, RenderBlocker> {
     use std::io::{Read, Seek};
     struct MetadataReader {
-        file: crate::storage_io::SourceReader,
+        file: crate::storage::SourceReader,
         remaining: usize,
     }
     impl Read for MetadataReader {
@@ -240,7 +133,7 @@ pub fn wav_channel_sources(path: &Path) -> Result<Vec<AudioSource>, RenderBlocke
     let mut names = vec![None; usize::from(format.channel_count)];
     let mut xml = Vec::new();
     if let Ok(mut reader) = WaveReader::new(MetadataReader {
-        file: crate::storage_io::SourceReader::open(path)?,
+        file: crate::storage::SourceReader::open(path)?,
         remaining: 1_048_576,
     }) && reader.read_ixml(&mut xml).is_ok()
         && let Ok(xml) = std::str::from_utf8(&xml)
@@ -305,7 +198,7 @@ impl SourceMetadata {
         path: &Path,
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let mut reader = match open_wave(path) {
             Ok(reader) => reader,
             Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
@@ -423,7 +316,7 @@ pub(crate) fn render_source_encoded(
     // Private float intermediates may use the writer's automatic RF64 promotion;
     // the selected final delivery, not its larger intermediate, must fit RIFF.
     if encoding != crate::ExportEncoding::Float32 {
-        crate::export_settings::check_riff_size(
+        crate::delivery::check_riff_size(
             decoded.metadata.grid.frame_count,
             format,
             decoded.bext.as_ref(),
@@ -504,7 +397,7 @@ pub(crate) fn decode_recording_chunks(
         ));
     }
     let path = &source.path;
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     let mut reader = match open_wave(path) {
         Ok(reader) => reader,
         Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
@@ -620,7 +513,7 @@ pub(crate) fn decode_recording_chunks(
     let mut selected = vec![Vec::with_capacity(block_frames); sources.len()];
     let mut count = 0_u64;
     while count < frame_count {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let requested = usize::try_from((frame_count - count).min(block_frames as u64)).unwrap();
         let read = if let Some(input) = &mut raw {
             use std::io::Read;
@@ -690,9 +583,118 @@ pub(crate) fn waveform(path: &Path, bins: usize) -> Result<Vec<(f32, f32)>, Rend
         .collect())
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Validation {
+    pub warnings: Vec<String>,
+    pub alignment_verified: bool,
+}
+
+impl Validation {
+    pub fn require_alignment(&self, supplied_alignment: bool) -> Result<(), RenderBlocker> {
+        if !self.alignment_verified && !supplied_alignment {
+            return Err(RenderBlocker("alignment unverified: confirm the supplied tracks are synchronized before analysis/export".into()));
+        }
+        Ok(())
+    }
+}
+
+pub fn validate(stems: &[PathBuf]) -> Result<Validation, RenderBlocker> {
+    validate_cancellable(stems, None)
+}
+
+pub fn validate_cancellable(
+    stems: &[PathBuf],
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Validation, RenderBlocker> {
+    if stems.is_empty() || stems.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight mono tracks".into(),
+        ));
+    }
+    let metadata = stems
+        .iter()
+        .map(|path| decode_chunks(path, cancelled, |_, _| Ok(())).map(|decoded| decoded.metadata))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_source_metadata(&metadata)
+}
+
+pub(crate) fn validate_source_metadata(
+    sources: &[crate::SourceMetadata],
+) -> Result<Validation, RenderBlocker> {
+    if sources.is_empty() || sources.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight mono tracks".into(),
+        ));
+    }
+    let first = sources[0].grid;
+    let duration = first.duration()?;
+    for source in sources {
+        if source.channels != 1 || source.grid.frame_count == 0 {
+            return Err(RenderBlocker(
+                "stems contain no audio samples or are not mono".into(),
+            ));
+        }
+        let tolerance = crate::SourceTimebase::new(source.grid.sample_rate, 1)?
+            .duration()?
+            .max(crate::SourceTimebase::new(first.sample_rate, 1)?.duration()?);
+        if source.grid.duration()?.abs_diff(duration) > tolerance {
+            return Err(RenderBlocker("stems have unequal physical durations (unequal sample counts on a shared rate); sources will not be stretched, trimmed or padded".into()));
+        }
+    }
+    if sources
+        .iter()
+        .filter_map(|source| source.timing_origin)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        > 1
+    {
+        return Err(RenderBlocker("conflicting BEXT time references".into()));
+    }
+    let alignment_verified = sources
+        .iter()
+        .all(|source| source.timing_origin.is_some() && source.gapless_timing);
+    let mut warnings = Vec::new();
+    if !alignment_verified {
+        warnings.push("alignment unverified: timing metadata is missing; declare that supplied sources are synchronized".into());
+    }
+    if sources.iter().any(|source| !source.gapless_timing) {
+        warnings.push("AAC-LC is not guaranteed gapless: decoded priming/padding is retained. Check decoded onset/duration; conflicting durations cannot be overridden by an alignment declaration.".into());
+    }
+    Ok(Validation {
+        warnings,
+        alignment_verified,
+    })
+}
+
+pub fn validate_audio_sources(sources: &[crate::AudioSource]) -> Result<Validation, RenderBlocker> {
+    if sources.is_empty() || sources.len() > 8 {
+        return Err(RenderBlocker(
+            "session requires one to eight speaker tracks".into(),
+        ));
+    }
+    let metadata = sources
+        .iter()
+        .map(|source| {
+            decode_source_chunks(source, None, |_, _| Ok(())).map(|decoded| decoded.metadata)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut validation = validate_source_metadata(&metadata)?;
+    if sources
+        .iter()
+        .all(|source| source.channel.is_some() && source.path == sources[0].path)
+    {
+        validation.alignment_verified = true;
+        validation
+            .warnings
+            .retain(|warning| !warning.starts_with("alignment unverified:"));
+    }
+    Ok(validation)
+}
+
 #[cfg(test)]
 mod output_failure_tests {
     use super::*;
+    use std::fs;
     #[test]
     fn native_pcm_reads_remain_buffered_with_reconnect_support() {
         let root = super::multichannel_tests::root();
@@ -708,33 +710,12 @@ mod output_failure_tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
-
-    #[test]
-    fn disk_full_during_final_flush_never_publishes_or_replaces_previous_output() {
-        let root = super::multichannel_tests::root();
-        let destination = root.join("delivery");
-        fs::create_dir(&destination).unwrap();
-        fs::write(destination.join("accepted.wav"), b"keep").unwrap();
-        let output = AtomicOutput::new(&destination).unwrap();
-        let staging = output.staging.clone();
-        fs::write(output.path("new.wav"), b"unfinished").unwrap();
-        let error = output
-            .sync_with(|_| Err(std::io::ErrorKind::StorageFull.into()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("flush completed output") && error.contains("new.wav"));
-        assert!(error.contains("Free space"));
-        drop(output);
-        assert_eq!(fs::read(destination.join("accepted.wav")).unwrap(), b"keep");
-        assert!(!destination.join("new.wav").exists());
-        assert!(!staging.exists());
-        fs::remove_dir_all(root).unwrap();
-    }
 }
 
 #[cfg(test)]
 pub(crate) mod multichannel_tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::AtomicBool;
 
     pub(crate) fn root() -> PathBuf {

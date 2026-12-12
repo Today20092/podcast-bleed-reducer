@@ -20,6 +20,15 @@ use iced::{
 };
 use std::time::Duration;
 
+/// Only registered actions or individually audited exceptions may activate controls.
+pub(crate) trait ButtonAction<Message> {
+    fn into_message(self) -> Message;
+}
+
+pub(crate) fn message<Message>(action: impl ButtonAction<Message>) -> Message {
+    action.into_message()
+}
+
 pub(crate) fn focus_next<Message: Send + 'static>(reverse: bool) -> Task<Message> {
     let focus = if reverse {
         iced::widget::operation::focus_previous()
@@ -226,15 +235,12 @@ impl<'a, Message: Clone + 'a> ControlButton<'a, Message> {
         self
     }
 
-    pub fn on_press(self, action: impl crate::button_action::ButtonAction<Message>) -> Self {
+    pub fn on_press(self, action: impl ButtonAction<Message>) -> Self {
         self.on_press_maybe(Some(action))
     }
 
-    pub fn on_press_maybe(
-        mut self,
-        action: Option<impl crate::button_action::ButtonAction<Message>>,
-    ) -> Self {
-        let message = action.map(crate::button_action::message);
+    pub fn on_press_maybe(mut self, action: Option<impl ButtonAction<Message>>) -> Self {
+        let message = action.map(message);
         self.inner = self.inner.on_press_maybe(message.clone());
         self.on_press = message;
         self
@@ -892,7 +898,7 @@ impl<Message> Widget<Message, Theme, Renderer> for FocusScope<'_, Message> {
 
 #[cfg(test)]
 mod tests {
-    impl crate::button_action::ButtonAction<()> for () {
+    impl super::ButtonAction<()> for () {
         fn into_message(self) {}
     }
     use super::*;

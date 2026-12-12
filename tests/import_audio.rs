@@ -149,7 +149,7 @@ fn mixed_rate_preview_uses_prepared_evidence_on_the_same_physical_timeline() {
         directory.join("mono48000.wav"),
         directory.join("mono96000.wav"),
     ];
-    let mut cache = rust_app::PreviewCache::default();
+    let mut cache = rust_app::legacy::PreviewCache::default();
     cache.set_supplied_alignment(true);
     let preview = cache
         .analyze(
@@ -239,14 +239,14 @@ fn float64_import_renders_explicit_native_rate_float32_output_without_panicking(
     let directory =
         std::env::temp_dir().join(format!("cleanslate-f64-render-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
-    let result = rust_app::run(rust_app::RunRequest {
+    let result = rust_app::legacy::run(rust_app::legacy::RunRequest {
         supplied_alignment: true,
         stems: vec![source],
         output_dir: directory.clone(),
-        regions: vec![rust_app::Region {
+        regions: vec![rust_app::legacy::Region {
             start: 0,
             end: 2_822_400,
-            decision: rust_app::Decision::Owned(vec![0]),
+            decision: rust_app::legacy::Decision::Owned(vec![0]),
         }],
         protections: vec![],
         cancelled: None,

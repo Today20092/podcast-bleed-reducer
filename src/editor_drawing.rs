@@ -53,7 +53,7 @@ impl OwnershipOverview {
         ownership: &TemporalOwnership,
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         let regions = ownership.regions();
         if regions.is_empty() || ownership.tracks.is_empty() || ownership.tracks.len() > 8 {
             return Err(RenderBlocker(
@@ -72,7 +72,7 @@ impl OwnershipOverview {
         let mut previous = 0;
         for (index, region) in regions.iter().enumerate() {
             if index % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancel)?;
+                crate::storage::check_cancelled(cancel)?;
             }
             if region.start != previous
                 || region.end <= region.start
@@ -99,11 +99,11 @@ impl OwnershipOverview {
         }
         for index in (1..leaves).rev() {
             if index % 4096 == 0 {
-                crate::prepared_analysis::check_cancelled(cancel)?;
+                crate::storage::check_cancelled(cancel)?;
             }
             tree[index] = tree[index * 2].combine(tree[index * 2 + 1]);
         }
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         Ok(Self {
             ranges,
             tree,

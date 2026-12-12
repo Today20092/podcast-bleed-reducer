@@ -1,5 +1,5 @@
 //! Bounded native decoding into verified, disk-backed analysis-only copies.
-use crate::{RenderBlocker, SourceMetadata, prepared_analysis::check_cancelled};
+use crate::{RenderBlocker, SourceMetadata, storage::check_cancelled};
 use rubato::{FftFixedIn, Resampler};
 use sha2::{Digest, Sha256};
 use std::{
@@ -142,19 +142,16 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
     }
     check_cancelled(cancelled)?;
     let fingerprint = source.fingerprint(cancelled)?;
-    let key = format!(
-        "{:x}",
-        Sha256::digest(
-            format!(
-                "{fingerprint}/{AUDIO_DECODER_RECIPE}/{ANALYSIS_RESAMPLER_RECIPE}{}",
-                if output_rate == ANALYSIS_SAMPLE_RATE {
-                    String::new()
-                } else {
-                    format!("/output-{output_rate}")
-                }
-            )
-            .as_bytes()
+    let key = crate::storage::sha256_hex(
+        format!(
+            "{fingerprint}/{AUDIO_DECODER_RECIPE}/{ANALYSIS_RESAMPLER_RECIPE}{}",
+            if output_rate == ANALYSIS_SAMPLE_RATE {
+                String::new()
+            } else {
+                format!("/output-{output_rate}")
+            }
         )
+        .as_bytes(),
     );
     let destination = cache.join(key);
     if let Some(audio) = read_cached(&destination, &fingerprint, output_rate, cancelled)? {
@@ -320,7 +317,7 @@ fn read_cached(
             != expected
                 .checked_mul(4)
                 .ok_or_else(|| RenderBlocker("analysis length overflow".into()))?
-        || crate::project::fingerprint_cancellable(&path, cancelled)? != manifest.audio_sha256
+        || crate::storage::fingerprint_cancellable(&path, cancelled)? != manifest.audio_sha256
     {
         return Ok(None);
     }

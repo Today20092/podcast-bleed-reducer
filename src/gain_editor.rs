@@ -73,7 +73,7 @@ pub(crate) struct GainCanvasState {
     revision: std::cell::Cell<Option<u64>>,
     dragging: bool,
     modifiers: keyboard::Modifiers,
-    zoom_drag: Option<crate::waveform::ZoomDrag>,
+    zoom_drag: Option<crate::timeline_canvas::ZoomDrag>,
     hovered_point: Option<(u64, usize)>,
 }
 impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
@@ -93,7 +93,7 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
             return None;
         }
         if state.zoom_drag.is_some() {
-            return crate::waveform::ZoomDrag::update(
+            return crate::timeline_canvas::ZoomDrag::update(
                 &mut state.zoom_drag,
                 event,
                 self.viewport,
@@ -114,7 +114,7 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let point = cursor.position_in(bounds)?;
                 if state.modifiers.alt() {
-                    state.zoom_drag = Some(crate::waveform::ZoomDrag::begin(
+                    state.zoom_drag = Some(crate::timeline_canvas::ZoomDrag::begin(
                         self.viewport,
                         point.x,
                         bounds.width,
@@ -341,7 +341,7 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
             }
         });
         let mut overlay = canvas::Frame::new(renderer, bounds.size());
-        crate::waveform::draw_selection_edges(
+        crate::timeline_canvas::draw_selection_edges(
             &mut overlay,
             self.viewport,
             colors.active_label,

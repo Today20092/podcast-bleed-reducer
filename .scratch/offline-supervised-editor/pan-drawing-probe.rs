@@ -43,62 +43,17 @@ mod editor_drawing {
 }
 #[path = "../../src/gain_editor.rs"]
 mod gain_editor;
-#[path = "../../src/split_take.rs"]
-mod split_take;
-#[path = "../../src/waveform.rs"]
-mod waveform;
+#[path = "../../src/timeline_canvas.rs"]
+mod timeline_canvas;
 mod timebase {
     pub use rust_app::{Rounding, SourceTimebase, TICKS_PER_SECOND, TimePosition};
 }
-#[path = "../../src/timeline.rs"]
-mod timeline;
+use rust_app::timeline;
 
-struct AudioSource(rust_app::AudioSource);
-impl std::ops::Deref for AudioSource {
-    type Target = rust_app::AudioSource;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl AudioSource {
-    fn mono(path: std::path::PathBuf) -> Self {
-        Self(rust_app::AudioSource::mono(path))
-    }
-    fn fingerprint(
-        &self,
-        _: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Result<String, std::io::Error> {
-        unreachable!("synthetic probe never fingerprints audio")
-    }
-}
-mod project {
-    pub fn fingerprint_cancellable(
-        _: &std::path::Path,
-        _: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Result<String, crate::RenderBlocker> {
-        unreachable!("probe never loads files")
-    }
+mod storage {
     pub fn atomic_save(_: &std::path::Path, _: &[u8]) -> Result<(), crate::RenderBlocker> {
         unreachable!("probe never saves files")
     }
-}
-mod analysis_audio {
-    pub const AUDIO_DECODER_RECIPE: &str = "unused";
-}
-mod audio_io {
-    pub struct Decoded {
-        pub metadata: crate::SourceMetadata,
-    }
-    pub fn decode_source_chunks(
-        _: &crate::AudioSource,
-        _: Option<&std::sync::atomic::AtomicBool>,
-        _: impl FnMut(u32, &[f32]) -> Result<(), crate::RenderBlocker>,
-    ) -> Result<Decoded, crate::RenderBlocker> {
-        unreachable!("synthetic waveform only")
-    }
-}
-pub use editor_drawing::{visible_automatic_buckets, visible_gain_buckets};
-mod prepared_analysis {
     pub fn check_cancelled(
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), crate::RenderBlocker> {
@@ -109,6 +64,7 @@ mod prepared_analysis {
         }
     }
 }
+pub use editor_drawing::{visible_automatic_buckets, visible_gain_buckets};
 
 fn main() {
     use iced::widget::canvas::Program;
@@ -206,19 +162,18 @@ fn main() {
     let constraints = project.gain_constraints();
     let preview = AnalysisPreview {
         stems: project.source_paths(),
-        regions: vec![],
         envelopes: effective.clone(),
         protections: vec![],
         parameters: project.parameters(),
     };
-    let waveforms: Vec<waveform::WaveformCache> = project.sources.iter().map(|source| {
+    let waveforms: Vec<waveform_cache::WaveformCache> = project.sources.iter().map(|source| {
         if real_cache.is_some() {
             let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                 .join("CleanSlate/waveforms-v3").join(format!("{}.json", source.fingerprint));
             let persisted: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("actual follow probe requires retained waveform cache")).unwrap();
             assert_eq!(persisted["fingerprint"], source.fingerprint);
             assert_eq!(persisted["source"], serde_json::to_value(source.metadata).unwrap());
-            let waveform: waveform::WaveformCache = serde_json::from_value(persisted["waveform"].clone()).unwrap();
+            let waveform: waveform_cache::WaveformCache = serde_json::from_value(persisted["waveform"].clone()).unwrap();
             assert_eq!(waveform.sample_count as u64, source.metadata.grid.frame_count);
             assert_eq!(waveform.sample_rate, source.metadata.grid.sample_rate);
             return waveform;
@@ -246,7 +201,7 @@ fn main() {
     let waveform_states: Vec<_> = project
         .sources
         .iter()
-        .map(|_| waveform::TimelineCanvasState::default())
+        .map(|_| timeline_canvas::TimelineCanvasState::default())
         .collect();
     let mut viewport = timeline::TimelineViewport::new(duration);
     for _ in 0..if follow { 1 } else { 8 } {
@@ -282,7 +237,7 @@ fn main() {
             let mut gain_elapsed = std::time::Duration::ZERO;
             for (i, source) in project.sources.iter().enumerate() {
                 let waveform_start = std::time::Instant::now();
-                let waveform = waveform::TimelineCanvas::waveform(
+                let waveform = timeline_canvas::TimelineCanvas::waveform(
                     &waveforms[i],
                     &viewport,
                     |_| (),

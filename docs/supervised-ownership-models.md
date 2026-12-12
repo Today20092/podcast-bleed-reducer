@@ -55,5 +55,5 @@ The earlier recipe that used mapped Nemotron activity is retired. Its implementa
 
 - [Editor analysis order](../src/editor_workflow.rs)
 - [Feature assembly, labels and sampling](../src/session_ownership.rs)
-- [Training, prediction and model validation](../src/ownership_model.rs)
+- [Training, prediction and model validation](../crates/ownership-model/src/lib.rs)
 - [Released trainer source and objective](https://docs.rs/linfa-logistic/0.8.1/src/linfa_logistic/lib.rs.html)

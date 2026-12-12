@@ -1,17 +1,18 @@
-#[cfg(test)]
-use crate::CalibrationKind;
 use crate::{
-    AnalysisPreview, AutomixParameters, Comparison, Project, RenderState, ReviewWorkspace,
-    SpeakerId, TimeRange,
+    AutomixParameters, Project, SpeakerId, TimeRange,
+    analysis_session::{AnalysisSession, AnalysisUpdate},
     appearance::{self, Appearance, colors},
-    audition::{AuditionMode, AuditionPreparation, LiveAudition},
+    audition::AuditionMode,
+    audition_session::{AuditionSession, Playback},
+    export_session::{Delivery, ExportDialog, ExportSession},
     gui_controls::button,
     gui_icons::ToolbarIcon,
+    import_session::{ImportSession, ImportUpdate, SourceRequest},
     shortcuts::{Binding, Command, Context, DEFINITIONS, Shortcuts},
     timebase::{TICKS_PER_SECOND, TimePosition},
     timeline::{PlaybackScroll, TimelineEvent, TimelineViewport},
-    validate_export,
-    waveform::{self, ExampleEvent, TimelineCanvas, WaveformCache},
+    timeline_canvas::{self, ExampleEvent, TimelineCanvas},
+    waveform_cache::WaveformCache,
 };
 use iced::{
     Element, Fill, Length, Subscription, Task, Theme, keyboard,
@@ -25,15 +26,13 @@ mod button {
     pub use iced::widget::button::*;
 }
 mod presets;
-mod project_files;
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc::{self, Receiver},
+        atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -140,12 +139,6 @@ fn sound_button(theme: &Theme, status: button::Status) -> button::Style {
         style.background = Some(colors(theme).surface.into());
     }
     style
-}
-
-// Match the detector's rounding of 1536-sample frames at 48 kHz.
-#[cfg(test)]
-fn effective_padding_ms(value: f32) -> f32 {
-    (value / 32.0).round() * 32.0
 }
 
 fn dialog_start_directory() -> PathBuf {
@@ -265,26 +258,28 @@ mod tests {
 
         crate::worker_lifetime::fail_next_spawn();
         app.begin_source_loading(SourceRequest::Open(root.join("not-opened.cleanslate")));
-        assert!(app.source_loading.is_none());
+        assert!(app.imports.loading().is_none());
         assert!(!app.import_dialog);
         assert!(app.messages[0].contains("start source loading"));
         assert_eq!(serde_json::to_value(&app.project).unwrap(), saved);
 
-        app.pending_imports.push(root.join("not-inspected.wav"));
-        app.import_due = Some(std::time::Instant::now());
+        app.imports
+            .queue([root.join("not-inspected.wav")], app.project.as_ref());
+        app.imports.inspect_now();
         crate::worker_lifetime::fail_next_spawn();
         app.poll_sources();
-        assert!(app.source_inspection.is_none());
+        assert!(!app.imports.is_busy());
         assert!(!app.import_dialog);
         assert!(app.messages[0].contains("start source inspection"));
         assert_eq!(serde_json::to_value(&app.project).unwrap(), saved);
 
         crate::worker_lifetime::fail_next_spawn();
         let _ = app.update(Message::AnalyzeReferences);
-        assert!(app.preview_processing.is_none());
-        assert!(app.preview_pending.is_none());
+        assert!(app.analysis.running().is_none());
+        assert!(!app.analysis.is_busy());
         assert!(
-            app.preview_error
+            app.analysis
+                .error
                 .as_deref()
                 .unwrap()
                 .contains("start analysis")
@@ -346,20 +341,19 @@ mod tests {
         let mut app = super::CleanSlateApp {
             preview_parameters: project.parameters(),
             project: Some(project),
-            supervised_result: Some(analysis),
-            effective_result: Some(effective),
+            analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
             ..Default::default()
         };
         let saved = serde_json::to_value(&app.project).unwrap();
         crate::worker_lifetime::fail_next_spawn();
-        app.start_processing();
-        assert!(app.processing.is_none());
+        app.prepare_render(None);
+        assert!(!app.export.is_rendering());
         assert!(app.messages[0].contains("start WAV preparation"));
         assert_eq!(serde_json::to_value(&app.project).unwrap(), saved);
-        app.start_processing();
+        app.prepare_render(None);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.processing.is_some() {
-            app.poll_processing();
+        while app.export.is_busy() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -367,14 +361,14 @@ mod tests {
         let rendered = serde_json::to_value(&app.project).unwrap();
         let destination = root.join("retry-delivery");
         crate::worker_lifetime::fail_next_spawn();
-        app.export_to(destination.clone());
-        assert!(app.exporting.is_none());
+        app.deliver((destination.clone(), crate::ExportSettings::default()));
+        assert!(!app.export.is_saving());
         assert!(app.messages[0].contains("start WAV saving"));
         assert!(!destination.exists());
         assert_eq!(serde_json::to_value(&app.project).unwrap(), rendered);
-        app.export_to(destination.clone());
-        while app.exporting.is_some() {
-            app.poll_exporting();
+        app.deliver((destination.clone(), crate::ExportSettings::default()));
+        while app.export.is_saving() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -407,13 +401,12 @@ mod tests {
         let project = serde_json::to_value(&app.project).unwrap();
         app.timeline.set_selection(Some((10, 20)));
         app.timeline.seek(15);
-        app.solo_tracks = 3;
+        app.audition.solo = 3;
         app.gain_tool = true;
-        app.audition_mode = super::AuditionMode::Processed;
+        app.audition.mode = super::AuditionMode::Processed;
         let selection = app.timeline.selection();
-        let render = app.render_generation.current();
-        let preview = app.preview_generation;
-        let source = app.source_generation;
+        let render = app.export.generation().current();
+        let generations = app.analysis.generations();
         let parameters = app.preview_parameters;
         let drawing = app.drawing_revision;
         let _ = app.update(super::Message::Appearance(
@@ -424,12 +417,11 @@ mod tests {
         assert_eq!(app.timeline.selection(), selection);
         assert_eq!(serde_json::to_value(&app.project).unwrap(), project);
         assert_eq!(app.timeline.playhead(), 15);
-        assert_eq!(app.solo_tracks, 3);
+        assert_eq!(app.audition.solo, 3);
         assert!(app.gain_tool);
-        assert_eq!(app.audition_mode, super::AuditionMode::Processed);
-        assert_eq!(app.render_generation.current(), render);
-        assert_eq!(app.preview_generation, preview);
-        assert_eq!(app.source_generation, source);
+        assert_eq!(app.audition.mode, super::AuditionMode::Processed);
+        assert_eq!(app.export.generation().current(), render);
+        assert_eq!(app.analysis.generations(), generations);
         assert_eq!(app.preview_parameters, parameters);
         assert_ne!(app.drawing_revision, drawing);
         app.reset_project(true);
@@ -456,17 +448,17 @@ mod tests {
             ..Default::default()
         };
         let _ = app.update(Message::AnalyzeReferences);
-        app.launch_preview();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.preview_processing.is_some() {
-            app.poll_processing();
+        while app.analysis.running().is_some() {
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(app.preview.is_some(), "{:?}", app.preview_error);
+        assert!(app.analysis.preview.is_some(), "{:?}", app.analysis.error);
         assert!(app.messages.is_empty());
         assert!(
-            app.analysis_details
+            app.analysis
+                .timings
                 .as_ref()
                 .unwrap()
                 .iter()
@@ -478,7 +470,7 @@ mod tests {
         assert!(app.analysis_details_open);
         assert_eq!(app.preview_parameters, parameters);
         app.reset_project(true);
-        assert!(app.analysis_details.is_none() && !app.analysis_details_open);
+        assert!(app.analysis.timings.is_none() && !app.analysis_details_open);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -513,7 +505,7 @@ mod tests {
         use super::{CleanSlateApp, Command, Message, PlaybackScroll};
         use iced::keyboard::{Key, Modifiers};
         let mut app = CleanSlateApp::default();
-        let button = crate::button_action::message(super::RegisteredButton(Command::CatchUp));
+        let button = crate::gui_controls::message(super::RegisteredButton(Command::CatchUp));
         let _ = app.update(button);
         assert_eq!(app.playback_scroll, PlaybackScroll::Off);
         let _ = app.update(Message::KeyPressed(
@@ -626,7 +618,7 @@ mod tests {
         let mode = app.playback_scroll;
         let _ = app.update(Message::Settings);
         assert!(!app.action_available(Command::CatchUp));
-        let _ = app.update(crate::button_action::message(super::RegisteredButton(
+        let _ = app.update(crate::gui_controls::message(super::RegisteredButton(
             Command::CatchUp,
         )));
         let _ = app.update(Message::KeyPressed(
@@ -636,7 +628,7 @@ mod tests {
         assert_eq!(app.playback_scroll, mode);
         let _ = app.update(Message::CloseHelp);
         assert!(app.action_available(Command::CatchUp));
-        let _ = app.update(crate::button_action::message(super::RegisteredButton(
+        let _ = app.update(crate::gui_controls::message(super::RegisteredButton(
             Command::CatchUp,
         )));
         assert_ne!(app.playback_scroll, mode);
@@ -816,20 +808,19 @@ mod tests {
             .unwrap();
         let mut app = super::CleanSlateApp {
             preview_parameters: project.parameters(),
-            supervised_result: Some(analysis),
-            effective_result: Some(effective),
+            analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
             project: Some(project),
-            solo_tracks: 1,
             ..Default::default()
         };
+        app.audition.solo = 1;
         assert!(app.can_prepare_export());
         assert!(!app.analysis_is_next_action());
         let _ = app.update(super::Message::Export);
         assert_eq!(
-            app.export_dialog.as_ref().unwrap().settings.encoding,
+            app.export.dialog.as_ref().unwrap().settings.encoding,
             crate::ExportEncoding::Pcm24
         );
-        assert!(app.export_dialog.as_ref().unwrap().destination.is_none());
+        assert!(app.export.dialog.as_ref().unwrap().destination.is_none());
         let _ = app.update(super::Message::Attenuation(-12.0));
         assert_eq!(
             app.preview_parameters.attenuation_db,
@@ -837,7 +828,7 @@ mod tests {
         );
         let _ = app.view();
         let _ = app.update(super::Message::CancelExportDialog);
-        assert!(app.processing.is_none() && app.exporting.is_none());
+        assert!(!app.export.is_busy());
         let _ = app.update(super::Message::Export);
         let _ = app.update(super::Message::ExportLayout(
             crate::ExportLayout::Multichannel,
@@ -845,13 +836,12 @@ mod tests {
         let _ = app.update(super::Message::ExportEncoding(
             crate::ExportEncoding::Float32,
         ));
-        app.export_dialog.as_mut().unwrap().destination = Some(root.join("delivery"));
+        app.export.dialog.as_mut().unwrap().destination = Some(root.join("delivery"));
         let _ = app.update(super::Message::SubmitExport);
-        assert!(app.export_dialog.is_none());
+        assert!(app.export.dialog.is_none());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.processing.is_some() || app.exporting.is_some() {
-            app.poll_processing();
-            app.poll_exporting();
+        while app.export.is_busy() {
+            app.poll_export();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -878,16 +868,16 @@ mod tests {
             "Solo must not remove other delivered channels"
         );
         let _ = app.update(super::Message::Export);
-        assert!(app.export_dialog.as_ref().unwrap().destination.is_none());
+        assert!(app.export.dialog.as_ref().unwrap().destination.is_none());
         assert_eq!(
-            app.export_dialog.as_ref().unwrap().settings.encoding,
+            app.export.dialog.as_ref().unwrap().settings.encoding,
             crate::ExportEncoding::Float32
         );
         let _ = app.update(super::Message::KeyPressed(
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
             iced::keyboard::Modifiers::default(),
         ));
-        assert!(app.export_dialog.is_none());
+        assert!(app.export.dialog.is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -947,21 +937,19 @@ mod tests {
             .unwrap();
         let mut app = super::CleanSlateApp {
             preview_parameters: project.parameters(),
-            supervised_result: Some(analysis),
-            effective_result: Some(effective),
+            analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
             project: Some(project),
             ..Default::default()
         };
         let blocked = destination.join("blocked");
         std::fs::write(&blocked, b"retain existing file").unwrap();
         app.export_current();
-        app.export_dialog.as_mut().unwrap().destination = Some(blocked.join("delivery"));
+        app.export.dialog.as_mut().unwrap().destination = Some(blocked.join("delivery"));
         app.submit_export();
         let finish = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while app.processing.is_some() || app.exporting.is_some() {
-                app.poll_processing();
-                app.poll_exporting();
+            while app.export.is_busy() {
+                app.poll_export();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
@@ -984,7 +972,7 @@ mod tests {
         assert_eq!(std::fs::read(&blocked).unwrap(), b"retain existing file");
         app.export_current();
         let delivery = super::available_export_path(&destination);
-        app.export_dialog.as_mut().unwrap().destination = Some(delivery.clone());
+        app.export.dialog.as_mut().unwrap().destination = Some(delivery.clone());
         app.submit_export();
         finish(&mut app);
         assert!(
@@ -1045,50 +1033,35 @@ mod tests {
         app.selected_example = Some(1);
         app.reference_menu = Some((0, iced::Point::ORIGIN));
         app.gain_tool = true;
-        app.solo_tracks = 1;
-        app.audition_range = Some((0, crate::TICKS_PER_SECOND));
-        app.preview = Some(crate::AnalysisPreview {
+        app.audition.solo = 1;
+        app.audition.wait_for(Some((0, crate::TICKS_PER_SECOND)));
+        app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![source.clone()],
-            regions: vec![],
             envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)],
             protections: vec![],
             parameters: Default::default(),
         });
         let project_bytes = std::fs::read(&old_path).unwrap();
         let source_bytes = std::fs::read(&source).unwrap();
-        let old_render_generation = app.render_generation.clone();
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (_sender, result) = super::mpsc::channel();
-        app.preview_processing = Some(super::PreviewProcessing {
-            started_at: std::time::Instant::now(),
-            snapshot: crate::EditorAnalysisIdentity {
-                key: String::new(),
-                project: Default::default(),
-            },
-            feedback: Default::default(),
-            cancelled: cancelled.clone(),
-            generation: 0,
-            source_generation: 0,
-            sources: vec![],
-            result,
-        });
+        let old_render_generation = app.export.generation();
+        let cancelled = app.analysis.stall();
 
         app.reset_project(false);
-        assert!(app.project.is_some() && app.preview.is_some());
+        assert!(app.project.is_some() && app.analysis.preview.is_some());
         assert!(app.track_name_draft.is_some());
         assert!(!cancelled.load(super::Ordering::Relaxed));
         app.reset_project(true);
         assert!(cancelled.load(super::Ordering::Relaxed));
         assert!(!std::sync::Arc::ptr_eq(
             &old_render_generation,
-            &app.render_generation
+            &app.export.generation()
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
-        assert!(app.review.is_none() && app.preview.is_none());
-        assert!(app.supervised_result.is_none() && app.effective_result.is_none());
-        assert!(app.preview_processing.is_none() && app.preview_pending.is_none());
-        assert!(app.audition.is_none() && app.audition_range.is_none());
-        assert!(!app.audition_preparation.is_busy());
+        assert!(app.analysis.preview.is_none());
+        assert!(app.analysis.result.is_none() && app.analysis.effective.is_none());
+        assert!(!app.analysis.is_busy());
+        assert!(!app.audition.is_playing() && app.audition.waiting().is_none());
+        assert!(!app.audition.is_preparing());
         assert_eq!(app.timeline.playhead(), 0);
         assert!(app.timeline.selection().is_none());
         assert!(app.track_name_draft.is_none() && app.selected_example.is_none());
@@ -1096,9 +1069,8 @@ mod tests {
         assert!(app.reference_speakers.is_empty() && app.gain_drag.is_none());
         assert!(app.gain_constraints.manual_edits.is_empty());
         assert!(app.gain_constraints.protections.is_empty());
-        assert!(!app.gain_tool && app.solo_tracks == 0);
-        assert!(app.pending_imports.is_empty() && app.import_choices.is_empty());
-        assert!(app.import_due.is_none() && app.source_loading.is_none());
+        assert!(!app.gain_tool && app.audition.solo == 0);
+        assert!(!app.imports.is_busy());
         let _ = app.update(super::Message::UndoGain);
         let _ = app.update(super::Message::UndoReferences);
         assert!(app.project.is_none());
@@ -1125,22 +1097,17 @@ mod tests {
     #[test]
     fn new_project_cancels_pending_imports_but_is_blocked_while_exporting() {
         let mut app = super::CleanSlateApp::default();
-        app.pending_imports.push("queued.wav".into());
+        app.imports.queue(["queued.wav".into()], None);
+        assert!(app.imports.is_busy());
         assert!(app.can_start_new_project());
         app.reset_project(true);
-        assert!(app.pending_imports.is_empty());
-        app.pending_imports.clear();
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (_sender, result) = super::mpsc::channel();
-        app.exporting = Some(super::ExportProcessing {
-            cancelled: cancelled.clone(),
-            result,
-        });
+        assert!(!app.imports.is_busy());
+        let cancelled = app.export.stall();
         assert!(!app.can_start_new_project());
         app.reset_project(true);
-        assert!(app.exporting.is_some());
+        assert!(app.export.is_saving());
         assert!(!cancelled.load(super::Ordering::Relaxed));
-        app.exporting = None;
+        app.export.abandon();
         assert!(app.can_start_new_project());
         let _ = app.update(super::Message::NewProject);
         assert!(app.project.is_none());
@@ -1165,7 +1132,7 @@ mod tests {
             iced::keyboard::Key::Character("3".into()),
             iced::keyboard::Modifiers::default(),
         ));
-        assert_eq!(app.audition_mode, super::AuditionMode::Original);
+        assert_eq!(app.audition.mode, super::AuditionMode::Original);
         let _ = app.update(Message::KeyPressed(
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
             iced::keyboard::Modifiers::default(),
@@ -1329,7 +1296,7 @@ mod tests {
         let _ = app.update(Message::Example(ExampleEvent::CancelResize));
         assert_eq!(app.timeline.selection(), Some((initial.start, initial.end)));
         let _ = app.update(Message::Example(ExampleEvent::Resize(id, changed, true)));
-        assert!(app.reference_stale);
+        assert!(app.analysis.stale);
         assert_eq!(
             app.project.as_ref().unwrap().reference_labels()[0].range,
             changed
@@ -1495,7 +1462,7 @@ mod tests {
         };
         for (track, expected) in [(0, 1), (2, 5), (0, 4), (usize::MAX, 4), (2, 0)] {
             let _ = app.update(Message::SoloTrack(track));
-            assert_eq!(app.solo_tracks, expected);
+            assert_eq!(app.audition.solo, expected);
         }
         assert_eq!(
             app.project.as_ref().unwrap().gain_constraints(),
@@ -1704,7 +1671,7 @@ mod tests {
         ));
         assert!(!app.shortcuts_open);
         app.import_dialog = false;
-        app.export_dialog = Some(super::ExportDialog {
+        app.export.dialog = Some(crate::export_session::ExportDialog {
             settings: crate::ExportSettings::default(),
             destination: None,
         });
@@ -1713,7 +1680,7 @@ mod tests {
             Modifiers::CTRL,
         ));
         assert!(!app.shortcuts_open);
-        app.export_dialog = None;
+        app.export.dialog = None;
         app.reference_menu = Some((0, iced::Point::ORIGIN));
         app.timeline.set_selection(Some((1, 2)));
         let _ = app.update(Message::KeyPressed(
@@ -1813,7 +1780,7 @@ mod tests {
         assert!(!app.project.as_ref().unwrap().manual_gain_edits().is_empty());
         app.selection_track = Some(0);
         app.selected_example = Some(77);
-        app.audition_range = Some((2, 3));
+        app.audition.wait_for(Some((2, 3)));
         app.playback_scroll = crate::timeline::PlaybackScroll::Locked;
         let saved = std::fs::read(app.project.as_ref().unwrap().path()).unwrap();
         let _ = app.update(Message::KeyPressed(
@@ -1923,12 +1890,12 @@ mod tests {
         assert_eq!(app.selected_example, Some(77));
         assert_eq!(app.selection_track, Some(0));
         assert_eq!(app.timeline.playhead(), 8 * crate::TICKS_PER_SECOND);
-        assert_eq!(app.audition_range, Some((2, 3)));
+        assert_eq!(app.audition.waiting(), Some((2, 3)));
         assert_eq!(
             std::fs::read(app.project.as_ref().unwrap().path()).unwrap(),
             saved
         );
-        app.audition_range = None;
+        app.audition.wait_for(None);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1937,20 +1904,21 @@ mod tests {
         let mut app = super::CleanSlateApp::default();
         app.timeline.seek(0);
         // A queued import would start on a job tick, but must not start on display frames.
-        app.pending_imports
-            .push(std::env::temp_dir().join("missing-frame-source.wav"));
-        app.import_due = Some(std::time::Instant::now());
+        app.imports.queue(
+            [std::env::temp_dir().join("missing-frame-source.wav")],
+            None,
+        );
+        app.imports.inspect_now();
         for _ in 0..144 {
             let _ = app.update(super::Message::PlaybackFrame);
         }
-        assert!(app.source_loading.is_none());
-        assert_eq!(app.pending_imports.len(), 1);
+        assert!(app.imports.loading().is_none());
+        assert_eq!(app.imports.pending().len(), 1);
         assert_eq!(app.drawing_revision, 0);
         assert_eq!(app.timeline.playhead(), 0);
-        assert!(app.audition.is_none());
+        assert!(!app.audition.is_playing());
 
-        app.pending_imports.clear();
-        app.import_due = None;
+        app.imports.cancel_queue();
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Select(0, 1),
         ));
@@ -1965,15 +1933,15 @@ mod tests {
 
     fn drawn_waveform(
         app: &super::CleanSlateApp,
-        state: &crate::waveform::TimelineCanvasState,
+        state: &crate::timeline_canvas::TimelineCanvasState,
         renderer: &iced::Renderer,
         theme: &iced::Theme,
         bounds: iced::Rectangle,
     ) -> std::sync::Arc<[iced_tiny_skia::Primitive]> {
         use iced::widget::canvas::{Geometry, Program};
         let (waveform, viewport) = app
-            .source_loading
-            .as_ref()
+            .imports
+            .loading()
             .map_or((&app.waveforms[0], &app.timeline), |loading| {
                 (&loading.waveforms[0], &loading.timeline)
             });
@@ -1981,7 +1949,7 @@ mod tests {
             waveform,
             viewport,
             super::Message::Timeline,
-            app.preview.as_ref().map(|preview| (preview, 0)),
+            app.analysis.preview.as_ref().map(|preview| (preview, 0)),
             false,
         )
         .with_display(app.waveform_display)
@@ -2051,30 +2019,29 @@ mod tests {
 
     #[test]
     fn waveform_display_modes_change_geometry_without_changing_audio_or_reusing_stale_cache() {
-        use crate::waveform::WaveformDisplay;
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        use crate::timeline_canvas::WaveformDisplay;
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.5; 4096]);
         let waveform = builder.finish(48_000);
         let mut app = super::CleanSlateApp {
             timeline: crate::timeline::TimelineViewport::new(waveform.duration()),
             waveforms: vec![waveform],
-            preview: Some(crate::AnalysisPreview {
-                stems: vec![],
-                regions: vec![],
-                protections: vec![],
-                envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()],
-                parameters: Default::default(),
-            }),
             ..Default::default()
         };
+        app.analysis.preview = Some(crate::AnalysisPreview {
+            stems: vec![],
+            protections: vec![],
+            envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()],
+            parameters: Default::default(),
+        });
         let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let mut shapes = vec![];
-        let audio_mode = app.audition_mode;
+        let audio_mode = app.audition.mode;
         let parameters = app.preview_parameters;
         for mode in [
             WaveformDisplay::Original,
@@ -2093,14 +2060,14 @@ mod tests {
             );
             assert_eq!(format!("{cached:?}"), format!("{fresh:?}"));
             shapes.push(format!("{cached:?}"));
-            assert_eq!(app.audition_mode, audio_mode);
+            assert_eq!(app.audition.mode, audio_mode);
             assert_eq!(app.preview_parameters, parameters);
         }
         assert_ne!(shapes[0], shapes[1]);
         assert_ne!(shapes[1], shapes[2]);
         assert_ne!(shapes[0], shapes[2]);
         assert_eq!(shapes[0], shapes[3]);
-        app.preview = None;
+        app.analysis.preview = None;
         app.drawing_revision += 1;
         let original = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         app.waveform_display = WaveformDisplay::Processed;
@@ -2119,7 +2086,7 @@ mod tests {
         write_wav(&source, &[0.25; 4096]);
         let project = synchronized_project(root.join("session.cleanslate"), vec![source]).unwrap();
         let envelope = crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         let waveform = builder.finish(48_000);
         let mut app = super::CleanSlateApp {
@@ -2128,9 +2095,8 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
-        app.preview = Some(crate::AnalysisPreview {
+        app.analysis.preview = Some(crate::AnalysisPreview {
             stems: app.project.as_ref().unwrap().source_paths(),
-            regions: vec![],
             envelopes: vec![envelope.clone()],
             protections: vec![],
             parameters: app.project.as_ref().unwrap().parameters(),
@@ -2153,7 +2119,7 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let waveform_state = crate::waveform::TimelineCanvasState::default();
+        let waveform_state = crate::timeline_canvas::TimelineCanvasState::default();
         let gain_state = crate::gain_editor::GainCanvasState::default();
         let mut previous_waveform = None;
         let mut previous_gain = None;
@@ -2224,7 +2190,7 @@ mod tests {
     #[test]
     fn visibility_observations_preserve_canvas_and_background_job_delivery() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
@@ -2232,15 +2198,10 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let before = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
-        let (sender, result) = std::sync::mpsc::channel();
-        app.source_inspection = Some(super::SourceInspection {
-            paths: vec![],
-            result,
-            cancelled: Default::default(),
-        });
+        let sender = app.imports.stall_inspection();
         // Unsupported state and real minimize/restore observations do not change source geometry.
         for minimized in [None, Some(true), Some(false)] {
             let _ = app.update(super::Message::WindowVisibilityChecked(0, minimized));
@@ -2251,7 +2212,7 @@ mod tests {
         let _ = app.update(super::Message::WindowVisibilityChecked(0, Some(true)));
         sender.send(Err("hidden source failure".into())).unwrap();
         let _ = app.update(super::Message::Tick);
-        assert!(app.source_inspection.is_none());
+        assert!(!app.imports.is_busy());
         assert!(
             app.messages
                 .iter()
@@ -2262,21 +2223,16 @@ mod tests {
     #[test]
     fn unchanged_worker_polls_retain_the_drawn_waveform() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
-        let (_sender, result) = std::sync::mpsc::channel();
-        app.source_inspection = Some(super::SourceInspection {
-            paths: vec![],
-            result,
-            cancelled: Default::default(),
-        });
+        let _sender = app.imports.stall_inspection();
         let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let mut previous = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         let started = std::time::Instant::now();
@@ -2295,13 +2251,13 @@ mod tests {
             rebuilds, 0,
             "unchanged worker polls must retain static drawing"
         );
-        assert!(app.source_inspection.is_some());
+        assert!(app.imports.is_busy());
     }
 
     #[test]
     fn polled_source_waveforms_replace_cached_drawing_and_failure_restores_it() {
         let mut app = super::CleanSlateApp::default();
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[0.25; 4096]);
         app.waveforms.push(builder.finish(48_000));
         app.timeline.set_total_samples(app.waveforms[0].duration());
@@ -2309,24 +2265,13 @@ mod tests {
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
-        let state = crate::waveform::TimelineCanvasState::default();
+        let state = crate::timeline_canvas::TimelineCanvasState::default();
         let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 120.0));
         let previous = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
-        let (sender, events) = std::sync::mpsc::channel();
-        app.source_loading = Some(super::SourceLoading {
-            paths: vec![],
-            waveforms: vec![],
-            timeline: app.timeline.clone(),
-            stage: "Loading waveforms",
-            events,
-            publish: None,
-            committing: false,
-        });
-        let mut builder = crate::waveform::WaveformBuilder::default();
+        let load = app.imports.stall_loading(app.timeline.clone());
+        let mut builder = crate::waveform_cache::WaveformBuilder::default();
         builder.push(&[-0.5; 4096]);
-        sender
-            .send(super::SourceEvent::Waveform(0, builder.finish(48_000)))
-            .unwrap();
+        load.waveform(0, builder.finish(48_000));
         let _ = app.update(super::Message::Tick);
         let loading = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         assert!(!std::sync::Arc::ptr_eq(&previous, &loading));
@@ -2340,20 +2285,14 @@ mod tests {
         assert_eq!(format!("{loading:?}"), format!("{fresh:?}"));
         assert_ne!(format!("{previous:?}"), format!("{loading:?}"));
 
-        sender
-            .send(super::SourceEvent::Stage("Checking sources"))
-            .unwrap();
+        load.stage("Checking sources");
         let _ = app.update(super::Message::Tick);
         let status_only = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         assert!(std::sync::Arc::ptr_eq(&loading, &status_only));
 
-        sender
-            .send(super::SourceEvent::Finished(Err(
-                "fixture source failure".into()
-            )))
-            .unwrap();
+        load.fail("fixture source failure");
         let _ = app.update(super::Message::Tick);
-        assert!(app.source_loading.is_none());
+        assert!(app.imports.loading().is_none());
         let restored = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         assert!(!std::sync::Arc::ptr_eq(&loading, &restored));
         assert_eq!(format!("{previous:?}"), format!("{restored:?}"));
@@ -2387,23 +2326,23 @@ mod tests {
 
     #[test]
     fn development_startup_uses_the_normal_project_loader() {
-        assert!(super::startup(None).source_loading.is_none());
+        assert!(super::startup(None).imports.loading().is_none());
         let missing = std::env::temp_dir().join(format!(
             "cleanslate-missing-dev-project-{}.cleanslate",
             std::process::id()
         ));
         assert!(!missing.exists());
         let mut app = super::startup(Some(missing.clone()));
-        assert!(app.source_loading.is_some());
+        assert!(app.imports.loading().is_some());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.source_loading.is_some() && std::time::Instant::now() < deadline {
+        while app.imports.loading().is_some() && std::time::Instant::now() < deadline {
             app.poll_sources();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(app.source_loading.is_none());
+        assert!(app.imports.loading().is_none());
         assert!(app.project.is_none());
         assert!(!app.messages.is_empty());
-        assert!(app.processing.is_none());
+        assert!(!app.export.is_rendering());
         assert!(!missing.exists());
     }
 
@@ -2414,7 +2353,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let source = root.join("voice.wav");
         write_wav(&source, &vec![0.0; 48000]);
-        let waveforms = crate::waveform::load_or_build(
+        let waveforms = crate::waveform_cache::load_or_build(
             &root.join("session.cleanslate"),
             std::slice::from_ref(&source),
         )
@@ -2426,15 +2365,15 @@ mod tests {
             ..Default::default()
         };
         app.install_waveforms(waveforms);
-        assert!(app.audition_preparation.is_busy());
-        assert!(app.audition_range.is_none() && app.audition.is_none());
+        assert!(app.audition.is_preparing());
+        assert!(app.audition.waiting().is_none() && !app.audition.is_playing());
         let _ = app.update(super::Message::Stop);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.audition_preparation.is_busy() && std::time::Instant::now() < deadline {
+        while app.audition.is_preparing() && std::time::Instant::now() < deadline {
             app.poll_audition();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!app.audition_preparation.is_busy());
+        assert!(!app.audition.is_preparing());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2642,7 +2581,7 @@ mod tests {
             Key::Character("1".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
         let _ = app.update(Message::Timeline(TimelineEvent::Seek(0)));
         remap(&mut app, Command::UndoLabels, "u");
         let _ = app.update(Message::KeyPressed(
@@ -2673,17 +2612,17 @@ mod tests {
         ));
         assert_eq!(app.timeline.visible_samples(), (2 * t) as f64);
         remap(&mut app, Command::Original, "o");
-        app.audition_mode = crate::AuditionMode::Removed;
+        app.audition.mode = crate::AuditionMode::Removed;
         let _ = app.update(Message::KeyPressed(
             Key::Character("1".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
         let _ = app.update(Message::KeyPressed(
             Key::Character("o".into()),
             Modifiers::empty(),
         ));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
         remap(&mut app, Command::Start, "h");
         app.timeline.set_selection(Some((t / 2, t)));
         app.timeline.seek(t + t / 2);
@@ -2767,10 +2706,10 @@ mod tests {
                         timeline: TimelineViewport::new(4 * t),
                         gain_tool: index == 4,
                         unlock_playhead_when_zooming: unlock,
-                        audition_range: Some((t, 2 * t)),
                         playback_scroll: if locked { PlaybackScroll::Off } else { mode },
                         ..Default::default()
                     };
+                    app.audition.wait_for(Some((t, 2 * t)));
                     app.timeline.zoom_at(500.0, 1000.0, 1.0);
                     app.timeline.seek(2 * t);
                     app.timeline.set_selection(Some((t, 2 * t)));
@@ -2791,7 +2730,7 @@ mod tests {
                     );
                     assert_eq!(app.timeline.playhead(), 2 * t);
                     assert_eq!(app.timeline.selection(), Some((t, 2 * t)));
-                    assert_eq!(app.audition_range, Some((t, 2 * t)));
+                    assert_eq!(app.audition.waiting(), Some((t, 2 * t)));
                     if locked && !unlock {
                         assert!(
                             (app.timeline.x_for_sample(2 * t, 1000.0) - 500.0).abs() < 0.01,
@@ -3078,13 +3017,13 @@ mod tests {
             "Another track's selection cannot label this track"
         );
         app.calibration_timing = true;
-        app.audition_mode = crate::AuditionMode::Processed;
-        app.solo_tracks = 5;
+        app.audition.mode = crate::AuditionMode::Processed;
+        app.audition.solo = 5;
         let _ = app.update(Message::CompleteTrackSelection(0, start, end, point));
         assert_eq!(app.reference_menu, Some((0, point)));
-        assert_eq!(app.audition_range, Some((start, end)));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
-        assert_eq!(app.solo_tracks, 0);
+        assert_eq!(app.audition.waiting(), Some((start, end)));
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.solo, 0);
         assert!(
             app.calibration_timing,
             "Popup keeps the saved-example list visible"
@@ -3128,11 +3067,11 @@ mod tests {
         assert_eq!(app.selection_track, Some(0));
         let _ = app.update(Message::ContextReference(vec![speakers[1]], false));
         assert!(app.reference_menu.is_none());
-        assert!(app.audition_range.is_none() && app.audition.is_none());
-        assert_eq!(app.audition_mode, crate::AuditionMode::Processed);
-        assert_eq!(app.solo_tracks, 5);
+        assert!(app.audition.waiting().is_none() && !app.audition.is_playing());
+        assert_eq!(app.audition.mode, crate::AuditionMode::Processed);
+        assert_eq!(app.audition.solo, 5);
         assert_eq!(app.timeline.selection(), Some((start, end)));
-        assert!(app.reference_stale && app.preview_pending.is_none());
+        assert!(app.analysis.stale && !app.analysis.is_busy());
         assert_eq!(
             app.project.as_ref().unwrap().reference_labels()[0].active_speakers,
             vec![speakers[1]]
@@ -3140,7 +3079,7 @@ mod tests {
         let _ = app.update(Message::OpenReferenceMenu(0, point));
         let _ = app.update(Message::ContextReference(vec![], false));
         assert!(app.calibration_error.is_some() && app.reference_menu.is_some());
-        assert_eq!(app.audition_range, Some((start, end)));
+        assert_eq!(app.audition.waiting(), Some((start, end)));
         assert_eq!(app.project.as_ref().unwrap().reference_labels().len(), 1);
         let _ = app.update(Message::ContextReference(vec![], true));
         assert!(
@@ -3179,26 +3118,6 @@ mod tests {
             "Inspector selection has no track binding"
         );
         let _ = app.update(Message::TrackTimeline(0, TimelineEvent::Select(start, end)));
-        let mut review = crate::ReviewWorkspace::default();
-        review.warnings.push(
-            serde_json::from_value(serde_json::json!({
-                "start": 0,
-                "end": start,
-                "label": "Quiet speech",
-                "affected_tracks": [1],
-                "region": 0,
-                "analysis_identity": null
-            }))
-            .unwrap(),
-        );
-        app.review = Some(review);
-        let _ = app.update(Message::SelectSupervisedWarning(0));
-        assert_eq!(app.timeline.selection(), Some((0, start)));
-        let _ = app.update(Message::OpenReferenceMenu(0, point));
-        assert!(
-            app.reference_menu.is_none(),
-            "Review navigation cannot reuse an old track binding"
-        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3215,11 +3134,11 @@ mod tests {
                 synchronized_project(root.join("session.cleanslate"), vec![source.clone()])
                     .unwrap(),
             ),
-            audition_mode: crate::AuditionMode::Removed,
-            solo_tracks: 1,
-            monitor_db: -12.0,
             ..Default::default()
         };
+        app.audition.mode = crate::AuditionMode::Removed;
+        app.audition.solo = 1;
+        app.audition.monitor_db = -12.0;
         app.timeline.set_total_samples(crate::TICKS_PER_SECOND);
         let range = (crate::TICKS_PER_SECOND / 4, crate::TICKS_PER_SECOND / 2);
         let point = iced::Point::ORIGIN;
@@ -3234,39 +3153,39 @@ mod tests {
         };
         let drain = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while app.audition_preparation.is_busy() {
+            while app.audition.is_preparing() {
                 app.poll_audition();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert!(app.audition.is_none());
+            assert!(!app.audition.is_playing());
         };
         open(&mut app);
-        assert_eq!(app.audition_range, Some(range));
-        assert_eq!(app.monitor_db, -12.0);
+        assert_eq!(app.audition.waiting(), Some(range));
+        assert_eq!(app.audition.monitor_db, -12.0);
         let _ = app.update(Message::Removed);
         let _ = app.update(Message::SoloTrack(0));
-        assert_eq!(app.audition_mode, crate::AuditionMode::Original);
-        assert_eq!(app.solo_tracks, 0);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Original);
+        assert_eq!(app.audition.solo, 0);
         let _ = app.update(space());
-        assert!(app.audition_range.is_none() && app.reference_menu.is_some());
-        assert!(app.reference_audition.as_ref().unwrap().paused);
+        assert!(app.audition.waiting().is_none() && app.reference_menu.is_some());
+        assert!(app.audition.reference_paused() == Some(true));
         drain(&mut app);
         let _ = app.update(space());
-        assert_eq!(app.audition_range, Some(range));
-        assert!(!app.reference_audition.as_ref().unwrap().paused);
+        assert_eq!(app.audition.waiting(), Some(range));
+        assert!(app.audition.reference_paused() == Some(false));
         let _ = app.update(Message::Stop);
         drain(&mut app);
         let _ = app.update(space());
         let _ = app.update(Message::OpenReferenceMenu(0, point));
-        assert_eq!(app.audition_range, Some(range));
+        assert_eq!(app.audition.waiting(), Some(range));
         let _ = app.update(Message::DismissReferenceMenu);
         drain(&mut app);
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
-        assert_eq!(app.solo_tracks, 1);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.solo, 1);
         assert_eq!(app.timeline.selection(), Some(range));
         open(&mut app);
-        app.source_generation += 1;
+        app.analysis.sources_added();
         app.poll_audition();
         drain(&mut app);
         assert!(app.reference_menu.is_none());
@@ -3279,9 +3198,9 @@ mod tests {
         app.install_waveforms(vec![]);
         drain(&mut app);
         assert!(app.reference_menu.is_none());
-        assert_eq!(app.audition_mode, crate::AuditionMode::Removed);
+        assert_eq!(app.audition.mode, crate::AuditionMode::Removed);
         assert_eq!(
-            app.solo_tracks, 1,
+            app.audition.solo, 1,
             "Invalidation restores the popup snapshot"
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -3318,10 +3237,10 @@ mod tests {
         };
         app.timeline.set_total_samples(crate::TICKS_PER_SECOND);
         let _ = app.update(super::Message::Audition);
-        assert!(app.audition_range.is_some());
-        assert!(app.audition_preparation.is_busy());
-        assert!(app.preview_processing.is_none());
-        assert!(app.preview.is_none());
+        assert!(app.audition.waiting().is_some());
+        assert!(app.audition.is_preparing());
+        assert!(app.analysis.running().is_none());
+        assert!(app.analysis.preview.is_none());
         let _ = app.update(super::Message::Stop);
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Select(
@@ -3395,8 +3314,8 @@ mod tests {
         );
         let _ = app.update(super::Message::UndoGain);
         assert_eq!(app.project.as_ref().unwrap().gain_constraints(), before);
-        assert_eq!(app.supervised_worker.stats().probability_passes, 0);
-        app.audition_preparation.cancel();
+        assert_eq!(app.analysis.inference_passes(), 0);
+        app.audition.stop();
         std::fs::remove_dir_all(root).unwrap();
     }
     fn synchronized_project(
@@ -3433,16 +3352,14 @@ mod tests {
             .unwrap();
         app.mark_reference_edit();
         app.start_preview();
-        assert!(app.preview_processing.is_none() && app.preview_pending.is_none());
+        assert!(!app.analysis.is_busy());
         let _ = app.update(super::Message::AnalyzeReferences);
-        assert!(app.preview_processing.is_some() || app.preview_pending.is_some());
+        assert!(app.analysis.is_busy());
         assert!(
-            app.reference_stale,
+            app.analysis.stale,
             "An Analyze request must not declare success before completion"
         );
-        if let Some(job) = app.preview_processing.take() {
-            job.cancelled.store(true, super::Ordering::Relaxed);
-        }
+        app.analysis.cancel();
         let project = app.project.as_mut().unwrap();
         project
             .add_reference_label(
@@ -3454,14 +3371,14 @@ mod tests {
         let project_path = project.path().to_path_buf();
         app.install_waveforms(vec![]);
         assert!(
-            app.reference_stale,
+            app.analysis.stale,
             "Source installation must preserve authoritative label staleness"
         );
         app.project = Some(crate::Project::open(project_path).unwrap());
-        app.reference_stale = false; // Simulate a freshly bootstrapped controller.
-        let _ = app.update(super::Message::Process);
+        app.analysis.stale = false; // Simulate a freshly bootstrapped controller.
+        app.prepare_render(None);
         assert!(
-            app.processing.is_none(),
+            !app.export.is_rendering(),
             "Reopened labels cannot enable retained-detector final rendering"
         );
         assert!(
@@ -3494,25 +3411,16 @@ mod tests {
         assert!(app.project.as_ref().unwrap().protections().is_empty());
         let source = app.project.as_ref().unwrap().source_paths()[0].clone();
         write_wav(&source, &vec![0.0; 96_000]);
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::RoomTone,
-            0,
-        ));
+        app.reference_speakers.clear();
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error
                 .as_deref()
                 .unwrap()
                 .contains("changed")
         );
-        assert!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .is_empty()
-        );
-        assert!(app.preview_processing.is_none());
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
+        assert!(app.analysis.running().is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -3531,70 +3439,46 @@ mod tests {
         };
         app.timeline
             .set_total_samples(crate::timebase::detector_time(48_000));
-        let _ = app.update(super::Message::CalibrationMode(true));
+        app.calibrating = true;
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Select(
                 crate::timebase::detector_time(24_001),
                 crate::timebase::detector_time(1),
             ),
         ));
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::RoomTone,
-            0,
-        ));
+        app.reference_speakers.clear();
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error.is_none(),
             "{:?}",
             app.calibration_error
         );
+        let labels = app.project.as_ref().unwrap().reference_labels();
+        assert_eq!(labels.len(), 1);
+        let label = labels[0].clone();
+        assert!(label.active_speakers.is_empty());
         assert_eq!(
-            app.project.as_ref().unwrap().ownership_settings().examples,
-            vec![crate::CalibrationExample {
-                kind: crate::CalibrationKind::RoomTone,
-                track: 0,
-                start: crate::timebase::detector_time(1),
-                end: crate::timebase::detector_time(24_001),
-            }]
+            (label.range.start, label.range.end),
+            (
+                crate::timebase::detector_time(1),
+                crate::timebase::detector_time(24_001)
+            )
         );
         assert!(app.project.as_ref().unwrap().protections().is_empty());
-        assert!(app.reference_stale);
-        assert!(app.preview_pending.is_none());
-        let _ = app.update(super::Message::SaveCalibration(
-            crate::CalibrationKind::SoloSpeech,
-            0,
-        ));
+        assert!(app.analysis.stale);
+        assert!(!app.analysis.is_busy());
+        app.reference_speakers = vec![app.project.as_ref().unwrap().sources[0].speaker_id];
+        let _ = app.update(super::Message::SaveReference(false));
         assert!(
             app.calibration_error.is_some(),
             "contradictory truth must be rejected"
         );
-        assert_eq!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .len(),
-            1
-        );
-        let _ = app.update(super::Message::RemoveCalibration(0));
-        assert!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .ownership_settings()
-                .examples
-                .is_empty()
-        );
-        let _ = app.update(super::Message::OwnershipMode(false));
-        assert!(
-            !crate::Project::open(app.project.as_ref().unwrap().path())
-                .unwrap()
-                .ownership_settings()
-                .enabled
-        );
+        assert_eq!(app.project.as_ref().unwrap().reference_labels().len(), 1);
+        let _ = app.update(super::Message::RemoveReference(label.id));
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.preview_processing.is_some() || app.preview_pending.is_some() {
-            app.poll_processing();
+        while app.analysis.is_busy() {
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -3617,86 +3501,43 @@ mod tests {
         };
         let preview = crate::AnalysisPreview {
             stems: vec![path.clone()],
-            regions: vec![],
             envelopes: vec![crate::GainEnvelope::constant(1537, 1.0)],
             protections: vec![],
             parameters: Default::default(),
         };
-        app.preview = Some(preview.clone());
+        app.analysis.preview = Some(preview.clone());
         app.timeline
             .set_total_samples(crate::timebase::detector_time(1537));
         app.timeline.set_selection(Some((17, 600)));
         let drain = |app: &mut super::CleanSlateApp| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while app.audition_preparation.is_busy() {
+            while app.audition.is_preparing() {
                 app.poll_audition();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert!(app.audition.is_none());
+            assert!(!app.audition.is_playing());
         };
-        app.audition(true);
-        assert_eq!(app.audition_range, Some((17, 600)));
+        app.play(true);
+        assert_eq!(app.audition.waiting(), Some((17, 600)));
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Seek(40),
         ));
-        assert_eq!(app.audition_range, Some((40, 600)));
+        assert_eq!(app.audition.waiting(), Some((40, 600)));
         let _ = app.update(super::Message::Stop);
         drain(&mut app);
-        assert!(app.audition_range.is_none());
-        app.audition(false);
+        assert!(app.audition.waiting().is_none());
+        app.play(false);
         app.install_waveforms(vec![]);
         drain(&mut app);
-        assert!(app.audition_range.is_none());
-        app.preview = Some(preview);
+        assert!(app.audition.waiting().is_none());
+        app.analysis.preview = Some(preview);
         std::fs::remove_file(&path).unwrap();
-        app.audition(false);
+        app.play(false);
         drain(&mut app);
         assert!(!app.messages.is_empty());
-        assert!(app.audition_range.is_none());
+        assert!(app.audition.waiting().is_none());
         std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn padding_control_shows_effective_steps_and_keeps_legacy_value_until_edited() {
-        let mut app = super::CleanSlateApp::default();
-        app.preview_parameters.speech_padding_ms = 300.0;
-        assert_eq!(super::effective_padding_ms(300.0), 288.0);
-        assert_eq!(app.preview_parameters.speech_padding_ms, 300.0);
-        for value in [0.0, 32.0, 320.0, 992.0] {
-            let _ = app.update(super::Message::SpeechPadding(value));
-            assert_eq!(app.preview_parameters.speech_padding_ms, value);
-            let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-            assert_eq!(
-                serde_json::from_str::<crate::AutomixParameters>(&saved).unwrap(),
-                app.preview_parameters
-            );
-        }
-        let _ = app.update(super::Message::SpeechPadding(300.0));
-        assert_eq!(app.preview_parameters.speech_padding_ms, 288.0);
-    }
-
-    #[test]
-    fn sensitivity_control_inverts_threshold_without_changing_legacy_storage() {
-        let legacy: crate::AutomixParameters =
-            serde_json::from_str(r#"{"speech_sensitivity":0.6,"speech_padding_ms":300.0}"#)
-                .unwrap();
-        let mut app = super::CleanSlateApp {
-            preview_parameters: legacy,
-            ..Default::default()
-        };
-        let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-        assert_eq!(
-            serde_json::from_str::<crate::AutomixParameters>(&saved).unwrap(),
-            legacy
-        );
-        let _ = app.update(super::Message::SpeechSensitivity(0.8));
-        assert!((app.preview_parameters.speech_sensitivity - 0.2).abs() < 1e-6);
-        assert!(app.preview_parameters.speech_sensitivity < legacy.speech_sensitivity);
-        assert_eq!(app.preview_parameters.speech_padding_ms, 300.0);
-        let saved = serde_json::to_string(&app.preview_parameters).unwrap();
-        let reopened: crate::AutomixParameters = serde_json::from_str(&saved).unwrap();
-        assert!((reopened.speech_sensitivity - 0.2).abs() < 1e-6);
     }
 
     fn write_wav(path: &std::path::Path, samples: &[f32]) {
@@ -3716,21 +3557,7 @@ mod tests {
         let source = directory.join("track.wav");
         write_wav(&source, &[0.0; 16]);
         let mut app = super::CleanSlateApp::default();
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (_sender, result) = super::mpsc::channel();
-        app.preview_processing = Some(super::PreviewProcessing {
-            started_at: std::time::Instant::now(),
-            snapshot: crate::EditorAnalysisIdentity {
-                key: String::new(),
-                project: Default::default(),
-            },
-            feedback: Default::default(),
-            cancelled: cancelled.clone(),
-            generation: 0,
-            source_generation: 0,
-            sources: vec![],
-            result,
-        });
+        let cancelled = app.analysis.stall();
         let _ = app.update(super::Message::FileDropped(source));
         assert!(
             !cancelled.load(super::Ordering::Relaxed),
@@ -3765,7 +3592,7 @@ mod tests {
         assert_ne!(project.path().parent(), Some(root.as_path()));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         assert_eq!(std::fs::read(&source).unwrap(), original);
-        app.audition_preparation.cancel();
+        app.audition.stop();
         std::fs::set_permissions(&source, original_permissions).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -3784,10 +3611,10 @@ mod tests {
 
         let mut app = super::CleanSlateApp::default();
         app.add_stems([b.clone(), a.clone(), b]);
-        assert_eq!(app.pending_imports, [a.clone(), directory.join("B.wav")]);
-        assert_eq!(app.loading_paths().len(), 2);
+        assert_eq!(app.imports.pending(), [a.clone(), directory.join("B.wav")]);
+        assert_eq!(app.imports.loading_paths(app.project.as_ref()).len(), 2);
         assert!(
-            app.source_loading.is_none(),
+            app.imports.loading().is_none(),
             "multi-file drops are coalesced before reading"
         );
         finish_import(&mut app);
@@ -3809,7 +3636,7 @@ mod tests {
 
         let saved = app.project.as_ref().unwrap().path().to_owned();
         app.begin_source_loading(super::SourceRequest::Open(saved));
-        assert!(app.source_loading.is_some());
+        assert!(app.imports.loading().is_some());
         finish_import(&mut app);
         assert_eq!(app.waveforms.len(), 2);
         let replacement = directory.join("replacement.wav");
@@ -3832,8 +3659,8 @@ mod tests {
         let mut app = super::CleanSlateApp::default();
         app.add_stems([poly.clone(), mono]);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.import_choices.is_empty() {
-            app.import_due = Some(std::time::Instant::now());
+        while app.imports.choices.is_empty() {
+            app.imports.inspect_now();
             app.poll_sources();
             assert!(
                 std::time::Instant::now() < deadline,
@@ -3841,32 +3668,34 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(app.import_choices.len(), 4);
-        assert!(app.import_choices.iter().all(|c| c.selected));
+        assert_eq!(app.imports.choices.len(), 4);
+        assert!(app.imports.choices.iter().all(|c| c.selected));
         assert!(app.project.is_none());
         let omitted = app
-            .import_choices
+            .imports
+            .choices
             .iter()
             .position(|c| c.source.channel == Some(1))
             .unwrap();
         let renamed = app
-            .import_choices
+            .imports
+            .choices
             .iter()
             .position(|c| c.source.channel == Some(2))
             .unwrap();
-        for index in 0..app.import_choices.len() {
+        for index in 0..app.imports.choices.len() {
             let _ = app.update(super::Message::ImportChannel(index, false));
         }
         let _ = app.update(super::Message::ConfirmChannels);
         assert!(app.messages[0].contains("at most eight"));
-        assert!(app.source_loading.is_none());
-        for index in 0..app.import_choices.len() {
+        assert!(app.imports.loading().is_none());
+        for index in 0..app.imports.choices.len() {
             let _ = app.update(super::Message::ImportChannel(index, true));
         }
         let _ = app.update(super::Message::ImportChannelName(renamed, "x".repeat(257)));
         let _ = app.update(super::Message::ConfirmChannels);
         assert!(app.messages[0].contains("1 to 256 bytes"));
-        assert!(app.source_loading.is_none());
+        assert!(app.imports.loading().is_none());
         let _ = app.import_settings_view(300.0);
         let _ = app.update(super::Message::ImportChannel(omitted, false));
         let _ = app.update(super::Message::ImportChannelName(renamed, "Alice".into()));
@@ -3892,30 +3721,31 @@ mod tests {
             "mixed files still need synchronization confirmation"
         );
         let saved = std::fs::read(project.path()).unwrap();
-        app.import_choices = crate::wav_channel_sources(&poly)
+        app.imports.choices = crate::wav_channel_sources(&poly)
             .unwrap()
             .into_iter()
-            .map(|source| super::ImportChoice {
+            .map(|source| crate::import_session::ImportChoice {
                 source,
                 selected: true,
             })
             .collect();
-        app.import_choices
+        app.imports
+            .choices
             .extend(
                 crate::wav_channel_sources(&poly)
                     .unwrap()
                     .into_iter()
-                    .map(|source| super::ImportChoice {
+                    .map(|source| crate::import_session::ImportChoice {
                         source,
                         selected: true,
                     }),
             );
-        for choice in &mut app.import_choices {
+        for choice in &mut app.imports.choices {
             choice.source.path = root.join("additional-poly.wav");
         }
         let _ = app.update(super::Message::ConfirmChannels);
         assert!(app.messages[0].contains("at most eight"));
-        assert!(app.source_loading.is_none());
+        assert!(app.imports.loading().is_none());
         assert_eq!(
             std::fs::read(app.project.as_ref().unwrap().path()).unwrap(),
             saved
@@ -3940,63 +3770,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "reads the owner's full 1.85 GB Zoom poly WAV"]
-    fn full_multichannel_zoom_import() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-audio/261005-T001.WAV");
-        let before = crate::project::fingerprint_cancellable(&path, None).unwrap();
-        let inputs = crate::wav_channel_sources(&path).unwrap();
-        assert_eq!(
-            inputs
-                .iter()
-                .map(crate::AudioSource::display_name)
-                .collect::<Vec<_>>(),
-            ["Tr5", "Tr6", "Tr7"]
-        );
-        let root = crate::audio_io::multichannel_tests::root();
-        let project =
-            crate::Project::create_from_sources(root.join("zoom.cleanslate"), inputs).unwrap();
-        let (sender, events) = std::sync::mpsc::channel();
-        let started = std::time::Instant::now();
-        let loaded = super::load_sources(
-            super::SourceRequest::Validate,
-            Some(project),
-            crate::AutomixParameters::default(),
-            &sender,
-        )
-        .unwrap();
-        let waveforms: Vec<_> = events
-            .try_iter()
-            .filter_map(|event| {
-                if let super::SourceEvent::Waveform(_, waveform) = event {
-                    Some(waveform)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(waveforms.len(), 3);
-        for waveform in &waveforms {
-            assert_eq!(waveform.sample_rate, 48_000);
-            assert_eq!(waveform.sample_count, 154_128_376);
-        }
-        loaded.project.require_alignment().unwrap();
-        crate::Project::open(loaded.project.path())
-            .unwrap()
-            .validate_sources()
-            .unwrap();
-        assert_eq!(
-            crate::project::fingerprint_cancellable(&path, None).unwrap(),
-            before
-        );
-        eprintln!(
-            "Zoom full import, waveforms, validation and reopen: {:.2}s",
-            started.elapsed().as_secs_f64()
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn progressive_rows_preserve_edits_order_readiness_and_retry_current_sources() {
         let root = crate::audio_io::multichannel_tests::root();
         let a = root.join("a.wav");
@@ -4006,22 +3779,23 @@ mod tests {
         write_wav(&b, &[0.0; 16]);
         write_wav(&c, &[0.0; 4800]);
         let mut app = super::CleanSlateApp::default();
-        app.begin_source_loading(super::SourceRequest::AddChannels(vec![
-            crate::AudioSource::mono(a.clone()),
-        ]));
+        reserve(&mut app, vec![crate::AudioSource::mono(a.clone())]);
         assert!(!app.import_dialog);
-        assert_eq!(app.import_jobs.len(), 1);
-        assert_eq!(app.import_jobs[0].waveforms[0].sample_count, 4800);
+        assert_eq!(app.imports.jobs().len(), 1);
+        assert_eq!(app.imports.jobs()[0].waveforms[0].sample_count, 4800);
         assert!(app.project.is_none());
         finish_import(&mut app);
         let project_path = app.project.as_ref().unwrap().path().to_owned();
         app.timeline.set_selection(Some((1, 2)));
         app.timeline.seek(1);
-        app.begin_source_loading(super::SourceRequest::AddChannels(vec![
-            crate::AudioSource::mono(b.clone()),
-            crate::AudioSource::mono(c.clone()),
-        ]));
-        assert_eq!(app.reserved_track_count(), 3);
+        reserve(
+            &mut app,
+            vec![
+                crate::AudioSource::mono(b.clone()),
+                crate::AudioSource::mono(c.clone()),
+            ],
+        );
+        assert_eq!(app.imports.reserved_track_count(app.project.as_ref()), 3);
         assert_eq!(app.timeline.selection(), Some((1, 2)));
         assert_eq!(app.timeline.playhead(), 1);
         app.project
@@ -4040,18 +3814,18 @@ mod tests {
             app.project.as_ref().unwrap().parameters().attenuation_db,
             -3.0
         );
-        assert!(app.import_jobs[1].error.is_some());
-        assert!(app.import_jobs[2].accepted);
+        assert!(app.imports.jobs()[1].error.is_some());
+        assert!(app.imports.jobs()[2].accepted);
         let saved = std::fs::read(&project_path).unwrap();
         assert_eq!(
             crate::Project::open(&project_path).unwrap().source_paths(),
             [a, c]
         );
-        let failed_id = app.import_jobs[1].id;
+        let failed_id = app.imports.jobs()[1].id;
         write_wav(&b, &[0.25; 4800]);
         let _ = app.update(super::Message::RetryImport(failed_id));
         finish_import(&mut app);
-        assert!(app.import_jobs[1].accepted);
+        assert!(app.imports.jobs()[1].accepted);
         assert_eq!(app.project.as_ref().unwrap().sources.len(), 3);
         let rows = app.import_display_rows();
         assert_eq!(
@@ -4075,23 +3849,23 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut app = super::CleanSlateApp::default();
-        app.reserve_import(inputs.clone());
-        assert_eq!(app.reserved_track_count(), 8);
-        let flag = app.import_jobs[0].cancelled.clone();
-        app.reserve_import(vec![inputs[0].clone()]);
-        assert_eq!(app.import_jobs.len(), 8);
+        reserve(&mut app, inputs.clone());
+        assert_eq!(app.imports.reserved_track_count(app.project.as_ref()), 8);
+        let flag = app.imports.jobs()[0].cancelled.clone();
+        reserve(&mut app, vec![inputs[0].clone()]);
+        assert_eq!(app.imports.jobs().len(), 8);
         assert!(app.messages[0].contains("eight-track"));
         let _ = app.update(super::Message::CancelPendingImports);
         assert!(flag.load(super::Ordering::Relaxed));
-        assert!(app.import_jobs.is_empty());
+        assert!(app.imports.jobs().is_empty());
         assert!(app.project.is_none());
-        app.reserve_import(inputs);
-        let flag = app.import_jobs[0].cancelled.clone();
+        reserve(&mut app, inputs);
+        let flag = app.imports.jobs()[0].cancelled.clone();
         app.reset_project(true);
         assert!(flag.load(super::Ordering::Relaxed));
         app.poll_sources();
         assert!(app.project.is_none());
-        assert!(app.import_jobs.is_empty());
+        assert!(app.imports.jobs().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -4104,7 +3878,7 @@ mod tests {
             crate::AudioSource::mono(path)
         });
         let mut app = super::CleanSlateApp::default();
-        app.reserve_import(inputs.to_vec());
+        reserve(&mut app, inputs.to_vec());
         let status = app.workspace_status();
         assert!(status.contains("2 pending"));
         assert!(status.contains("1 queued"));
@@ -4119,7 +3893,6 @@ mod tests {
         let source = std::env::var_os("CLEANSLATE_IMPORT_BENCHMARK").expect("set recording path");
         let source = std::path::PathBuf::from(source);
         let root = crate::audio_io::multichannel_tests::root();
-        let baseline = std::env::var_os("CLEANSLATE_IMPORT_BASELINE").is_some();
         for warm in [false, true] {
             let started = std::time::Instant::now();
             let inputs = crate::wav_channel_sources(&source).unwrap();
@@ -4127,67 +3900,41 @@ mod tests {
             let mut preview_ms = None;
             let mut ready_ms = None;
             let mut stages = vec![];
-            if baseline {
-                let (sender, receiver) = super::mpsc::channel();
-                let parameters = crate::AutomixParameters::default();
-                let worker = std::thread::spawn(move || {
-                    super::load_sources(
-                        super::SourceRequest::AddChannels(inputs),
-                        None,
-                        parameters,
-                        &sender,
-                    )
-                });
-                for event in receiver {
-                    let ms = started.elapsed().as_secs_f64() * 1000.0;
-                    match event {
-                        super::SourceEvent::Stage(stage) => stages.push((stage, ms)),
-                        super::SourceEvent::Waveform(_, _) => {
-                            preview_ms.get_or_insert(ms);
-                        }
-                        _ => {}
+            let metadata = inputs.iter().map(|s| s.metadata(None).unwrap()).collect();
+            let mut job = crate::import::Job::from_metadata(1, inputs, metadata);
+            let skeleton_ms = started.elapsed().as_secs_f64() * 1000.0;
+            stages.push(("Skeleton", skeleton_ms));
+            job.start();
+            let receiver = job.events.take().unwrap();
+            for event in receiver {
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                match event {
+                    crate::import::Event::Preview(_) => {
+                        preview_ms.get_or_insert(ms);
                     }
-                }
-                let loaded = worker.join().unwrap().unwrap();
-                ready_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-                assert_eq!(loaded.project.sources.len(), 3);
-            } else {
-                let metadata = inputs.iter().map(|s| s.metadata(None).unwrap()).collect();
-                let mut job = crate::import::Job::from_metadata(1, inputs, metadata);
-                let skeleton_ms = started.elapsed().as_secs_f64() * 1000.0;
-                stages.push(("Skeleton", skeleton_ms));
-                job.start();
-                let receiver = job.events.take().unwrap();
-                for event in receiver {
-                    let ms = started.elapsed().as_secs_f64() * 1000.0;
-                    match event {
-                        crate::import::Event::Preview(_) => {
-                            preview_ms.get_or_insert(ms);
-                        }
-                        crate::import::Event::Ready(identities, _) => {
-                            let project = crate::Project::accept_recording(
-                                None,
-                                root.join(format!("bench-{warm}.cleanslate")),
-                                identities,
-                                crate::AutomixParameters::default(),
-                            )
-                            .unwrap();
-                            assert_eq!(project.sources.len(), 3);
-                            ready_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-                        }
-                        crate::import::Event::Finished(result) => result.unwrap(),
-                        crate::import::Event::Progress(stage, _, _)
-                            if stages.last().is_none_or(|(previous, _)| *previous != stage) =>
-                        {
-                            stages.push((stage, ms));
-                        }
-                        _ => {}
+                    crate::import::Event::Ready(identities, _) => {
+                        let project = crate::Project::accept_recording(
+                            None,
+                            root.join(format!("bench-{warm}.cleanslate")),
+                            identities,
+                            crate::AutomixParameters::default(),
+                        )
+                        .unwrap();
+                        assert_eq!(project.sources.len(), 3);
+                        ready_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
                     }
+                    crate::import::Event::Finished(result) => result.unwrap(),
+                    crate::import::Event::Progress(stage, _, _)
+                        if stages.last().is_none_or(|(previous, _)| *previous != stage) =>
+                    {
+                        stages.push((stage, ms));
+                    }
+                    _ => {}
                 }
             }
             println!(
                 "IMPORT_BENCH {}",
-                serde_json::json!({"baseline":baseline,"warm":warm,"choices_ms":choices_ms,"first_preview_ms":preview_ms,"ready_ms":ready_ms,"total_ms":started.elapsed().as_secs_f64()*1000.0,"stages":stages})
+                serde_json::json!({"warm":warm,"choices_ms":choices_ms,"first_preview_ms":preview_ms,"ready_ms":ready_ms,"total_ms":started.elapsed().as_secs_f64()*1000.0,"stages":stages})
             );
         }
         std::fs::remove_dir_all(root).unwrap();
@@ -4233,12 +3980,15 @@ mod tests {
         }
     }
 
+    fn reserve(app: &mut super::CleanSlateApp, sources: Vec<crate::AudioSource>) {
+        let updates = app.imports.reserve(sources, app.project.as_ref());
+        app.apply_imports(updates);
+    }
+
     fn finish_import(app: &mut super::CleanSlateApp) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.sources_busy() {
-            if app.import_due.is_some() {
-                app.import_due = Some(std::time::Instant::now());
-            }
+        while app.imports.is_busy() {
+            app.imports.inspect_now();
             app.poll_sources();
             assert!(
                 std::time::Instant::now() < deadline,
@@ -4270,12 +4020,15 @@ mod tests {
             let _ = app.update(super::Message::FileDropped(path.clone()));
         }
         let drop_ms = started.elapsed().as_secs_f64() * 1000.0;
-        assert_eq!(app.loading_paths().len(), paths.len());
-        assert!(app.source_loading.is_none());
+        assert_eq!(
+            app.imports.loading_paths(app.project.as_ref()).len(),
+            paths.len()
+        );
+        assert!(app.imports.loading().is_none());
         let mut waveform_ms = Vec::new();
-        while app.sources_busy() {
+        while app.imports.is_busy() {
             app.poll_sources();
-            if let Some(loading) = &app.source_loading {
+            if let Some(loading) = app.imports.loading() {
                 while waveform_ms.len() < loading.waveforms.len() {
                     waveform_ms.push(started.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -4309,45 +4062,37 @@ mod tests {
         write_wav(&b, &[0.0; 16]);
         let mut app = super::CleanSlateApp::default();
         app.add_stems([a.clone()]);
-        app.import_due = Some(std::time::Instant::now());
+        app.imports.inspect_now();
         app.poll_sources();
-        assert!(app.source_loading.is_some() || app.source_inspection.is_some());
+        assert!(app.imports.is_busy() && app.imports.pending().is_empty());
         app.add_stems([a.clone(), b.clone()]);
-        assert_eq!(app.pending_imports, std::slice::from_ref(&b));
-        assert_eq!(app.loading_paths(), [a.clone(), b.clone()]);
+        assert_eq!(app.imports.pending(), std::slice::from_ref(&b));
+        assert_eq!(
+            app.imports.loading_paths(app.project.as_ref()),
+            [a.clone(), b.clone()]
+        );
         finish_import(&mut app);
         assert_eq!(app.project.as_ref().unwrap().source_paths(), [a, b]);
         assert_eq!(app.waveforms.len(), 2);
 
         // Deliver a waveform without completing validation. The window must be
         // able to draw it while retaining the previous committed session.
-        let (sender, events) = super::mpsc::channel();
-        app.source_loading = Some(super::SourceLoading {
-            paths: app.project.as_ref().unwrap().source_paths(),
-            waveforms: vec![],
-            timeline: Default::default(),
-            stage: "Loading waveforms",
-            events,
-            publish: None,
-            committing: false,
-        });
-        sender
-            .send(super::SourceEvent::Waveform(0, app.waveforms[0].clone()))
-            .unwrap();
+        let load = app.imports.stall_loading(Default::default());
+        load.waveform(0, app.waveforms[0].clone());
         app.poll_sources();
-        assert_eq!(app.source_loading.as_ref().unwrap().waveforms.len(), 1);
+        assert_eq!(app.imports.loading().unwrap().waveforms.len(), 1);
         assert_eq!(app.project.as_ref().unwrap().sources.len(), 2);
         let _ = app.workspace(false, 900.0, 960.0);
-        drop(sender);
+        drop(load);
         app.poll_sources();
-        assert!(!app.sources_busy());
+        assert!(!app.imports.is_busy());
         assert!(app.messages[0].contains("stopped unexpectedly"));
         assert_eq!(app.waveforms.len(), 2);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn prepared_import_does_not_publish_before_acceptance() {
+    fn cancelled_load_keeps_the_session_and_allows_a_later_import() {
         let root =
             std::env::temp_dir().join(format!("cleanslate-import-commit-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -4357,41 +4102,13 @@ mod tests {
         write_wav(&b, &[0.0; 16]);
         let project = crate::Project::create(root.join("prior.cleanslate"), vec![a]).unwrap();
         let saved = std::fs::read(project.path()).unwrap();
-        let (sender, _) = super::mpsc::channel();
-        let loaded = super::load_sources(
-            super::SourceRequest::AddChannels(vec![crate::AudioSource::mono(b)]),
-            Some(project.clone()),
-            project.parameters(),
-            &sender,
-        )
-        .unwrap();
-        assert_eq!(loaded.project.sources.len(), 2);
-        assert_eq!(
-            std::fs::read(project.path()).unwrap(),
-            saved,
-            "Preparing a result that Cancel may discard must not publish it"
-        );
         let mut app = super::CleanSlateApp {
             project: Some(project.clone()),
             ..Default::default()
         };
-        let (late, events) = super::mpsc::channel();
-        let (publish, accepted) = super::mpsc::channel();
-        app.source_loading = Some(super::SourceLoading {
-            paths: loaded.project.source_paths(),
-            waveforms: vec![],
-            timeline: Default::default(),
-            stage: "Ready",
-            events,
-            publish: Some(publish),
-            committing: false,
-        });
+        let load = app.imports.stall_loading(Default::default());
         let _ = app.update(super::Message::CancelChannels);
-        assert!(accepted.recv().is_err());
-        assert!(
-            late.send(super::SourceEvent::Finished(Ok(Box::new(loaded))))
-                .is_err()
-        );
+        assert!(!load.publication_allowed());
         app.poll_sources();
         assert_eq!(app.project.as_ref().unwrap().sources.len(), 1);
         assert_eq!(
@@ -4425,27 +4142,13 @@ mod tests {
             project: Some(project.clone()),
             ..Default::default()
         };
-        let (sender, events) = super::mpsc::channel();
-        let (publish, accepted) = super::mpsc::channel();
-        app.source_loading = Some(super::SourceLoading {
-            paths: vec![],
-            waveforms: vec![],
-            timeline: Default::default(),
-            stage: "Ready",
-            events,
-            publish: Some(publish),
-            committing: false,
-        });
-        sender.send(super::SourceEvent::Prepared).unwrap();
+        let load = app.imports.stall_loading(Default::default());
+        load.prepared();
         app.poll_sources();
-        accepted.try_recv().unwrap();
+        assert!(load.publication_allowed());
         let _ = app.update(super::Message::CancelChannels);
-        assert!(app.source_loading.as_ref().unwrap().committing);
-        sender
-            .send(super::SourceEvent::Finished(Err(
-                "Project save failed: access denied".into(),
-            )))
-            .unwrap();
+        assert!(app.imports.loading().unwrap().committing);
+        load.fail("Project save failed: access denied");
         app.poll_sources();
         assert_eq!(
             app.project.as_ref().unwrap().source_paths(),
@@ -4458,7 +4161,7 @@ mod tests {
         let _ = app.update(super::Message::CancelChannels);
         assert!(!app.import_dialog);
         assert_eq!(app.project.as_ref().unwrap().sources.len(), 1);
-        app.audition_preparation.cancel();
+        app.audition.stop();
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -4478,10 +4181,9 @@ mod tests {
             iced::keyboard::Modifiers::empty(),
         ));
         assert!(
-            !app.sources_busy(),
+            !app.imports.is_busy(),
             "Escape cancels queued import as well as channel choices"
         );
-        assert!(app.import_due.is_none());
     }
 
     #[test]
@@ -4594,8 +4296,7 @@ mod tests {
                 app.project.as_ref().unwrap().gain_constraints(),
                 constraints
             );
-            assert!(!app.reference_analyze_requested);
-            assert!(app.preview_processing.is_none());
+            assert!(app.analysis.running().is_none());
         }
         let reopened = crate::Project::open(app.project.as_ref().unwrap().path()).unwrap();
         assert_eq!(reopened.parameters().minimum_gap_ms, 768.0);
@@ -4739,7 +4440,7 @@ mod tests {
             iced::keyboard::Key::Character("3".into()),
             iced::keyboard::Modifiers::default(),
         ));
-        assert_eq!(app.audition_mode, super::AuditionMode::Original);
+        assert_eq!(app.audition.mode, super::AuditionMode::Original);
         let _ = app.update(Message::SoundTab(false));
         assert_eq!(app.preview_parameters.open_ms, 123.25);
         let _ = app.update(Message::Mute);
@@ -4753,7 +4454,7 @@ mod tests {
         let _ = app.update(Message::SoundModifiers(iced::keyboard::Modifiers::CTRL));
         let _ = app.update(Message::EditSound(SoundParameter::Open));
         assert_eq!(app.preview_parameters.open_ms, 50.0);
-        assert!(!app.reference_analyze_requested && app.preview_processing.is_none());
+        assert!(app.analysis.running().is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -4817,8 +4518,8 @@ mod tests {
             }]
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.preview_processing.is_some() || app.preview_pending.is_some() {
-            app.poll_processing();
+        while app.analysis.is_busy() {
+            app.poll_analysis();
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -4852,17 +4553,16 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
-        app.refresh_export_readiness();
         assert!(!app.export_ready());
         let delivery = directory.join("delivery");
-        app.export_to(delivery.clone());
+        app.deliver((delivery.clone(), crate::ExportSettings::default()));
         assert!(!delivery.exists());
         assert!(!delivery.join("report.json").exists());
         assert!(app.messages[0].starts_with("Prepare WAV files"));
         let _ = app.update(super::Message::Attenuation(-12.0));
         assert!(!app.export_ready());
         let blocked = directory.join("during-drag");
-        app.export_to(blocked.clone());
+        app.deliver((blocked.clone(), crate::ExportSettings::default()));
         assert!(!blocked.exists());
         assert!(matches!(
             app.project.as_ref().unwrap().render(),
@@ -4870,7 +4570,6 @@ mod tests {
         ));
         app.preview_parameters = app.project.as_ref().unwrap().parameters();
         std::fs::remove_file(rendered).unwrap();
-        app.refresh_export_readiness();
         assert!(!app.export_ready());
         std::fs::remove_file(source).unwrap();
         app.preview_parameters.attenuation_db = -12.0;
@@ -5279,15 +4978,11 @@ mod update_close_tests {
     #[test]
     fn close_waits_for_export_acknowledgment_and_updater_completion() {
         let mut app = CleanSlateApp::default();
-        let (_sender, result) = mpsc::channel();
-        app.exporting = Some(ExportProcessing {
-            cancelled: Arc::new(AtomicBool::new(false)),
-            result,
-        });
+        app.export.stall();
         assert!(app.close_workers_busy());
         let _ = app.update(Message::RequestClose(false));
-        assert!(app.exporting.is_some());
-        app.exporting = None;
+        assert!(app.export.is_saving());
+        app.export.abandon();
         app.update_dialog = Some(UpdateDialog {
             busy: true,
             ..UpdateDialog::default()
@@ -5340,7 +5035,7 @@ fn menu_action(index: usize) -> Message {
     if index == 6 {
         return Message::InvokeAction(Command::Support);
     }
-    crate::button_action::message(legacy_menu_action(index))
+    crate::gui_controls::message(legacy_menu_action(index))
 }
 
 fn version_info(version: &str, build: Option<&str>, os: &str, arch: &str) -> String {
@@ -5430,14 +5125,6 @@ fn open_app_link(link: AppLink) -> Result<(), String> {
     }
 }
 
-struct ReferenceAudition {
-    mode: AuditionMode,
-    solo: u64,
-    range: TimeRange,
-    source_generation: u64,
-    paused: bool,
-}
-
 pub struct CleanSlateApp {
     preset_dialog: Option<presets::PresetDialog>,
     update_dialog: Option<UpdateDialog>,
@@ -5466,35 +5153,13 @@ pub struct CleanSlateApp {
     sound_typing: bool,
     sound_menu: Option<SoundParameter>,
     sound_modifiers: keyboard::Modifiers,
-    reference_audition: Option<ReferenceAudition>,
     project: Option<Project>,
-    pending_imports: Vec<PathBuf>,
-    source_inspection: Option<SourceInspection>,
-    import_choices: Vec<ImportChoice>,
+    imports: ImportSession,
     import_dialog: bool,
     track_name_draft: Option<(usize, String)>,
-    import_due: Option<Instant>,
-    source_loading: Option<SourceLoading>,
-    import_jobs: Vec<crate::import::Job>,
-    next_import_id: u64,
-    import_metadata: Vec<(crate::AudioSource, crate::SourceMetadata)>,
-    import_metadata_failed: Vec<PathBuf>,
     messages: Vec<String>,
-    processing: Option<Processing>,
-    exporting: Option<ExportProcessing>,
-    export_dialog: Option<ExportDialog>,
-    pending_export: Option<(PathBuf, crate::ExportSettings)>,
-    render_generation: Arc<crate::RenderGeneration>,
-    review: Option<ReviewWorkspace>,
-    audition: Option<LiveAudition>,
-    idle_audition: Option<LiveAudition>,
-    audition_output: Option<std::rc::Rc<crate::audition::AuditionOutput>>,
-    audition_requested_at: Option<Instant>,
-    audition_preparation: AuditionPreparation,
-    audition_ready: bool,
-    audition_range: Option<(TimePosition, TimePosition)>,
-    audition_mode: AuditionMode,
-    monitor_db: f32,
+    export: ExportSession,
+    audition: AuditionSession,
     selecting_range: bool,
     calibrating: bool,
     calibration_timing: bool,
@@ -5507,37 +5172,22 @@ pub struct CleanSlateApp {
     example_draft: Option<TimeRange>,
     gain_menu: Option<(usize, u64, iced::Point)>,
     setup_details: bool,
-    analysis_details: Option<[(&'static str, f64); 6]>,
     analysis_details_open: bool,
-    reference_stale: bool,
-    reference_analyze_requested: bool,
     waveforms: Vec<WaveformCache>,
     timeline: TimelineViewport,
     playback_scroll: PlaybackScroll,
     meters_at_playhead: bool,
-    waveform_display: waveform::WaveformDisplay,
-    solo_tracks: u64,
+    waveform_display: timeline_canvas::WaveformDisplay,
     drawing_revision: u64,
     window_minimized: bool,
     window_visibility_generation: u64,
     preview_parameters: AutomixParameters,
-    preview: Option<AnalysisPreview>,
-    preview_sources: Vec<waveform::SourceStamp>,
-    supervised_worker: crate::EditorAnalysisWorker,
-    supervised_result: Option<Arc<crate::EditorAnalysisResult>>,
-    effective_cache: crate::EffectiveEnvelopeCache,
-    effective_result: Option<Arc<crate::EffectiveEnvelopes>>,
+    analysis: AnalysisSession,
     gain_tool: bool,
     gain_drag: Option<crate::GainPointDrag>,
     gain_constraints: crate::GainConstraints,
     selected_gain_point: Option<(usize, u64, usize)>,
     replace_gain_constraints: bool,
-    preview_processing: Option<PreviewProcessing>,
-    preview_pending: Option<Instant>,
-    preview_generation: u64,
-    source_generation: u64,
-    preview_error: Option<String>,
-    export_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5608,11 +5258,8 @@ impl Default for CleanSlateApp {
             preferences_path: None,
             appearance_error: None,
             settings_selected: 0,
-            reference_audition: None,
             project: None,
-            pending_imports: vec![],
-            source_inspection: None,
-            import_choices: vec![],
+            imports: ImportSession::default(),
             import_dialog: false,
             help_open: false,
             menu_open: false,
@@ -5632,28 +5279,9 @@ impl Default for CleanSlateApp {
             sound_typing: false,
             sound_menu: None,
             sound_modifiers: keyboard::Modifiers::default(),
-            import_due: None,
-            source_loading: None,
-            import_jobs: vec![],
-            next_import_id: 0,
-            import_metadata: vec![],
-            import_metadata_failed: vec![],
             messages: vec![],
-            processing: None,
-            exporting: None,
-            render_generation: Arc::new(crate::RenderGeneration::default()),
-            export_dialog: None,
-            pending_export: None,
-            review: None,
-            audition: None,
-            idle_audition: None,
-            audition_output: None,
-            audition_requested_at: None,
-            audition_preparation: AuditionPreparation::default(),
-            audition_ready: false,
-            audition_range: None,
-            audition_mode: AuditionMode::Original,
-            monitor_db: -6.0,
+            export: ExportSession::default(),
+            audition: AuditionSession::default(),
             selecting_range: false,
             calibrating: false,
             calibration_timing: false,
@@ -5666,26 +5294,17 @@ impl Default for CleanSlateApp {
             example_draft: None,
             gain_menu: None,
             setup_details: false,
-            analysis_details: None,
             analysis_details_open: false,
-            reference_stale: false,
-            reference_analyze_requested: false,
             waveforms: vec![],
             timeline: TimelineViewport::default(),
             playback_scroll: PlaybackScroll::Page,
             meters_at_playhead: true,
-            waveform_display: waveform::WaveformDisplay::Both,
-            solo_tracks: 0,
+            waveform_display: timeline_canvas::WaveformDisplay::Both,
             drawing_revision: 0,
             window_minimized: false,
             window_visibility_generation: 0,
             preview_parameters: AutomixParameters::default(),
-            preview: None,
-            preview_sources: vec![],
-            supervised_worker: crate::EditorAnalysisWorker::default(),
-            supervised_result: None,
-            effective_cache: crate::EffectiveEnvelopeCache::default(),
-            effective_result: None,
+            analysis: AnalysisSession::default(),
             gain_tool: false,
             gain_drag: None,
             gain_constraints: crate::GainConstraints {
@@ -5694,268 +5313,11 @@ impl Default for CleanSlateApp {
             },
             selected_gain_point: None,
             replace_gain_constraints: false,
-            preview_processing: None,
-            preview_pending: None,
-            preview_generation: 0,
-            source_generation: 0,
-            preview_error: None,
-            export_error: None,
         }
     }
 }
 
-enum SourceRequest {
-    AddChannels(Vec<crate::AudioSource>),
-    Open(PathBuf),
-    Relink(usize, PathBuf),
-    Validate,
-}
-
-struct ImportChoice {
-    source: crate::AudioSource,
-    selected: bool,
-}
-
-type InspectedSource = (crate::AudioSource, Option<crate::SourceMetadata>);
 type ImportDisplayRow = (Option<usize>, Option<(usize, usize)>);
-
-struct SourceInspection {
-    paths: Vec<PathBuf>,
-    result: Receiver<Result<Vec<InspectedSource>, String>>,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Drop for SourceInspection {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
-
-struct LoadedSession {
-    project: Project,
-    warnings: Vec<String>,
-    review: Option<ReviewWorkspace>,
-    export_error: Option<String>,
-}
-
-enum SourceEvent {
-    Paths(Vec<PathBuf>),
-    Waveform(usize, WaveformCache),
-    Stage(&'static str),
-    Prepared,
-    Finished(Result<Box<LoadedSession>, String>),
-}
-
-struct SourceLoading {
-    paths: Vec<PathBuf>,
-    waveforms: Vec<WaveformCache>,
-    timeline: TimelineViewport,
-    stage: &'static str,
-    events: Receiver<SourceEvent>,
-    publish: Option<mpsc::Sender<()>>,
-    committing: bool,
-}
-
-// All source reads, validation, hashing, cache persistence and saved-review reads
-// belong to this worker. The window only receives display data and a finished session.
-fn load_sources(
-    request: SourceRequest,
-    project: Option<Project>,
-    parameters: AutomixParameters,
-    sender: &mpsc::Sender<SourceEvent>,
-) -> Result<LoadedSession, String> {
-    let mut project = project;
-    let opening = matches!(request, SourceRequest::Open(_));
-    if !opening && let Some(project) = &mut project {
-        project.defer_save();
-    }
-    let partial_relink = if let SourceRequest::Relink(index, path) = &request {
-        // A replacement can be checked independently while other missing or
-        // changed sources still await the user's relink decisions.
-        let mut source = project
-            .as_ref()
-            .and_then(|p| p.sources.get(*index))
-            .ok_or("Unknown source track")?
-            .audio_source();
-        source.path = path.clone();
-        crate::validate_audio_sources(&[source])
-            .map_err(|error| format!("Import blocked: {error}"))?;
-        project.as_ref().is_some_and(|project| {
-            project
-                .sources
-                .iter()
-                .enumerate()
-                .any(|(other, source)| other != *index && !source.available)
-        })
-    } else {
-        false
-    };
-    let mut local_project_notice = None;
-    if let SourceRequest::Open(path) = &request {
-        let mut opened = Project::open(path).map_err(|error| error.to_string())?;
-        if opened
-            .localize_for_editing()
-            .map_err(|error| error.to_string())?
-        {
-            local_project_notice = Some(format!(
-                "Working project saved locally at {}. Original media and project were left untouched.",
-                opened.path().display()
-            ));
-        }
-        project = Some(opened);
-    }
-    let mut inputs = project
-        .as_ref()
-        .map_or_else(Vec::new, Project::audio_sources);
-    match &request {
-        SourceRequest::AddChannels(additions) => inputs.extend(additions.iter().cloned()),
-        SourceRequest::Relink(index, path) => {
-            inputs
-                .get_mut(*index)
-                .ok_or("Source track is not in this session.")?
-                .path = path.clone();
-        }
-        _ => {}
-    }
-    let paths: Vec<_> = inputs.iter().map(|s| s.path.clone()).collect();
-    let _ = sender.send(SourceEvent::Paths(paths.clone()));
-    if paths.is_empty() {
-        return Err("No source tracks were selected.".into());
-    }
-    if inputs.len() > 8 {
-        return Err("Import blocked: session requires one to eight speaker tracks.".into());
-    }
-    let project_path = project
-        .as_ref()
-        .map_or_else(crate::storage::new_project, |project| {
-            Ok(project.path().to_owned())
-        })
-        .map_err(|error| error.to_string())?;
-    let _ = sender.send(SourceEvent::Stage("Loading waveforms"));
-    let waveform_result = waveform::load_source_waveforms(&inputs, |index, waveform| {
-        let _ = sender.send(SourceEvent::Waveform(index, waveform.clone()));
-    });
-    let mut warnings: Vec<_> = local_project_notice.into_iter().collect();
-    // A saved session with missing sources must still open so it can be relinked.
-    if opening || partial_relink {
-        if let Err(error) = waveform_result {
-            warnings.push(format!("Waveforms unavailable: {error}"));
-        }
-    } else {
-        waveform_result.map_err(|error| format!("Import blocked: {error}"))?;
-        let _ = sender.send(SourceEvent::Stage("Validating audio"));
-        warnings = crate::validate_audio_sources(&inputs)
-            .map_err(|error| format!("Import blocked: {error}"))?
-            .warnings;
-    }
-    let _ = sender.send(SourceEvent::Stage("Saving source identities"));
-    match request {
-        SourceRequest::AddChannels(additions) => {
-            if let Some(project) = &mut project {
-                project
-                    .add_audio_sources(additions)
-                    .map_err(|error| error.to_string())?;
-            } else {
-                let mut created = Project::prepare_from_sources(project_path, additions)
-                    .map_err(|error| error.to_string())?;
-                created
-                    .set_parameters(parameters)
-                    .map_err(|error| error.to_string())?;
-                created
-                    .mark_validated()
-                    .map_err(|error| error.to_string())?;
-                project = Some(created);
-            }
-        }
-        SourceRequest::Relink(index, path) => {
-            let project = project.as_mut().ok_or("No session to relink.")?;
-            project
-                .relink(index, path)
-                .map_err(|error| error.to_string())?;
-            if !partial_relink {
-                project
-                    .mark_validated()
-                    .map_err(|error| error.to_string())?;
-            } else {
-                warnings.push("Replacement saved. Relink the remaining unavailable sources to complete validation.".into());
-            }
-        }
-        SourceRequest::Validate => project
-            .as_mut()
-            .ok_or("No session to validate.")?
-            .mark_validated()
-            .map_err(|error| error.to_string())?,
-        SourceRequest::Open(_) => {}
-    }
-    let project = project.ok_or("No session was loaded.")?;
-    let review = if opening {
-        project
-            .review_identity()
-            .and_then(|identity| ReviewWorkspace::open(identity, &paths).ok())
-    } else {
-        None
-    };
-    let export_error = if matches!(project.render(), RenderState::Current { .. }) {
-        validate_export(&project)
-            .err()
-            .map(|error| error.to_string())
-    } else {
-        None
-    };
-    Ok(LoadedSession {
-        project,
-        warnings,
-        review,
-        export_error,
-    })
-}
-
-struct Processing {
-    cancelled: Arc<AtomicBool>,
-    progress: Arc<AtomicU8>,
-    result: Receiver<Result<crate::PublishedSupervisedRender, String>>,
-    snapshot: crate::SupervisedRenderSnapshot,
-    generation: u64,
-}
-impl Drop for Processing {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
-struct ExportProcessing {
-    cancelled: Arc<AtomicBool>,
-    result: Receiver<Result<PathBuf, String>>,
-}
-
-struct ExportDialog {
-    settings: crate::ExportSettings,
-    destination: Option<PathBuf>,
-}
-impl Drop for ExportProcessing {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
-
-struct PreviewProcessing {
-    started_at: Instant,
-    feedback: Arc<Mutex<String>>,
-    cancelled: Arc<AtomicBool>,
-    generation: u64,
-    source_generation: u64,
-    sources: Vec<waveform::SourceStamp>,
-    snapshot: crate::EditorAnalysisIdentity,
-    result: Receiver<(
-        Result<Arc<crate::EditorAnalysisResult>, String>,
-        crate::EditorAnalysisWorker,
-    )>,
-}
-
-impl Drop for PreviewProcessing {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-}
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -6016,8 +5378,6 @@ enum Message {
     FileDropped(PathBuf),
     Relink(usize),
     Validate,
-    #[cfg(test)]
-    Process,
     Cancel,
     Tick,
     PlaybackFrame,
@@ -6026,13 +5386,11 @@ enum Message {
     LockPlayhead,
     CenterPlayhead,
     ToggleMeterPlacement,
-    WaveformDisplay(waveform::WaveformDisplay),
+    WaveformDisplay(timeline_canvas::WaveformDisplay),
     SoloTrack(usize),
     SetupDetails(bool),
     AnalysisDetails(bool),
     ToggleCatchUp,
-    #[cfg(test)]
-    SpeechSensitivity(f32),
     Attenuation(f32),
     EditSound(SoundParameter),
     SoundText(String),
@@ -6045,8 +5403,6 @@ enum Message {
     SoundMenu(SoundParameter),
     ResetSound(SoundParameter),
     Mute,
-    #[cfg(test)]
-    SpeechPadding(f32),
     OpenTime(f32),
     CloseTime(f32),
     MinimumGap(f32),
@@ -6059,15 +5415,7 @@ enum Message {
     Previous,
     MonitorGain(f32),
     KeyPressed(keyboard::Key, keyboard::Modifiers),
-    #[cfg(test)]
-    OwnershipMode(bool),
-    #[cfg(test)]
-    CalibrationMode(bool),
     CalibrationTiming(bool),
-    #[cfg(test)]
-    SaveCalibration(CalibrationKind, usize),
-    #[cfg(test)]
-    RemoveCalibration(usize),
     ReferenceSpeaker(SpeakerId, bool),
     SaveReference(bool),
     RemoveReference(u64),
@@ -6084,8 +5432,6 @@ enum Message {
     DeleteGain,
     InsertGainPoint,
     RebindSource(usize),
-    #[cfg(test)]
-    SelectSupervisedWarning(usize),
     SaveProject,
     PresetSelected(String),
     PresetName(String),
@@ -6104,7 +5450,7 @@ macro_rules! legacy_buttons {
     ($($variant:ident $(($($arg:ident: $ty:ty),*))? => $reason:literal),* $(,)?) => {
         #[derive(Clone)]
         enum LegacyButton { $($variant $(($($ty),*))?),* }
-        impl crate::button_action::ButtonAction<Message> for LegacyButton {
+        impl crate::gui_controls::ButtonAction<Message> for LegacyButton {
             fn into_message(self) -> Message {
                 match self { $(Self::$variant $(($($arg),*))? => {
                     let _reason = $reason;
@@ -6177,11 +5523,11 @@ legacy_buttons! {
     UndoGain => "UndoGain: Legacy command pending migration; existing availability and keyboard binding retained.",
     UndoReferences => "UndoReferences: Legacy command pending migration; existing availability and keyboard binding retained.",
     Validate => "Validate: Legacy command pending migration; existing availability and keyboard binding retained.",
-    WaveformDisplay(a: waveform::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
+    WaveformDisplay(a: timeline_canvas::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
 }
 
 struct RegisteredButton(Command);
-impl crate::button_action::ButtonAction<Message> for RegisteredButton {
+impl crate::gui_controls::ButtonAction<Message> for RegisteredButton {
     fn into_message(self) -> Message {
         Message::InvokeAction(self.0)
     }
@@ -6511,25 +5857,8 @@ impl CleanSlateApp {
         self.calibration_selection = None;
         self.calibration_error = None;
         self.reference_speakers.clear();
-        self.reference_stale = self.project.as_ref().is_some_and(|project| {
-            !project.reference_labels().is_empty()
-                || matches!(project.result(), crate::ResultState::Stale { .. })
-        });
-        self.reference_analyze_requested = false;
-        self.audition_preparation.cancel();
-        self.audition_ready = false;
-        self.audition_range = None;
-        if let Some(audition) = self.audition.take() {
-            audition.stop();
-        }
-        self.idle_audition = None;
-        self.audition_output = None;
-        self.audition_requested_at = None;
-        self.preview = None;
-        self.preview_sources.clear();
-        self.supervised_result = None;
-        self.effective_result = None;
-        self.effective_cache = crate::EffectiveEnvelopeCache::default();
+        self.analysis.reset(self.project.as_ref());
+        self.audition.reset();
         self.gain_drag = None;
         self.gain_constraints = self.project.as_ref().map_or(
             crate::GainConstraints {
@@ -6538,590 +5867,106 @@ impl CleanSlateApp {
             },
             Project::gain_constraints,
         );
-        self.source_generation += 1;
-        self.preview_generation += 1;
-        self.preview_pending = None;
-        if let Some(processing) = &self.preview_processing {
-            processing.cancelled.store(true, Ordering::Relaxed);
-        }
         if let Some(cache) = waveforms.first() {
             self.timeline.set_total_samples(cache.duration());
         }
         self.waveforms = waveforms;
         if let Some(project) = &self.project {
             match crate::original_envelopes(project) {
-                Ok(_) => self
-                    .audition_preparation
-                    .request_sources(project.audio_sources()),
+                Ok(_) => self.audition.prepare(project),
                 Err(error) => self.messages.push(format!("Playback unavailable: {error}")),
             }
         }
     }
 
     fn add_stems(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
-        if self.processing.is_some() {
+        if self.export.is_rendering() {
             self.messages =
                 vec!["Wait for WAV preparation to finish before importing tracks.".into()];
-            return;
-        }
-        let existing = self.loading_paths();
-        let mut additions: Vec<_> = paths
-            .into_iter()
-            .filter(|path| {
-                path.extension().is_some_and(|ext| {
-                    [
-                        "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
-                    ]
-                    .iter()
-                    .any(|format| ext.eq_ignore_ascii_case(format))
-                })
-            })
-            .filter(|path| {
-                !existing.iter().any(|old| {
-                    old.to_string_lossy()
-                        .eq_ignore_ascii_case(&path.to_string_lossy())
-                }) || self.project.as_ref().is_some_and(|p| {
-                    p.sources.iter().any(|s| {
-                        s.channel.is_some()
-                            && s.path
-                                .to_string_lossy()
-                                .eq_ignore_ascii_case(&path.to_string_lossy())
-                    })
-                })
-            })
-            .collect();
-        additions.sort_by_key(|path| path.to_string_lossy().to_lowercase());
-        additions.dedup_by(|a, b| {
-            a.to_string_lossy()
-                .eq_ignore_ascii_case(&b.to_string_lossy())
-        });
-        if additions.is_empty() {
+        } else if self.imports.queue(paths, self.project.as_ref()) {
+            self.import_dialog = true;
+            self.messages.clear();
+        } else {
             self.messages = vec!["No new supported audio tracks were selected".into()];
-            return;
         }
-
-        self.pending_imports.extend(additions);
-        self.import_dialog = true;
-        self.pending_imports
-            .sort_by_key(|path| path.to_string_lossy().to_lowercase());
-        // A desktop multi-file drop arrives as separate events. Collect the burst
-        // before starting one source pass, without delaying placeholder rows.
-        self.import_due = Some(Instant::now() + Duration::from_millis(150));
-        self.messages.clear();
     }
 
-    fn reserved_track_count(&self) -> usize {
-        self.project.as_ref().map_or(0, |p| p.sources.len())
-            + self
-                .import_jobs
-                .iter()
-                .filter(|j| !j.accepted)
-                .map(|j| j.sources.len())
-                .sum::<usize>()
-    }
-
-    fn reserve_import(&mut self, additions: Vec<crate::AudioSource>) {
-        if self.reserved_track_count() + additions.len() > 8 || additions.is_empty() {
-            self.messages = vec!["Import blocked: accepted and pending tracks together must fit the eight-track limit.".into()];
-            return;
-        }
-        if additions.iter().any(|s| {
-            self.import_jobs.iter().any(|j| {
-                j.sources
-                    .iter()
-                    .any(|old| old.path == s.path && old.channel == s.channel)
-            })
-        }) {
-            self.messages = vec!["These channels are already accepted or reserved. Retry or remove their existing rows.".into()];
-            return;
-        }
-        let mut recordings: Vec<Vec<crate::AudioSource>> = vec![];
-        for source in additions {
-            if let Some(recording) = recordings.iter_mut().find(|r| r[0].path == source.path) {
-                recording.push(source);
-            } else {
-                recordings.push(vec![source]);
-            }
-        }
-        for recording in recordings {
-            self.next_import_id += 1;
-            let metadata = recording.iter().map(|s| {
-                if self.import_metadata_failed.contains(&s.path) { return Err(crate::RenderBlocker("Source metadata could not be read. Check the file, then Retry or Remove.".into())); }
-                self.import_metadata.iter().rev().find(|(source, _)| source.path == s.path && source.channel == s.channel)
-                .map(|(_, metadata)| *metadata).map_or_else(|| s.metadata(None), Ok)
-            }).collect::<Result<Vec<_>, _>>();
-            match metadata.map(|metadata| {
-                crate::import::Job::from_metadata(self.next_import_id, recording.clone(), metadata)
-            }) {
-                Ok(job) => {
-                    if let Some(waveform) = job.waveforms.first() {
-                        if self.project.is_none() && self.import_jobs.is_empty() {
-                            self.timeline.set_total_samples(waveform.duration());
-                        } else {
-                            self.timeline.extend_total_samples(waveform.duration());
-                        }
-                    }
-                    self.import_jobs.push(job);
+    fn apply_imports(&mut self, updates: Vec<ImportUpdate>) {
+        for update in updates {
+            match update {
+                ImportUpdate::Error(error) => self.messages = vec![error],
+                ImportUpdate::Notice(notice) => self.messages.push(notice),
+                ImportUpdate::Redraw => {
+                    self.drawing_revision = self.drawing_revision.wrapping_add(1);
                 }
-                Err(error) => self.import_jobs.push(crate::import::Job::failed(
-                    self.next_import_id,
-                    recording,
-                    error.to_string(),
-                )),
+                ImportUpdate::Extent { duration, first } => {
+                    if first {
+                        self.timeline.set_total_samples(duration);
+                    } else {
+                        self.timeline.extend_total_samples(duration);
+                    }
+                }
+                ImportUpdate::CloseDialog => self.import_dialog = false,
+                ImportUpdate::SourcesAccepted(waveforms) => self.sources_accepted(waveforms),
+                ImportUpdate::SessionLoaded { session, waveforms } => {
+                    self.import_dialog = self.imports.has_pending_files();
+                    self.preview_parameters = session.project.parameters();
+                    self.project = Some(session.project);
+                    self.audition.solo = 0;
+                    self.messages = session.warnings;
+                    self.install_waveforms(waveforms);
+                    self.export.error = session.export_error;
+                }
+                ImportUpdate::Settled => self.start_preview(),
             }
         }
-        self.import_dialog = false;
-        self.start_next_import();
     }
 
-    fn start_next_import(&mut self) {
-        if self.import_jobs.iter().any(|job| job.events.is_some()) {
-            return;
-        }
-        if let Some(job) = self
-            .import_jobs
-            .iter_mut()
-            .find(|job| !job.accepted && job.error.is_none())
+    fn sources_accepted(&mut self, waveforms: Vec<WaveformCache>) {
+        let Some(project) = &self.project else { return };
+        self.waveforms.extend(waveforms);
+        self.analysis.sources_added();
+        self.gain_constraints = project.gain_constraints();
+        if self
+            .audition
+            .sources_added(project, self.analysis.source_generation())
         {
-            job.start();
+            self.messages.push(
+                "New recording is ready. It joins the mix the next time playback starts.".into(),
+            );
         }
+        self.export.invalidate();
     }
 
     fn cancel_pending_imports(&mut self) {
-        self.import_jobs.retain(|job| job.accepted);
-        for job in &mut self.import_jobs {
-            job.cancelled.store(true, Ordering::Relaxed);
-            job.events = None;
-            job.status = "Ready".into();
-        }
-        self.pending_imports.clear();
-        self.source_inspection = None;
-        self.import_due = None;
-        self.import_choices.clear();
+        self.imports.cancel_queue();
         self.import_dialog = false;
     }
 
-    fn poll_import_jobs(&mut self) {
-        // Bounded event work keeps navigation responsive even when a worker is faster than drawing.
-        for _ in 0..4 {
-            let Some(index) = self.import_jobs.iter().position(|job| job.events.is_some()) else {
-                break;
-            };
-            let event = self.import_jobs[index].events.as_ref().unwrap().try_recv();
-            if matches!(
-                &event,
-                Ok(crate::import::Event::Metadata(_)
-                    | crate::import::Event::Preview(_)
-                    | crate::import::Event::Ready(_, _))
-            ) {
-                self.drawing_revision = self.drawing_revision.wrapping_add(1);
-            }
-            match event {
-                Ok(crate::import::Event::Metadata(waveforms)) => {
-                    if let Some(waveform) = waveforms.first() {
-                        self.timeline.extend_total_samples(waveform.duration());
-                    }
-                    self.import_jobs[index].waveforms = waveforms;
-                }
-                Ok(crate::import::Event::Preview(waveforms)) => {
-                    self.import_jobs[index].waveforms = waveforms;
-                    self.import_jobs[index].status = "Coarse preview · not yet validated".into();
-                }
-                Ok(crate::import::Event::Progress(stage, done, total)) => {
-                    self.import_jobs[index].status = if total == 0 {
-                        stage.into()
-                    } else {
-                        format!("{stage} · {:.0}%", 100.0 * done as f64 / total as f64)
-                    };
-                }
-                Ok(crate::import::Event::Ready(identities, waveforms)) => {
-                    let path = self
-                        .project
-                        .as_ref()
-                        .map_or_else(crate::storage::new_project, |p| Ok(p.path().to_owned()));
-                    self.import_jobs[index].status = "Finishing · atomic project save".into();
-                    let first = self.project.as_ref().map_or(0, |p| p.sources.len());
-                    match path.and_then(|path| {
-                        Project::accept_recording(
-                            self.project.as_ref(),
-                            path,
-                            identities,
-                            self.preview_parameters,
-                        )
-                    }) {
-                        Ok(project) => {
-                            self.import_jobs[index].track_ids = project.sources[first..]
-                                .iter()
-                                .map(|s| s.track_id)
-                                .collect();
-                            self.project = Some(project);
-                            self.waveforms.extend(waveforms.clone());
-                            self.import_jobs[index].waveforms = waveforms;
-                            self.import_jobs[index].accepted = true;
-                            self.import_jobs[index].status = "Ready · saving waveform cache".into();
-                            self.source_generation += 1;
-                            if let Some(snapshot) = &mut self.reference_audition {
-                                snapshot.source_generation = self.source_generation;
-                            }
-                            self.preview_generation += 1;
-                            if let Some(processing) = self.preview_processing.take() {
-                                processing.cancelled.store(true, Ordering::Relaxed);
-                            }
-                            self.preview_pending = None;
-                            self.preview = None;
-                            self.supervised_result = None;
-                            self.effective_result = None;
-                            self.reference_stale = true;
-                            self.gain_constraints =
-                                self.project.as_ref().unwrap().gain_constraints();
-                            self.audition_preparation.invalidate();
-                            self.audition_ready = false;
-                            if self.audition.is_none() {
-                                self.audition_preparation.request_sources(
-                                    self.project.as_ref().unwrap().audio_sources(),
-                                );
-                            } else {
-                                self.messages.push("New recording is ready. It joins the mix the next time playback starts.".into());
-                            }
-                            self.render_generation.invalidate();
-                        }
-                        Err(error) => {
-                            self.import_jobs[index].error = Some(error.to_string());
-                            self.messages.push(format!("Import blocked: {error}"));
-                            self.import_jobs[index].status = "Failed · Retry or Remove".into();
-                            self.import_jobs[index]
-                                .cancelled
-                                .store(true, Ordering::Relaxed);
-                            self.import_jobs[index].events = None;
-                        }
-                    }
-                }
-                Ok(crate::import::Event::Finished(result)) => {
-                    let job = &mut self.import_jobs[index];
-                    job.events = None;
-                    if job.accepted {
-                        job.status = "Ready".into();
-                    } else {
-                        job.error =
-                            Some(result.err().unwrap_or_else(|| {
-                                "Import finished without validated audio".into()
-                            }));
-                        job.status = "Failed · Retry or Remove".into();
-                        self.messages
-                            .push(format!("Import blocked: {}", job.error.as_deref().unwrap()));
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    let job = &mut self.import_jobs[index];
-                    job.events = None;
-                    if !job.accepted {
-                        job.error = Some("Import worker stopped unexpectedly; Retry.".into());
-                    }
-                }
-            }
-        }
-        self.start_next_import();
-    }
-
-    fn sources_busy(&self) -> bool {
-        self.source_loading.is_some()
-            || self
-                .import_jobs
-                .iter()
-                .any(|job| job.events.is_some() || (!job.accepted && job.error.is_none()))
-            || self.source_inspection.is_some()
-            || !self.pending_imports.is_empty()
-            || !self.import_choices.is_empty()
-    }
-
-    fn loading_paths(&self) -> Vec<PathBuf> {
-        if let Some(inspection) = &self.source_inspection {
-            let mut paths = inspection.paths.clone();
-            paths.extend(self.pending_imports.iter().cloned());
-            return paths;
-        }
-        let mut paths = self.source_loading.as_ref().map_or_else(
-            || {
-                self.project
-                    .as_ref()
-                    .map_or_else(Vec::new, Project::source_paths)
-            },
-            |loading| loading.paths.clone(),
-        );
-        for job in self.import_jobs.iter().filter(|job| !job.accepted) {
-            paths.extend(job.sources.iter().map(|source| source.path.clone()));
-        }
-        paths.extend(self.pending_imports.iter().cloned());
-        paths
-    }
-
     fn begin_source_loading(&mut self, request: SourceRequest) {
-        if let SourceRequest::AddChannels(additions) = request {
-            self.reserve_import(additions);
-            return;
-        }
         self.cancel_pending_imports();
-        if self.source_loading.is_some() || self.processing.is_some() {
+        if self.imports.loading().is_some() || self.export.is_rendering() {
             return;
         }
         self.close_reference_menu();
-        self.import_dialog = true;
         self.stop_audition();
         self.track_name_draft = None;
         self.sound_draft = None;
         self.sound_error = None;
         self.sound_typing = false;
         self.sound_menu = None;
-        self.preview_pending = None;
-        self.preview_generation += 1;
-        self.preview_processing = None;
-        let project = self.project.clone();
-        let parameters = self.preview_parameters;
-        let mut paths = project
-            .as_ref()
-            .map_or_else(Vec::new, Project::source_paths);
-        match &request {
-            SourceRequest::AddChannels(additions) => {
-                paths.extend(additions.iter().map(|s| s.path.clone()))
-            }
-            SourceRequest::Open(_) => paths.clear(),
-            SourceRequest::Relink(index, path) => {
-                if let Some(source) = paths.get_mut(*index) {
-                    *source = path.clone();
-                }
-            }
-            SourceRequest::Validate => {}
+        self.analysis.suspend();
+        match self.imports.load(request, self.project.as_ref()) {
+            Ok(()) => self.import_dialog = true,
+            Err(error) => self.messages = vec![error],
         }
-        let (sender, events) = mpsc::channel();
-        let (publish, accepted) = mpsc::channel();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let result =
-                load_sources(request, project, parameters, &sender).and_then(|mut loaded| {
-                    // Preparation cannot change the saved project. Only the window's
-                    // acceptance starts the short, noncancelable atomic publication.
-                    sender
-                        .send(SourceEvent::Prepared)
-                        .map_err(|_| "Import cancelled".to_string())?;
-                    accepted
-                        .recv()
-                        .map_err(|_| "Import cancelled".to_string())?;
-                    loaded
-                        .project
-                        .publish_prepared()
-                        .map_err(|error| error.to_string())?;
-                    Ok(Box::new(loaded))
-                });
-            let _ = sender.send(SourceEvent::Finished(result));
-        }) {
-            self.import_dialog = false;
-            self.messages = vec![format!("Could not start source loading: {error}")];
-            return;
-        }
-        self.source_loading = Some(SourceLoading {
-            paths,
-            waveforms: vec![],
-            timeline: TimelineViewport::default(),
-            stage: "Opening audio",
-            events,
-            publish: Some(publish),
-            committing: false,
-        });
     }
 
     fn poll_sources(&mut self) {
-        self.poll_import_jobs();
-        if let Some(inspection) = &self.source_inspection {
-            let result = match inspection.result.try_recv() {
-                Ok(result) => Some(result),
-                Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("Source inspection stopped unexpectedly.".into()))
-                }
-            };
-            if let Some(result) = result {
-                self.drawing_revision = self.drawing_revision.wrapping_add(1);
-                self.source_inspection = None;
-                let result = result.map(|inputs| {
-                    inputs
-                        .into_iter()
-                        .map(|(source, metadata)| {
-                            if let Some(metadata) = metadata {
-                                self.import_metadata_failed.retain(|p| *p != source.path);
-                                self.import_metadata.push((source.clone(), metadata));
-                            } else {
-                                self.import_metadata_failed.push(source.path.clone());
-                            }
-                            source
-                        })
-                        .collect::<Vec<_>>()
-                });
-                match result {
-                    Ok(inputs) if inputs.iter().any(|s| s.channel.is_some()) => {
-                        self.import_choices = inputs
-                            .into_iter()
-                            .map(|mut source| {
-                                if source.name.is_none() {
-                                    source.name = Some(source.display_name());
-                                }
-                                ImportChoice {
-                                    selected: !self.project.as_ref().is_some_and(|p| {
-                                        p.sources.iter().any(|s| {
-                                            s.path == source.path && s.channel == source.channel
-                                        })
-                                    }),
-                                    source,
-                                }
-                            })
-                            .collect();
-                    }
-                    Ok(inputs) => self.begin_source_loading(SourceRequest::AddChannels(inputs)),
-                    Err(error) => self.messages = vec![error],
-                }
-            }
-        }
-        while let Some(loading) = &mut self.source_loading {
-            match loading.events.try_recv() {
-                Ok(SourceEvent::Paths(paths)) => loading.paths = paths,
-                Ok(SourceEvent::Stage(stage)) => loading.stage = stage,
-                Ok(SourceEvent::Prepared) => {
-                    loading.committing = true;
-                    loading.stage = "Finishing import · saving project";
-                    if let Some(publish) = loading.publish.take() {
-                        let _ = publish.send(());
-                    }
-                }
-                Ok(SourceEvent::Waveform(index, waveform)) => {
-                    if index == loading.waveforms.len() {
-                        if index == 0 {
-                            loading.timeline.set_total_samples(waveform.duration());
-                        }
-                        loading.waveforms.push(waveform);
-                        self.drawing_revision = self.drawing_revision.wrapping_add(1);
-                    }
-                }
-                result => {
-                    let result = match result {
-                        Ok(SourceEvent::Finished(result)) => result,
-                        Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => {
-                            Err("Source loader stopped unexpectedly.".into())
-                        }
-                        _ => unreachable!(),
-                    };
-                    self.drawing_revision = self.drawing_revision.wrapping_add(1);
-                    let loading = self.source_loading.take().unwrap();
-                    match result {
-                        Ok(loaded) => {
-                            self.import_dialog = !self.pending_imports.is_empty();
-                            self.preview_parameters = loaded.project.parameters();
-                            self.project = Some(loaded.project);
-                            self.solo_tracks = 0;
-                            self.messages = loaded.warnings;
-                            self.install_waveforms(loading.waveforms);
-                            self.review = loaded.review;
-                            self.export_error = loaded.export_error;
-                        }
-                        Err(error) => self.messages = vec![error],
-                    }
-                    if self.pending_imports.is_empty() {
-                        self.start_preview();
-                    }
-                    break;
-                }
-            }
-        }
-        if self.source_loading.is_none()
-            && self.source_inspection.is_none()
-            && self.import_choices.is_empty()
-            && self.import_due.is_some_and(|due| Instant::now() >= due)
-        {
-            self.import_due = None;
-            let existing = self
-                .project
-                .as_ref()
-                .map_or_else(Vec::new, Project::source_paths);
-            let mut additions: Vec<_> = std::mem::take(&mut self.pending_imports)
-                .into_iter()
-                .filter(|path| {
-                    !existing.iter().any(|old| {
-                        old.to_string_lossy()
-                            .eq_ignore_ascii_case(&path.to_string_lossy())
-                    }) || self.project.as_ref().is_some_and(|p| {
-                        p.sources.iter().any(|s| {
-                            s.channel.is_some()
-                                && s.path
-                                    .to_string_lossy()
-                                    .eq_ignore_ascii_case(&path.to_string_lossy())
-                        })
-                    })
-                })
-                .collect();
-            // A later file of a split recorder take is already read as part of its first file.
-            let continuations: Vec<_> = existing
-                .iter()
-                .chain(&additions)
-                .flat_map(|path| crate::split_take::parts(path).into_iter().skip(1))
-                .collect();
-            additions.retain(|path| {
-                !continuations.iter().any(|part| {
-                    part.to_string_lossy()
-                        .eq_ignore_ascii_case(&path.to_string_lossy())
-                })
-            });
-            if !additions.is_empty() {
-                let (sender, result) = mpsc::channel();
-                let cancelled = Arc::new(AtomicBool::new(false));
-                let worker_cancelled = cancelled.clone();
-                let mut paths = self
-                    .project
-                    .as_ref()
-                    .map_or_else(Vec::new, Project::source_paths);
-                paths.extend(additions.iter().cloned());
-                if let Err(error) = crate::worker_lifetime::spawn(move || {
-                    let inputs = additions
-                        .into_iter()
-                        .map(|path| {
-                            let Ok(metadata) = crate::SourceMetadata::read_cancellable(
-                                &path,
-                                Some(&worker_cancelled),
-                            ) else {
-                                return Ok(vec![(crate::AudioSource::mono(path), None)]);
-                            };
-                            if metadata.channels > 1 {
-                                crate::wav_channel_sources(&path)
-                                    .map(|sources| {
-                                        sources
-                                            .into_iter()
-                                            .map(|source| {
-                                                let mut selected = metadata;
-                                                selected.channels = 1;
-                                                (source, Some(selected))
-                                            })
-                                            .collect()
-                                    })
-                                    .map_err(|e| e.to_string())
-                            } else {
-                                Ok(vec![(crate::AudioSource::mono(path), Some(metadata))])
-                            }
-                        })
-                        .collect::<Result<Vec<_>, String>>()
-                        .map(|inputs| inputs.into_iter().flatten().collect());
-                    let _ = sender.send(inputs);
-                }) {
-                    self.import_dialog = false;
-                    self.messages = vec![format!("Could not start source inspection: {error}")];
-                    return;
-                }
-                self.source_inspection = Some(SourceInspection {
-                    paths,
-                    result,
-                    cancelled,
-                });
-            } else {
-                self.start_preview();
-            }
-        }
+        let updates = self
+            .imports
+            .poll(&mut self.project, self.preview_parameters);
+        self.apply_imports(updates);
     }
 
     fn import_stems(&mut self) {
@@ -7148,7 +5993,7 @@ impl CleanSlateApp {
         if !self.can_prepare_export() {
             return;
         }
-        self.export_dialog = Some(ExportDialog {
+        self.export.dialog = Some(ExportDialog {
             settings: crate::ExportSettings {
                 layout: crate::ExportLayout::SeparateMono,
                 encoding: self.project.as_ref().unwrap().export_encoding(),
@@ -7158,30 +6003,22 @@ impl CleanSlateApp {
     }
 
     fn can_prepare_export(&self) -> bool {
-        self.source_loading.is_none()
-            && self.processing.is_none()
-            && self.exporting.is_none()
-            && !self.reference_stale
-            && self.gain_drag.is_none()
-            && self.preview_pending.is_none()
-            && self.preview_processing.is_none()
-            && self
-                .project
-                .as_ref()
-                .zip(self.supervised_result.as_ref())
-                .zip(self.effective_result.as_ref())
-                .is_some_and(|((project, analysis), effective)| {
-                    project.parameters() == self.preview_parameters
-                        && crate::SupervisedRenderSnapshot::capture(project, analysis, effective)
-                            .is_ok()
-                })
+        self.imports.loading().is_none()
+            && !self.export.is_busy()
+            && self.project.as_ref().is_some_and(|project| {
+                project.parameters() == self.preview_parameters
+                    && self
+                        .analysis
+                        .current_snapshot(project, self.gain_drag.is_some())
+                        .is_ok()
+            })
     }
 
     fn submit_export(&mut self) {
         if !self.can_prepare_export() {
             return;
         }
-        let Some(dialog) = &self.export_dialog else {
+        let Some(dialog) = &self.export.dialog else {
             return;
         };
         let Some(destination) = dialog.destination.clone() else {
@@ -7197,188 +6034,65 @@ impl CleanSlateApp {
             self.messages = vec![error.to_string()];
             return;
         }
-        self.export_dialog = None;
-        self.pending_export = Some((destination, settings));
-        self.start_processing();
-        if self.processing.is_none() {
-            self.pending_export = None;
-        }
+        self.export.dialog = None;
+        self.prepare_render(Some((destination, settings)));
     }
 
-    fn start_processing(&mut self) {
-        if self.processing.is_some() {
+    fn prepare_render(&mut self, then: Option<Delivery>) {
+        if self.export.is_rendering() {
             return;
         }
-        let (Some(project), Some(analysis), Some(effective)) = (
-            &self.project,
-            &self.supervised_result,
-            &self.effective_result,
-        ) else {
+        let Some(project) = &self.project else {
             self.messages = vec!["Final export requires current supervised analysis.".into()];
             return;
         };
-        if self.reference_stale
-            || self.gain_drag.is_some()
-            || self.preview_processing.is_some()
-            || self.preview_pending.is_some()
-        {
-            self.messages =
-                vec!["Finish editing and run Analyze before preparing WAV files.".into()];
-            return;
-        }
-        let snapshot = match crate::SupervisedRenderSnapshot::capture(project, analysis, effective)
-        {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.messages = vec![error.to_string()];
-                return;
-            }
-        };
-        let project = project.clone();
-        let analysis = analysis.clone();
-        let effective = effective.clone();
-        let generation = self.render_generation.current();
-        let gate = self.render_generation.clone();
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let working = match crate::storage::working_directory(project.path()) {
-            Ok(path) => path,
-            Err(error) => {
-                self.messages = vec![error.to_string()];
-                return;
-            }
-        };
-        let destination = working
-            .join("renders")
-            .join(format!("{}-{generation}-{nonce}", std::process::id()));
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(AtomicU8::new(0));
-        let (sender, result) = mpsc::channel();
-        let worker_cancel = cancelled.clone();
-        let worker_progress = progress.clone();
-        let worker_snapshot = snapshot.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let completed = (|| {
-                let private = crate::prepare_supervised_float_render(
-                    &project,
-                    &analysis,
-                    &effective,
-                    &worker_snapshot,
-                    &destination,
-                    &worker_progress,
-                    Some(&worker_cancel),
-                )?;
-                private.publish(&project, &gate, generation, Some(&worker_cancel))
-            })()
-            .map_err(|error: crate::RenderBlocker| error.to_string());
-            let _ = sender.send(completed);
-        }) {
-            self.messages = vec![format!("Could not start WAV preparation: {error}")];
-            return;
-        }
-        self.processing = Some(Processing {
-            cancelled,
-            progress,
-            result,
-            snapshot,
-            generation,
-        });
-        self.messages = vec!["Preparing processed WAV files at the original sample rates.".into()];
+        let started = self
+            .analysis
+            .current_snapshot(project, self.gain_drag.is_some())
+            .and_then(|current| self.export.prepare_render(project, current, then));
+        self.messages = vec![match started {
+            Ok(()) => "Preparing processed WAV files at the original sample rates.".into(),
+            Err(error) => error,
+        }];
     }
 
-    #[cfg(test)]
-    fn export_to(&mut self, destination: PathBuf) {
-        self.export_to_settings(destination, crate::ExportSettings::default());
-    }
-
-    fn export_to_settings(&mut self, destination: PathBuf, settings: crate::ExportSettings) {
+    fn deliver(&mut self, delivery: Delivery) {
         if !self.export_ready() {
             self.messages =
                 vec!["Prepare WAV files with the current settings before saving.".into()];
             return;
         }
-        let Some(project) = &self.project else { return };
         let source_order = self.export_source_order();
-        let project = project.clone();
-        let gate = self.render_generation.clone();
-        let generation = gate.current();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancelled.clone();
-        let (sender, result) = mpsc::channel();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let completed = (|| {
-                let private = crate::prepare_export_in_order(
-                    &project,
-                    &destination,
-                    settings,
-                    &source_order,
-                    Some(&worker_cancel),
-                )?;
-                private.publish(&project, &gate, generation, Some(&worker_cancel))?;
-                Ok(destination)
-            })()
-            .map_err(|error: crate::RenderBlocker| error.to_string());
-            let _ = sender.send(completed);
-        }) {
-            self.messages = vec![format!("Could not start WAV saving: {error}")];
-            return;
-        }
-        self.exporting = Some(ExportProcessing { cancelled, result });
-        self.messages = vec!["Checking and saving WAV files in the background.".into()];
+        let Some(project) = &self.project else { return };
+        self.messages = vec![
+            match self.export.export_to(project, delivery, source_order) {
+                Ok(()) => "Checking and saving WAV files in the background.".into(),
+                Err(error) => error,
+            },
+        ];
     }
 
-    fn poll_exporting(&mut self) {
-        let Some(exporting) = &self.exporting else {
+    fn poll_export(&mut self) {
+        let Some(update) = self.export.poll(self.project.as_mut()) else {
             return;
         };
-        let completed = match exporting.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("Saving WAV files stopped unexpectedly".into())
-            }
-        };
-        self.exporting = None;
-        self.messages = vec![match completed {
-            Ok(destination) => format!("WAV files saved to {}", destination.display()),
-            Err(error) => format!("WAV files were not saved: {error}"),
-        }];
+        self.messages = vec![update.message];
+        if let Some(delivery) = update.deliver {
+            self.deliver(delivery);
+        }
     }
     fn export_ready(&self) -> bool {
-        self.source_loading.is_none()
-            && !self.reference_stale
+        self.imports.loading().is_none()
             && self.gain_drag.is_none()
-            && self.preview_pending.is_none()
-            && self.preview_processing.is_none()
-            && self.supervised_result.as_ref().is_some_and(|result| self.project.as_ref().is_some_and(|project| result.snapshot.matches(project)))
-            && self.effective_result.as_ref().is_some_and(|effective| effective.analysis_current)
-            && self.processing.is_none()
-            && self.exporting.is_none()
-            && self.export_error.is_none()
-              && self.project.as_ref().is_some_and(|project| {
-                project.sources.iter().all(|source| source.available)
+            && self.project.as_ref().is_some_and(|project| {
+                self.analysis.is_current(project)
                     && project.parameters() == self.preview_parameters
-                    && matches!(project.render(), RenderState::Current { identity } if identity.is_file())
+                    && self.export.is_ready(project)
             })
     }
 
-    fn refresh_export_readiness(&mut self) {
-        // Strong source/report/payload verification runs on the delivery worker.
-        self.export_error = self.project.as_ref().and_then(|project| {
-            if matches!(project.render(), RenderState::Current { .. }) {
-                project
-                    .validate_interactive_sources()
-                    .err()
-                    .map(|error| error.to_string())
-            } else {
-                None
-            }
-        });
-    }
     fn can_start_new_project(&self) -> bool {
-        self.source_loading.is_none() && self.processing.is_none() && self.exporting.is_none()
+        self.imports.loading().is_none() && !self.export.is_busy()
     }
 
     fn reset_project(&mut self, confirmed: bool) {
@@ -7387,7 +6101,7 @@ impl CleanSlateApp {
         }
         self.stop_audition();
         self.cancel_pending_imports();
-        self.render_generation.invalidate();
+        self.export.invalidate();
         *self = Self {
             appearance: self.appearance,
             shortcuts: self.shortcuts.clone(),
@@ -7399,6 +6113,54 @@ impl CleanSlateApp {
             messages: vec!["New project. Import tracks to begin.".into()],
             ..Self::default()
         };
+    }
+
+    fn save_project(&mut self, choose: bool) -> bool {
+        let Some(project) = self.project.as_mut() else {
+            return false;
+        };
+        let path = if choose || project.save_destination().is_none() {
+            let mut dialog = rfd::FileDialog::new()
+                .add_filter("CleanSlate project", &["cleanslate"])
+                .set_file_name("Episode.cleanslate");
+            if let Some(destination) = project.save_destination() {
+                if let Some(parent) = destination.parent() {
+                    dialog = dialog.set_directory(parent);
+                }
+                if let Some(name) = destination.file_name() {
+                    dialog = dialog.set_file_name(name.to_string_lossy());
+                }
+            }
+            let Some(path) = dialog.save_file() else {
+                return false;
+            };
+            Some(path)
+        } else {
+            None
+        };
+        let result = if let Some(path) = path {
+            project.save_as(&path)
+        } else {
+            project.save_named()
+        };
+        match result {
+            Ok(()) => {
+                self.messages = vec![format!(
+                    "Project saved to {}",
+                    project.save_destination().unwrap().display()
+                )];
+                if let Some(warning) = project.save_warning() {
+                    self.messages.push(warning.into());
+                }
+                true
+            }
+            Err(error) => {
+                self.messages.push(format!(
+                    "Project was not saved. Local recovery and work are retained: {error}"
+                ));
+                false
+            }
+        }
     }
 
     fn open_project(&mut self) {
@@ -7419,253 +6181,46 @@ impl CleanSlateApp {
     }
 
     fn start_preview(&mut self) {
-        self.queue_preview(Duration::ZERO);
-        self.launch_preview();
-    }
-
-    fn queue_preview(&mut self, delay: Duration) {
-        if self.reference_stale && self.preview.is_none() && !self.reference_analyze_requested {
-            return;
-        }
-        if self.project.is_none() {
-            return;
-        }
-        // Drag events belong to the next coalesced snapshot. Keep the current
-        // snapshot installable until that boundary, even under continuous input.
-        if delay.is_zero() && self.reference_analyze_requested {
-            self.preview_generation += 1;
-        }
-        let due = Instant::now() + delay;
-        self.preview_pending = Some(self.preview_pending.map_or(due, |old| old.min(due)));
-        self.preview_error = None;
-        if let Some(processing) = &self.preview_processing {
-            let sources = self.project.as_ref().unwrap().source_stamps();
-            // Parameter edits must not cancel initial source inference. At 70,
-            // analyze has retained its facts and cancellation can preserve them.
-            if sources.as_ref().ok() != Some(&processing.sources)
-                || (delay.is_zero() && self.reference_analyze_requested)
-            {
-                processing.cancelled.store(true, Ordering::Relaxed);
-            }
+        if let Some(project) = &self.project {
+            let update = self.analysis.refresh(project);
+            self.apply_analysis(update);
         }
     }
 
-    fn launch_preview(&mut self) {
-        if self.preview_processing.is_some()
-            || self.preview_pending.is_none_or(|due| Instant::now() < due)
-        {
-            return;
+    fn apply_analysis(&mut self, update: Option<AnalysisUpdate>) {
+        let Some(update) = update else { return };
+        if update == AnalysisUpdate::Installed {
+            self.messages.clear();
         }
-        self.preview_pending = None;
-        if !self.reference_analyze_requested {
-            self.rebuild_effective();
-            return;
-        }
-        self.reference_analyze_requested = false;
-        let Some(project) = &self.project else { return };
-        let snapshot = match crate::EditorAnalysisIdentity::capture(project) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.preview_error = Some(error.to_string());
-                return;
-            }
-        };
-        self.preview_generation += 1;
-        let sources = match project.source_stamps() {
-            Ok(sources) => sources,
-            Err(error) => {
-                self.preview_error = Some(error.to_string());
-                return;
-            }
-        };
-        let source_project = project.clone();
-        let cache_directory = match crate::storage::working_directory(project.path()) {
-            Ok(path) => path.join("analysis-cache"),
-            Err(error) => {
-                self.preview_error = Some(error.to_string());
-                return;
-            }
-        };
-        let progress = Arc::new(AtomicU8::new(0));
-        let worker_progress = progress.clone();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = cancelled.clone();
-        let mut worker = std::mem::take(&mut self.supervised_worker);
-        let feedback = Arc::new(Mutex::new("Starting analysis".into()));
-        let worker_feedback = feedback.clone();
-        let (sender, result) = mpsc::channel();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
-            let completed = worker
-                .analyze_with_feedback(
-                    &source_project,
-                    &cache_directory,
-                    &worker_progress,
-                    &worker_cancelled,
-                    &|message| {
-                        *worker_feedback.lock().unwrap_or_else(|e| e.into_inner()) = message.into();
-                    },
-                )
-                .map_err(|e| {
-                    format!(
-                        "Analysis failed (working folder '{}'): {e}",
-                        cache_directory.display()
-                    )
-                });
-            let _ = sender.send((completed, worker));
-        }) {
-            self.preview_error = Some(format!("Could not start analysis: {error}"));
-            return;
-        }
-        self.analysis_details = None;
-        self.analysis_details_open = false;
-        self.preview_processing = Some(PreviewProcessing {
-            started_at: Instant::now(),
-            feedback,
-            cancelled,
-            result,
-            sources,
-            snapshot,
-            generation: self.preview_generation,
-            source_generation: self.source_generation,
-        });
-        self.preview_error = None;
-    }
-
-    fn rebuild_effective(&mut self) {
         if let Some(project) = &self.project {
             self.gain_constraints = project.gain_constraints();
         }
-        let (Some(project), Some(analysis)) = (&self.project, &self.supervised_result) else {
-            return;
-        };
-        let result = crate::project_fade_settings(project).and_then(|settings| {
-            self.effective_cache
-                .update(project, &analysis.temporal, settings, None)
-        });
-        match result {
-            Ok(effective) => {
-                self.reference_stale = !effective.analysis_current;
-                if let Some(audition) = &self.audition {
-                    audition.replace_envelopes(effective.envelopes.clone());
-                }
-                if let Some(preview) = &mut self.preview {
-                    preview.envelopes = effective.envelopes.clone();
-                    preview.parameters = project.parameters();
-                    preview.protections = project.protections().to_vec();
-                } else {
-                    self.preview = Some(analysis.preview(project, &effective));
-                }
-                self.effective_result = Some(effective);
-                self.drawing_revision = self.drawing_revision.wrapping_add(1);
-            }
-            Err(error) => self.preview_error = Some(error.to_string()),
-        }
+        self.envelopes_changed();
     }
-    fn audition(&mut self, selection_only: bool) {
+
+    fn envelopes_changed(&mut self) {
+        if let Some(envelopes) = self.analysis.envelopes() {
+            self.audition.replace_envelopes(envelopes);
+        }
+        self.drawing_revision = self.drawing_revision.wrapping_add(1);
+    }
+
+    fn rebuild_effective(&mut self) {
         let Some(project) = &self.project else { return };
-        let envelopes = match crate::editor_audition_envelopes(
+        self.gain_constraints = project.gain_constraints();
+        if self.analysis.rebuild(project) {
+            self.envelopes_changed();
+        }
+    }
+    fn play(&mut self, selection_only: bool) {
+        let Some(project) = &self.project else { return };
+        if let Err(error) = self.audition.start(
             project,
-            self.preview.as_ref(),
-            self.audition_mode,
+            self.analysis.preview.as_ref(),
+            self.timeline.playhead(),
+            self.timeline.selection().filter(|_| selection_only),
         ) {
-            Ok(envelopes) => envelopes,
-            Err(error) => {
-                self.messages = vec![error.to_string()];
-                return;
-            }
-        };
-        let selection = if selection_only {
-            self.timeline.selection()
-        } else {
-            None
-        };
-        let start = selection.map_or(self.timeline.playhead(), |range| range.0.min(range.1));
-        let end = selection.map_or_else(
-            || {
-                envelopes
-                    .iter()
-                    .map(|envelope| envelope.duration())
-                    .max()
-                    .unwrap_or(start)
-            },
-            |range| range.0.max(range.1),
-        );
-        if let Some(playing) = self.audition.take() {
-            playing.stop();
-            self.idle_audition = Some(playing);
-        }
-        self.audition_requested_at = Some(Instant::now());
-        if let Some(prepared) = self
-            .audition_preparation
-            .ready_sources(&project.audio_sources())
-        {
-            self.audition_range = None;
-            self.audition_preparation.cancel();
-            if let Err(error) =
-                self.start_prepared_audition(prepared, envelopes, TimeRange { start, end })
-            {
-                self.messages = vec![error.to_string()];
-            }
-            return;
-        }
-        self.audition_range = Some((start, end));
-        if !self.audition_preparation.is_requested() {
-            self.audition_preparation
-                .request_sources(project.audio_sources());
-        }
-    }
-
-    fn start_prepared_audition(
-        &mut self,
-        prepared: crate::audition::PreparedAudio,
-        envelopes: Vec<crate::GainEnvelope>,
-        range: TimeRange,
-    ) -> Result<(), crate::RenderBlocker> {
-        let monitor = 10.0_f32.powf(self.monitor_db / 20.0);
-        if let Some(idle) = self.idle_audition.take()
-            && idle.restart(
-                &prepared,
-                envelopes.clone(),
-                self.audition_mode,
-                monitor,
-                range,
-                self.solo_tracks,
-                self.reference_audition.is_some(),
-            )?
-        {
-            self.audition = Some(idle);
-            return Ok(());
-        }
-        self.audition = Some(LiveAudition::start_on_output(
-            &mut self.audition_output,
-            prepared,
-            envelopes,
-            self.audition_mode,
-            monitor,
-            range,
-            self.solo_tracks,
-            self.reference_audition.is_some(),
-        )?);
-        Ok(())
-    }
-
-    fn audition_status(&self) -> Option<&'static str> {
-        if !self
-            .audition_requested_at
-            .is_some_and(|started| started.elapsed() >= Duration::from_millis(150))
-        {
-            return None;
-        }
-        if self.audition_range.is_some() && self.audition_preparation.is_requested() {
-            Some("Preparing audio…")
-        } else if self
-            .audition
-            .as_ref()
-            .is_some_and(LiveAudition::is_buffering)
-        {
-            Some("Buffering audio…")
-        } else {
-            None
+            self.messages = vec![error.to_string()];
         }
     }
 
@@ -7679,38 +6234,27 @@ impl CleanSlateApp {
         if end > self.timeline.total_samples() {
             return;
         }
-        self.reference_audition = Some(ReferenceAudition {
-            mode: self.audition_mode,
-            solo: self.solo_tracks,
-            range,
-            source_generation: self.source_generation,
-            paused: false,
-        });
-        self.audition_mode = AuditionMode::Original;
-        self.solo_tracks = 0;
-        self.audition(true);
+        self.audition
+            .begin_reference(range, self.analysis.source_generation());
+        self.play(true);
     }
 
     fn close_reference_menu(&mut self) {
         self.reference_menu = None;
-        if let Some(snapshot) = self.reference_audition.take() {
+        if self.audition.has_reference() {
             self.stop_audition();
-            self.audition_mode = snapshot.mode;
-            self.solo_tracks = snapshot.solo;
+            self.audition.end_reference();
         }
     }
 
     fn toggle_reference_audition(&mut self) {
-        if let Some(audition) = &self.audition {
-            audition.toggle_pause();
-            if let Some(snapshot) = &mut self.reference_audition {
-                snapshot.paused = !snapshot.paused;
-            }
-        } else if self.audition_range.is_some() {
+        if self.audition.toggle_pause() {
+            return;
+        }
+        if self.audition.is_waiting() {
             self.stop_audition();
-        } else if let Some(snapshot) = &mut self.reference_audition {
-            snapshot.paused = false;
-            self.audition(true);
+        } else if self.audition.resume_reference() {
+            self.play(true);
         }
     }
 
@@ -7719,7 +6263,7 @@ impl CleanSlateApp {
             let _ = self.update(Message::Timeline(TimelineEvent::FitRange(start, end)));
             return;
         }
-        self.render_generation.invalidate();
+        self.export.invalidate();
         match event {
             crate::GainEditorEvent::FitRange(_, _) => unreachable!(),
             crate::GainEditorEvent::Begin(id, point) => {
@@ -7733,7 +6277,7 @@ impl CleanSlateApp {
                             self.example_draft = None;
                             self.selected_gain_point = Some((track, id, point));
                         }
-                        Err(error) => self.preview_error = Some(error.to_string()),
+                        Err(error) => self.analysis.error = Some(error.to_string()),
                     }
                 }
             }
@@ -7742,40 +6286,20 @@ impl CleanSlateApp {
                     return;
                 };
                 if let Err(error) = drag.move_to(time, gain) {
-                    self.preview_error = Some(error.to_string());
+                    self.analysis.error = Some(error.to_string());
                     return;
                 }
-                if let (Some(project), Some(analysis)) = (&self.project, &self.supervised_result) {
-                    let result = crate::project_fade_settings(project).and_then(|settings| {
-                        self.effective_cache.preview_edit(
-                            project,
-                            &analysis.temporal,
-                            settings,
-                            drag.draft(),
-                            None,
-                        )
-                    });
-                    match result {
-                        Ok(effective) => {
-                            if let Some(audition) = &self.audition {
-                                audition.replace_envelopes(effective.envelopes.clone());
-                            }
-                            if let Some(preview) = &mut self.preview {
-                                preview.envelopes = effective.envelopes.clone();
-                            } else {
-                                self.preview = Some(analysis.preview(project, &effective));
-                            }
-                            self.effective_result = Some(effective);
-                        }
-                        Err(error) => self.preview_error = Some(error.to_string()),
-                    }
+                if let Some(project) = &self.project
+                    && self.analysis.preview_gain_edit(project, drag.draft())
+                {
+                    self.envelopes_changed();
                 }
             }
             crate::GainEditorEvent::End => {
                 if let (Some(drag), Some(project)) = (self.gain_drag.take(), self.project.as_mut())
                     && let Err(error) = project.commit_gain_edit(drag.finish())
                 {
-                    self.preview_error = Some(error.to_string());
+                    self.analysis.error = Some(error.to_string());
                 }
                 self.rebuild_effective();
             }
@@ -7834,11 +6358,11 @@ impl CleanSlateApp {
                 project.commit_gain_edit(draft)
             });
         if let Err(error) = result {
-            self.preview_error = Some(format!(
+            self.analysis.error = Some(format!(
                 "Edit not saved: {error}. Select explicit replacement to replace overlapping edits."
             ));
         } else {
-            self.preview_error = None;
+            self.analysis.error = None;
         }
         self.rebuild_effective();
     }
@@ -7919,7 +6443,7 @@ impl CleanSlateApp {
                     })
             }
             Play => Some(
-                if self.audition.is_some() || self.audition_range.is_some() {
+                if self.audition.is_playing() || self.audition.is_waiting() {
                     Message::Stop
                 } else {
                     Message::Audition
@@ -7966,8 +6490,8 @@ impl CleanSlateApp {
                     match result {
                         Ok(()) => {
                             self.preview_parameters = project.parameters();
-                            self.render_generation.invalidate();
-                            self.queue_preview(Duration::from_millis(40));
+                            self.export.invalidate();
+                            self.analysis.update_parameters(project);
                         }
                         Err(error) => self.messages.push(error.to_string()),
                     }
@@ -8029,224 +6553,50 @@ impl CleanSlateApp {
         }
     }
 
-    fn poll_processing(&mut self) {
-        if let Some(processing) = &self.preview_processing
-            && let result = processing.result.try_recv()
-            && !matches!(result, Err(mpsc::TryRecvError::Empty))
-        {
-            let processing = self.preview_processing.take().unwrap();
-            let cancelled = processing.cancelled.load(Ordering::Relaxed);
-            let sources_match = self
-                .project
-                .as_ref()
-                .is_some_and(|project| processing.snapshot.matches(project));
-            if let Ok((completed, worker)) = result {
-                if processing.source_generation == self.source_generation {
-                    self.supervised_worker = worker;
-                }
-                if !cancelled && processing.generation == self.preview_generation && sources_match {
-                    match completed {
-                        Ok(analysis) => {
-                            let project = self.project.as_mut().unwrap();
-                            match analysis.install(project, &mut self.effective_cache, None) {
-                                Ok(effective) => {
-                                    let timings = &analysis.timings;
-                                    self.messages.clear();
-                                    self.analysis_details = Some([
-                                        (
-                                            "Total analysis",
-                                            processing.started_at.elapsed().as_secs_f64(),
-                                        ),
-                                        ("Source checks", timings.source_validation_ms / 1000.0),
-                                        (
-                                            "Audio preparation",
-                                            timings.audio_preparation_ms / 1000.0,
-                                        ),
-                                        ("Examples", timings.reference_readiness_ms / 1000.0),
-                                        ("Speaker analysis", timings.ownership_ms / 1000.0),
-                                        (
-                                            "Timeline",
-                                            (timings.temporal_ms + timings.overview_ms) / 1000.0,
-                                        ),
-                                    ]);
-                                    let preview = analysis.preview(project, &effective);
-                                    if let Some(audition) = &self.audition {
-                                        audition.replace_envelopes(preview.envelopes.clone());
-                                    }
-                                    self.preview_sources = processing.sources.clone();
-                                    self.preview = Some(preview);
-                                    self.effective_result = Some(effective);
-                                    self.review =
-                                        Some(ReviewWorkspace::from_ownership(&analysis.temporal));
-                                    self.supervised_result = Some(analysis);
-                                    self.reference_stale = false;
-                                    self.gain_constraints = project.gain_constraints();
-                                    self.preview_error = None;
-                                    self.drawing_revision = self.drawing_revision.wrapping_add(1);
-                                }
-                                Err(error) => self.preview_error = Some(error.to_string()),
-                            }
-                        }
-                        Err(error) => {
-                            self.preview_error = Some(error);
-                            self.reference_stale = true;
-                        }
-                    }
-                }
-            } else if !cancelled && processing.generation == self.preview_generation {
-                self.preview_error =
-                    Some("Analysis worker stopped unexpectedly; previous preview retained.".into());
-            }
-        }
-        self.launch_preview();
-        let Some(processing) = &self.processing else {
-            return;
-        };
-        let completed = match processing.result.try_recv() {
-            Ok(completed) => completed,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("WAV preparation stopped unexpectedly".into())
-            }
-        };
-        let processing = self.processing.take().unwrap();
-        let current = !processing.cancelled.load(Ordering::Relaxed)
-            && self.render_generation.current() == processing.generation
-            && self
-                .project
-                .as_ref()
-                .is_some_and(|project| processing.snapshot.matches(project));
-        let mut accepted = false;
-        match completed {
-            Ok(artifact) if current => {
-                let project = self.project.as_mut().unwrap();
-                match artifact.accept(project) {
-                    Ok(()) => {
-                        accepted = true;
-                        self.messages = vec!["WAV files prepared · ready to save".into()];
-                        self.refresh_export_readiness();
-                    }
-                    Err(error) => {
-                        self.messages = vec![format!("WAV preparation failed validation: {error}")]
-                    }
-                }
-            }
-            Ok(_) => {
-                self.messages = vec![
-                    "Settings changed during WAV preparation. Previous output is still available."
-                        .into(),
-                ]
-            }
-            Err(error) => self.messages = vec![format!("WAV files could not be prepared: {error}")],
-        }
-        if let Some((destination, settings)) = self.pending_export.take()
-            && accepted
-        {
-            self.export_to_settings(destination, settings);
-        }
+    fn poll_analysis(&mut self) {
+        let update = self.analysis.poll(self.project.as_mut());
+        self.apply_analysis(update);
     }
     fn poll_audition(&mut self) {
-        if self.reference_audition.as_ref().is_some_and(|snapshot| {
-            self.reference_menu.is_none()
-                || snapshot.source_generation != self.source_generation
-                || self.timeline.selection() != Some((snapshot.range.start, snapshot.range.end))
-                || self.calibration_selection != Some((snapshot.range.start, snapshot.range.end))
-        }) {
+        let selection = self.timeline.selection();
+        if self.audition.has_reference()
+            && (self.reference_menu.is_none()
+                || self.calibration_selection != selection
+                || !self
+                    .audition
+                    .reference_is_current(self.analysis.source_generation(), selection))
+        {
             self.close_reference_menu();
         }
-        if let Some(result) = self.audition_preparation.poll() {
-            self.audition_ready = result.is_ok();
-            if let Err(error) = &result {
-                self.messages = vec![format!("Playback unavailable: {error}")];
-            }
-            if let Some((start, end)) = self.audition_range.take() {
-                match result {
-                    Ok(prepared) => {
-                        if let Some(project) = &self.project {
-                            let envelopes = crate::editor_audition_envelopes(
-                                project,
-                                self.preview.as_ref(),
-                                self.audition_mode,
-                            );
-                            match envelopes {
-                                Ok(envelopes)
-                                    if prepared.is_current_sources(&project.audio_sources())
-                                        && project.source_stamps().is_ok_and(|sources| {
-                                            prepared.matches_sources(&sources)
-                                        }) =>
-                                {
-                                    match self.start_prepared_audition(
-                                        prepared,
-                                        envelopes,
-                                        TimeRange { start, end },
-                                    ) {
-                                        Ok(()) => {}
-                                        Err(error) => self.messages = vec![error.to_string()],
-                                    }
-                                }
-                                Ok(_) => {
-                                    self.audition_preparation.invalidate();
-                                    self.audition_ready = false;
-                                    self.messages = vec![
-                                    "Sources changed; prepare the session again before audition."
-                                        .into(),
-                                ];
-                                }
-                                Err(error) => self.messages = vec![error.to_string()],
-                            }
-                        }
-                    }
-                    Err(error) => self.messages = vec![error.to_string()],
-                }
-            }
+        if let Some(error) = self
+            .audition
+            .poll(self.project.as_ref(), self.analysis.preview.as_ref())
+        {
+            self.messages = vec![error];
         }
         self.update_playback_position();
     }
 
     fn update_playback_position(&mut self) {
-        let Some(audition) = &self.audition else {
-            return;
+        let (position, finished) = match self.audition.progress() {
+            None => return,
+            Some(Playback::Failed) => {
+                self.timeline.cancel_catch_up();
+                self.messages =
+                    vec!["Audio output stopped. Check the device and press Play to retry.".into()];
+                return;
+            }
+            // Audio and completion checks continue while optional playhead/meter drawing sleeps.
+            Some(Playback::Playing(_)) if self.window_minimized => return,
+            Some(Playback::Playing(position)) => (position, false),
+            Some(Playback::Finished(position)) => (position, true),
         };
-        if audition.failed() {
-            self.timeline.cancel_catch_up();
-            self.messages =
-                vec!["Audio output stopped. Check the device and press Play to retry.".into()];
-            self.audition = None;
-            self.idle_audition = None;
-            self.audition_output = None;
-            self.audition_preparation.invalidate();
-            self.audition_ready = false;
-            return;
-        }
-        // Audio and completion checks continue while optional playhead/meter drawing sleeps.
-        if self.window_minimized && !audition.is_finished() {
-            return;
-        }
-        self.timeline.advance_playhead(audition.position());
+        self.timeline.advance_playhead(position);
         if self.timeline.follow_playhead(self.playback_scroll) {
             self.drawing_revision = self.drawing_revision.wrapping_add(1);
         }
-        if let Some(review) = &mut self.review {
-            review.seek(self.timeline.playhead());
-        }
-        if audition.is_finished()
-            && let Some(finished) = self.audition.take()
-        {
+        if finished {
             self.timeline.cancel_catch_up();
-            finished.stop();
-            self.idle_audition = Some(finished);
-        }
-    }
-    fn set_audition_mode(&mut self, mode: AuditionMode) {
-        if self.reference_audition.is_some() {
-            return;
-        }
-        if mode != AuditionMode::Original && self.preview.is_none() {
-            return;
-        }
-        self.audition_mode = mode;
-        if let Some(audition) = &self.audition {
-            audition.set_mode(mode);
         }
     }
 
@@ -8257,15 +6607,7 @@ impl CleanSlateApp {
         if self.timeline.is_middle_panning() {
             self.update_playback_position();
         }
-        if let Some(snapshot) = &mut self.reference_audition {
-            snapshot.paused = true;
-        }
-        self.audition_range = None;
-        self.audition_preparation.cancel();
-        if let Some(audition) = self.audition.take() {
-            audition.stop();
-            self.idle_audition = Some(audition);
-        }
+        self.audition.stop();
     }
 
     fn seek_to_selection_start(&mut self) {
@@ -8275,49 +6617,16 @@ impl CleanSlateApp {
             .map_or(0, |range| range.0.min(range.1));
         self.timeline.seek(start);
         self.timeline.follow_playhead(self.playback_scroll);
-        if let Some(range) = &mut self.audition_range {
-            range.0 = start.min(range.1);
-        }
-        if let Some(audition) = &self.audition {
-            audition.seek(start);
-        }
-        if let Some(review) = &mut self.review {
-            review.seek(start);
-        }
+        self.audition.seek(start);
     }
 
     fn can_protect_selection(&self) -> bool {
         self.project.is_some() && self.timeline.selection().is_some()
     }
 
-    #[cfg(test)]
-    fn save_calibration(&mut self, kind: CalibrationKind, track: usize) {
-        let Some(project) = &self.project else {
-            self.calibration_error = Some("Import sources before labeling.".into());
-            return;
-        };
-        if !project.ownership_settings().enabled {
-            self.calibration_error = Some("Enable speaker analysis before adding examples.".into());
-            return;
-        }
-        let Some(source) = project.sources.get(track) else {
-            return;
-        };
-        self.reference_speakers = if kind == CalibrationKind::SoloSpeech {
-            vec![source.speaker_id]
-        } else {
-            vec![]
-        };
-        self.save_reference(false);
-    }
-
     fn mark_reference_edit(&mut self) {
-        self.reference_stale = true;
-        self.reference_analyze_requested = false;
-        self.preview_generation = self.preview_generation.wrapping_add(1);
-        self.preview_pending = None;
+        self.analysis.mark_stale();
         self.calibration_error = None;
-        // Completed fixed evidence can be reused; this generation cannot install.
     }
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
@@ -8443,7 +6752,7 @@ impl CleanSlateApp {
     fn workspace_input_active(&self) -> bool {
         !self.app_support_open()
             && !self.import_dialog
-            && self.export_dialog.is_none()
+            && self.export.dialog.is_none()
             && self.reference_menu.is_none()
             && self.gain_menu.is_none()
     }
@@ -8523,18 +6832,18 @@ impl CleanSlateApp {
                 return self.project.is_some()
                     && !self.app_support_open()
                     && !self.import_dialog
-                    && self.export_dialog.is_none()
+                    && self.export.dialog.is_none()
                     && self.gain_menu.is_none()
-                    && self.source_loading.is_none()
-                    && self.processing.is_none()
+                    && self.imports.loading().is_none()
+                    && !self.export.is_rendering()
                     && self.sound_draft.is_none()
                     && self.track_name_draft.is_none();
             }
             SoundPresets | UndoSound | RedoSound => {
                 return self.project.is_some()
                     && self.workspace_input_active()
-                    && self.source_loading.is_none()
-                    && self.processing.is_none()
+                    && self.imports.loading().is_none()
+                    && !self.export.is_rendering()
                     && self.sound_draft.is_none()
                     && self.track_name_draft.is_none()
                     && match command {
@@ -8638,12 +6947,10 @@ impl CleanSlateApp {
 
     fn close_workers_busy(&self) -> bool {
         crate::worker_lifetime::active()
-            || self.processing.is_some()
-            || self.exporting.is_some()
-            || self.preview_processing.is_some()
-            || self.preview_pending.is_some()
-            || self.sources_busy()
-            || self.audition_preparation.is_busy()
+            || self.export.is_busy()
+            || self.analysis.is_busy()
+            || self.imports.is_busy()
+            || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
     }
     fn update_status(&mut self, status: String) {
@@ -8666,7 +6973,7 @@ impl CleanSlateApp {
             || self.calibrating
             || self.selecting_range
             || self.import_dialog
-            || self.export_dialog.is_some()
+            || self.export.dialog.is_some()
         {
             self.update_status("Finish or cancel the current edit/dialog before closing or restarting. Your session remains open.".into());
             return Task::none();
@@ -9321,16 +7628,16 @@ impl CleanSlateApp {
             && !self.sound_input_owns_keyboard()
             && (self.track_name_draft.is_none()
                 || self.import_dialog
-                || self.export_dialog.is_some())
+                || self.export.dialog.is_some())
         {
             return crate::gui_controls::focus_next(modifiers.shift());
         }
-        if self.export_dialog.is_some() {
+        if self.export.dialog.is_some() {
             if matches!(
                 &message,
                 Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Escape), _)
             ) {
-                self.export_dialog = None;
+                self.export.dialog = None;
                 return Task::none();
             }
             if !matches!(
@@ -9413,7 +7720,7 @@ impl CleanSlateApp {
                 | Message::FileDropped(_)
                 | Message::Relink(_)
         ) {
-            self.render_generation.invalidate();
+            self.export.invalidate();
         }
         let previous_parameters = self.preview_parameters;
         match message {
@@ -9424,82 +7731,33 @@ impl CleanSlateApp {
                 unreachable!("actions dispatch before input routing")
             }
             Message::ImportChannel(index, selected) => {
-                if let Some(choice) = self.import_choices.get_mut(index) {
+                if let Some(choice) = self.imports.choices.get_mut(index) {
                     choice.selected = selected;
                 }
             }
             Message::ImportChannelName(index, name) => {
-                if let Some(choice) = self.import_choices.get_mut(index) {
+                if let Some(choice) = self.imports.choices.get_mut(index) {
                     choice.source.name = Some(name);
                 }
             }
             Message::ConfirmChannels => {
-                let additions: Vec<_> = self
-                    .import_choices
-                    .iter()
-                    .filter(|c| c.selected)
-                    .filter(|c| {
-                        !self.project.as_ref().is_some_and(|p| {
-                            p.sources
-                                .iter()
-                                .any(|s| s.path == c.source.path && s.channel == c.source.channel)
-                        })
-                    })
-                    .map(|c| c.source.clone())
-                    .collect();
-                let count = self.reserved_track_count() + additions.len();
-                if additions.is_empty() || count > 8 {
-                    self.messages = vec![
-                        "Select at least one channel, with at most eight tracks in the project."
-                            .into(),
-                    ];
-                } else if additions.iter().any(|s| {
-                    s.name.as_ref().is_some_and(|name| {
-                        name.trim().is_empty()
-                            || name.len() > 256
-                            || name.chars().any(char::is_control)
-                    })
-                }) {
-                    self.messages = vec![
-                        "Track names require 1 to 256 bytes without control characters.".into(),
-                    ];
-                } else {
-                    self.import_choices.clear();
-                    self.messages.clear();
-                    self.begin_source_loading(SourceRequest::AddChannels(additions));
+                match self.imports.confirm_channels(self.project.as_ref()) {
+                    Ok(updates) => {
+                        self.messages.clear();
+                        self.apply_imports(updates);
+                    }
+                    Err(error) => self.messages = vec![error],
                 }
             }
             Message::CancelChannels => {
-                if self
-                    .source_loading
-                    .as_ref()
-                    .is_some_and(|loading| loading.committing)
-                {
-                    return Task::none();
+                if self.imports.cancel_loading() {
+                    self.import_dialog = false;
+                    self.messages.clear();
                 }
-                self.source_loading = None;
-                self.source_inspection = None;
-                self.pending_imports.clear();
-                self.import_due = None;
-                self.import_choices.clear();
-                self.import_dialog = false;
-                self.messages.clear();
             }
             Message::CancelPendingImports => self.cancel_pending_imports(),
-            Message::RemoveImport(id) => {
-                self.import_jobs.retain(|job| job.id != id || job.accepted);
-                self.start_next_import();
-            }
-            Message::RetryImport(id) => {
-                if let Some(index) = self
-                    .import_jobs
-                    .iter()
-                    .position(|job| job.id == id && !job.accepted && job.error.is_some())
-                {
-                    self.import_jobs[index].retry();
-                    self.start_next_import();
-                }
-            }
+            Message::RemoveImport(id) => self.imports.remove(id),
+            Message::RetryImport(id) => self.imports.retry(id),
             Message::EditTrackName(index) => {
                 if let Some(source) = self.project.as_ref().and_then(|p| p.sources.get(index)) {
                     self.track_name_draft = Some((index, source.display_name()));
@@ -9519,7 +7777,7 @@ impl CleanSlateApp {
                         Ok(()) => {
                             self.track_name_draft = None;
                             self.messages.clear();
-                            self.render_generation.invalidate();
+                            self.export.invalidate();
                             self.mark_reference_edit();
                         }
                         Err(error) => self.messages = vec![error.to_string()],
@@ -9543,7 +7801,7 @@ impl CleanSlateApp {
                         self.timeline.seek(start);
                     }
                     if play {
-                        self.audition(true);
+                        self.play(true);
                     }
                 }
             }
@@ -9697,7 +7955,7 @@ impl CleanSlateApp {
                             || time >= protection.range.end
                     });
                     self.selected_gain_point = None;
-                    self.preview_error = project
+                    self.analysis.error = project
                         .replace_gain_constraints(constraints)
                         .err()
                         .map(|error| error.to_string());
@@ -9734,18 +7992,12 @@ impl CleanSlateApp {
             Message::ToggleMeterPlacement => self.meters_at_playhead = !self.meters_at_playhead,
             Message::WaveformDisplay(display) => self.waveform_display = display,
             Message::SoloTrack(track) => {
-                if self.reference_audition.is_some() {
-                    return Task::none();
-                }
                 if self
                     .project
                     .as_ref()
                     .is_some_and(|p| track < p.sources.len())
                 {
-                    self.solo_tracks ^= 1u64 << track;
-                    if let Some(audition) = &self.audition {
-                        audition.set_solo(self.solo_tracks);
-                    }
+                    self.audition.toggle_solo(track);
                 }
             }
             Message::ContextReference(speakers, replace) => {
@@ -9820,24 +8072,16 @@ impl CleanSlateApp {
                     }
                 }
             }
-            #[cfg(test)]
-            Message::Process => self.start_processing(),
             Message::Cancel => {
-                self.pending_export = None;
-                if let Some(processing) = &self.processing {
-                    processing.cancelled.store(true, Ordering::Relaxed);
-                }
-                if let Some(exporting) = &self.exporting {
-                    exporting.cancelled.store(true, Ordering::Relaxed);
-                }
+                self.export.cancel();
             }
             Message::Tick => {
                 self.poll_sources();
-                if self.source_loading.is_none() {
-                    self.poll_processing();
+                if self.imports.loading().is_none() {
+                    self.poll_analysis();
                 }
                 self.poll_audition();
-                self.poll_exporting();
+                self.poll_export();
             }
             Message::PlaybackFrame
             | Message::RequestClose(_)
@@ -9855,10 +8099,6 @@ impl CleanSlateApp {
             | Message::RestoreShortcut(_)
             | Message::RestoreAllShortcuts
             | Message::UnbindShortcut(_) => {}
-            #[cfg(test)]
-            Message::SpeechSensitivity(value) => {
-                self.preview_parameters.speech_sensitivity = 1.0 - value
-            }
             Message::EditSound(parameter) => {
                 if self.sound_modifiers.control() {
                     return self.update(Message::ResetSound(parameter));
@@ -9937,10 +8177,6 @@ impl CleanSlateApp {
             Message::Attenuation(value) => {
                 SoundParameter::Attenuation.set(&mut self.preview_parameters, value)
             }
-            #[cfg(test)]
-            Message::SpeechPadding(value) => {
-                self.preview_parameters.speech_padding_ms = effective_padding_ms(value)
-            }
             Message::OpenTime(value) => self.preview_parameters.open_ms = value,
             Message::CloseTime(value) => self.preview_parameters.close_ms = value,
             Message::MinimumGap(value) => self.preview_parameters.minimum_gap_ms = value,
@@ -9958,34 +8194,21 @@ impl CleanSlateApp {
                     Message::Processed => AuditionMode::Processed,
                     _ => AuditionMode::Removed,
                 };
-                self.set_audition_mode(mode);
-                if mode != AuditionMode::Removed
-                    && let Some(review) = &mut self.review
-                {
-                    review.set_comparison(if matches!(message, Message::Original) {
-                        Comparison::Original
-                    } else {
-                        Comparison::Processed
-                    });
-                }
+                self.audition
+                    .set_mode(mode, self.analysis.preview.is_some());
             }
             Message::Audition => {
-                if self.reference_audition.is_some() {
+                if self.audition.has_reference() {
                     self.toggle_reference_audition();
                 } else {
-                    self.audition(false);
+                    self.play(false);
                 }
             }
             Message::Stop => {
                 self.stop_audition();
             }
             Message::Previous => self.seek_to_selection_start(),
-            Message::MonitorGain(value) => {
-                self.monitor_db = value;
-                if let Some(audition) = &self.audition {
-                    audition.set_monitor(10.0_f32.powf(value / 20.0));
-                }
-            }
+            Message::MonitorGain(value) => self.audition.set_monitor(value),
             Message::KeyPressed(key, modifiers) => {
                 if self.sound_typing {
                     return Task::none();
@@ -10006,28 +8229,9 @@ impl CleanSlateApp {
                     self.calibration_selection = None;
                     self.selected_example = None;
                     self.example_draft = None;
-                    if let Some(review) = &mut self.review {
-                        review.clear_selection();
-                    }
                 }
             }
-            #[cfg(test)]
-            Message::OwnershipMode(enabled) => {
-                if !enabled {
-                    self.calibrating = false;
-                }
-                if let Some(project) = &mut self.project {
-                    match project.set_ownership_enabled(enabled) {
-                        Ok(()) => self.mark_reference_edit(),
-                        Err(error) => self.calibration_error = Some(error.to_string()),
-                    }
-                }
-            }
-            #[cfg(test)]
-            Message::CalibrationMode(enabled) => self.calibrating = enabled,
             Message::CalibrationTiming(enabled) => self.calibration_timing = enabled,
-            #[cfg(test)]
-            Message::SaveCalibration(kind, track) => self.save_calibration(kind, track),
             Message::ReferenceSpeaker(speaker, active) => {
                 self.reference_speakers.retain(|id| *id != speaker);
                 if active {
@@ -10072,16 +8276,14 @@ impl CleanSlateApp {
                 }
             }
             Message::AnalyzeReferences => {
-                self.reference_analyze_requested = true;
-                self.start_preview();
+                self.analysis_details_open = false;
+                if let Some(project) = &self.project {
+                    let update = self.analysis.request_analysis(project);
+                    self.apply_analysis(update);
+                }
             }
             Message::CancelAnalysis => {
-                self.preview_generation = self.preview_generation.wrapping_add(1);
-                self.reference_analyze_requested = false;
-                self.preview_pending = None;
-                if let Some(job) = &self.preview_processing {
-                    job.cancelled.store(true, Ordering::Relaxed);
-                }
+                self.analysis.cancel();
                 self.messages = vec!["Analysis cancelled; previous preview retained.".into()];
             }
             Message::GainTool(enabled) => {
@@ -10106,7 +8308,7 @@ impl CleanSlateApp {
                         project.redo_gain_edit()
                     };
                     if let Err(error) = result {
-                        self.preview_error = Some(error.to_string());
+                        self.analysis.error = Some(error.to_string());
                     }
                 }
                 self.rebuild_effective();
@@ -10118,7 +8320,7 @@ impl CleanSlateApp {
                     let mut constraints = project.gain_constraints();
                     constraints.manual_edits.retain(|edit| edit.id != id);
                     if let Err(error) = project.replace_gain_constraints(constraints) {
-                        self.preview_error = Some(error.to_string());
+                        self.analysis.error = Some(error.to_string());
                     }
                     self.rebuild_effective();
                 }
@@ -10146,7 +8348,7 @@ impl CleanSlateApp {
                         edit.points
                             .insert(after, crate::EnvelopePoint { time, gain });
                         if let Err(error) = project.replace_gain_constraints(constraints) {
-                            self.preview_error = Some(error.to_string());
+                            self.analysis.error = Some(error.to_string());
                         }
                         self.rebuild_effective();
                     }
@@ -10159,42 +8361,12 @@ impl CleanSlateApp {
                     let track = source.track_id;
                     match project.review_and_rebind_source(track) {
                         Ok(()) => self.mark_reference_edit(),
-                        Err(error) => self.preview_error = Some(error.to_string()),
-                    }
-                }
-            }
-            #[cfg(test)]
-            Message::SelectSupervisedWarning(index) => {
-                self.close_reference_menu();
-                if let Some(review) = &mut self.review {
-                    self.selection_track = None;
-                    self.reference_menu = None;
-                    review.select_warning(index);
-                    self.timeline.seek(review.playhead());
-                    self.timeline.set_selection(review.selection());
-                    if let Some(audition) = &self.audition {
-                        audition.seek(review.playhead());
+                        Err(error) => self.analysis.error = Some(error.to_string()),
                     }
                 }
             }
             Message::SaveProject => {
                 self.save_project(false);
-            }
-            #[cfg(test)]
-            Message::RemoveCalibration(index) => {
-                let id = self
-                    .project
-                    .as_ref()
-                    .and_then(|project| project.reference_labels().get(index))
-                    .map(|label| label.id);
-                if let Some(id) = id
-                    && let Some(project) = &mut self.project
-                {
-                    match project.remove_reference_label(id) {
-                        Ok(()) => self.mark_reference_edit(),
-                        Err(error) => self.calibration_error = Some(error.to_string()),
-                    }
-                }
             }
             Message::ProtectSelection => {
                 if let (Some(project), Some((start, end))) =
@@ -10207,12 +8379,12 @@ impl CleanSlateApp {
             }
             Message::Export => self.export_current(),
             Message::ExportLayout(layout) => {
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.settings.layout = layout;
                 }
             }
             Message::ExportEncoding(encoding) => {
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.settings.encoding = encoding;
                 }
             }
@@ -10221,11 +8393,11 @@ impl CleanSlateApp {
                     .set_directory(dialog_start_directory())
                     .pick_folder()
                     .map(|path| available_export_path(&path));
-                if let Some(dialog) = &mut self.export_dialog {
+                if let Some(dialog) = &mut self.export.dialog {
                     dialog.destination = destination;
                 }
             }
-            Message::CancelExportDialog => self.export_dialog = None,
+            Message::CancelExportDialog => self.export.dialog = None,
             Message::Help => {
                 self.help_open = true;
                 self.help_close_selected = false;
@@ -10361,15 +8533,7 @@ impl CleanSlateApp {
                 | TimelineEvent::DragEnd(sample) => {
                     self.timeline.seek(sample);
                     self.timeline.follow_playhead(self.playback_scroll);
-                    if let Some(range) = &mut self.audition_range {
-                        range.0 = sample.min(range.1);
-                    }
-                    if let Some(audition) = &self.audition {
-                        audition.seek(sample);
-                    }
-                    if let Some(review) = &mut self.review {
-                        review.seek(sample);
-                    }
+                    self.audition.seek(sample);
                 }
                 TimelineEvent::Zoom {
                     cursor_x,
@@ -10405,9 +8569,6 @@ impl CleanSlateApp {
                     }
                     self.timeline
                         .set_selection(Some((start.min(end), start.max(end))));
-                    if let Some(review) = &mut self.review {
-                        review.set_selection(start, end);
-                    }
                 }
             },
         }
@@ -10415,10 +8576,12 @@ impl CleanSlateApp {
             if let Some(project) = &mut self.project
                 && let Err(error) = project.set_parameters(self.preview_parameters)
             {
-                self.preview_error = Some(error.to_string());
+                self.analysis.error = Some(error.to_string());
                 self.preview_parameters = project.parameters();
             }
-            self.queue_preview(Duration::from_millis(40));
+            if let Some(project) = &self.project {
+                self.analysis.update_parameters(project);
+            }
         }
         Task::none()
     }
@@ -10451,18 +8614,13 @@ impl CleanSlateApp {
         } else {
             |event, status, _| application_input_event(event, status, false)
         });
-        let processing = if self.processing.is_some()
-            || self.exporting.is_some()
-            || self.sources_busy()
-            || self.preview_processing.is_some()
-            || self.preview_pending.is_some()
-            || self.audition_preparation.is_busy()
+        let processing = if self.export.is_busy()
+            || self.imports.is_busy()
+            || self.analysis.is_busy()
+            || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
         {
-            let interval = if self.preview_processing.is_some()
-                || self.preview_pending.is_some()
-                || self.sources_busy()
-            {
+            let interval = if self.analysis.is_busy() || self.imports.is_busy() {
                 10
             } else {
                 100
@@ -10471,13 +8629,13 @@ impl CleanSlateApp {
         } else {
             Subscription::none()
         };
-        let playback = if self.audition.is_some() && !self.window_minimized {
+        let playback = if self.audition.is_playing() && !self.window_minimized {
             window::frames().map(|_| Message::PlaybackFrame)
         } else {
             Subscription::none()
         };
         // Iced has no minimized event. Query only during playback, at two checks per second.
-        let visibility = if self.audition.is_some() {
+        let visibility = if self.audition.is_playing() {
             iced::time::every(Duration::from_millis(500)).map(|_| Message::CheckWindowVisibility)
         } else {
             Subscription::none()
@@ -11017,7 +9175,7 @@ impl CleanSlateApp {
             })
             .into();
         }
-        if let Some(dialog) = &self.export_dialog {
+        if let Some(dialog) = &self.export.dialog {
             return stack![
                 responsive(|size| self.workspace(
                     compact_workspace(size.width),
@@ -11084,12 +9242,12 @@ impl CleanSlateApp {
         choices = choices.push(
             text(format!(
                 "{} selected · {} accepted or reserved tracks · maximum 8",
-                self.import_choices.iter().filter(|c| c.selected).count(),
-                self.reserved_track_count()
+                self.imports.choices.iter().filter(|c| c.selected).count(),
+                self.imports.reserved_track_count(self.project.as_ref())
             ))
             .size(14),
         );
-        for (index, choice) in self.import_choices.iter().enumerate() {
+        for (index, choice) in self.imports.choices.iter().enumerate() {
             choices = choices.push(
                 column![
                     iced::widget::checkbox(choice.selected)
@@ -11115,15 +9273,20 @@ impl CleanSlateApp {
                 .spacing(12),
             );
         }
-        if self.import_choices.is_empty() && self.sources_busy() {
+        if self.imports.choices.is_empty() && self.imports.is_busy() {
             choices = choices.push(text(
-                self.source_loading
-                    .as_ref()
+                self.imports
+                    .loading()
                     .map_or("Inspecting source tracks…", |loading| loading.stage),
             ));
-            for (index, path) in self.loading_paths().iter().enumerate() {
+            for (index, path) in self
+                .imports
+                .loading_paths(self.project.as_ref())
+                .iter()
+                .enumerate()
+            {
                 choices = choices.push(text(format!("Track {}: {}", index + 1, path.display())));
-                if let Some(loading) = &self.source_loading
+                if let Some(loading) = self.imports.loading()
                     && let Some(cache) = loading.waveforms.get(index)
                 {
                     choices = choices.push(
@@ -11148,11 +9311,11 @@ impl CleanSlateApp {
             choices = choices.push(text(message));
         }
         let committing = self
-            .source_loading
-            .as_ref()
+            .imports
+            .loading()
             .is_some_and(|loading| loading.committing);
         let mut actions = row![].spacing(12);
-        if !self.import_choices.is_empty() {
+        if !self.imports.choices.is_empty() {
             actions = actions.push(
                 button("Import channels")
                     .style(primary_button)
@@ -11206,7 +9369,8 @@ impl CleanSlateApp {
         if let Some(project) = &self.project {
             for (index, source) in project.sources.iter().enumerate() {
                 if !self
-                    .import_jobs
+                    .imports
+                    .jobs()
                     .iter()
                     .any(|job| job.track_ids.contains(&source.track_id))
                 {
@@ -11214,7 +9378,7 @@ impl CleanSlateApp {
                 }
             }
         }
-        for (job_index, job) in self.import_jobs.iter().enumerate() {
+        for (job_index, job) in self.imports.jobs().iter().enumerate() {
             for channel in 0..job.sources.len() {
                 if job.accepted {
                     if let Some(index) = self.project.as_ref().and_then(|p| {
@@ -11240,21 +9404,24 @@ impl CleanSlateApp {
     }
 
     fn workspace_status(&self) -> String {
-        if self.sources_busy() {
+        if self.imports.is_busy() {
             let queued = self
-                .import_jobs
+                .imports
+                .jobs()
                 .iter()
                 .filter(|job| !job.accepted && job.error.is_none() && job.events.is_none())
                 .count();
             let stage = self
-                .import_jobs
+                .imports
+                .jobs()
                 .iter()
                 .find(|job| job.events.is_some())
                 .map_or("Inspecting source metadata", |job| job.status.as_str());
             return format!(
                 "{} accepted · {} pending · {queued} queued · {stage}",
                 self.project.as_ref().map_or(0, |p| p.sources.len()),
-                self.import_jobs
+                self.imports
+                    .jobs()
                     .iter()
                     .filter(|j| !j.accepted)
                     .map(|j| j.sources.len())
@@ -11264,14 +9431,14 @@ impl CleanSlateApp {
         let Some(project) = &self.project else {
             return "Import tracks to begin".into();
         };
-        if self.preview_processing.is_some() {
+        if self.analysis.running().is_some() {
             return "Analyzing".into();
         }
         let (missing, room) = self.missing_references();
         if !missing.is_empty() || !room {
             return "Add speaker and room-tone examples".into();
         }
-        if let Some(result) = &self.supervised_result {
+        if let Some(result) = &self.analysis.result {
             if !result.snapshot.matches(project) {
                 return "Analysis needs updating".into();
             }
@@ -11284,7 +9451,7 @@ impl CleanSlateApp {
         let Some(project) = &self.project else {
             return "Open a project or import speaker tracks, including multichannel WAVs.";
         };
-        if self.preview_processing.is_some() {
+        if self.analysis.running().is_some() {
             return "Analyzing. Original playback remains available.";
         }
         if !project.pending_source_reviews().is_empty()
@@ -11302,7 +9469,7 @@ impl CleanSlateApp {
         if project.require_alignment().is_err() {
             return "Confirm synchronized recording starts below before Analyze.";
         }
-        if self.reference_stale || self.supervised_result.is_none() {
+        if self.analysis.stale || self.analysis.result.is_none() {
             return "Run Analyze to apply your saved examples.";
         }
         "Audition Processed or Removed, then export."
@@ -11310,9 +9477,9 @@ impl CleanSlateApp {
 
     fn analysis_is_next_action(&self) -> bool {
         let (missing, room) = self.missing_references();
-        self.preview_processing.is_none()
-            && !self.sources_busy()
-            && (self.reference_stale || self.supervised_result.is_none())
+        self.analysis.running().is_none()
+            && !self.imports.is_busy()
+            && (self.analysis.stale || self.analysis.result.is_none())
             && missing.is_empty()
             && room
             && self.project.as_ref().is_some_and(|project| {
@@ -11392,7 +9559,8 @@ impl CleanSlateApp {
         if let Some(notice) = project.calibration_notice()
             && (!project.pending_source_reviews().is_empty()
                 || self
-                    .supervised_result
+                    .analysis
+                    .result
                     .as_ref()
                     .is_none_or(|result| !result.snapshot.matches(project)))
         {
@@ -11607,12 +9775,9 @@ impl CleanSlateApp {
 
     fn export_controls(&self) -> Element<'_, Message> {
         let mut controls = column![].spacing(8);
-        if let Some(processing) = &self.processing {
+        if let Some(percent) = self.export.render_progress() {
             controls = controls
-                .push(text(format!(
-                    "Preparing WAV files: {}%",
-                    processing.progress.load(Ordering::Relaxed)
-                )))
+                .push(text(format!("Preparing WAV files: {percent}%")))
                 .push(
                     button("Cancel WAV preparation")
                         .style(secondary_button)
@@ -11632,14 +9797,14 @@ impl CleanSlateApp {
                     .on_press_maybe(self.can_prepare_export().then_some(LegacyButton::Export)),
             );
         }
-        if self.exporting.is_some() {
+        if self.export.is_saving() {
             controls = controls.push(text("Checking and saving WAV files…")).push(
                 button("Cancel saving")
                     .style(secondary_button)
                     .on_press(LegacyButton::Cancel),
             );
         }
-        if let Some(error) = &self.export_error {
+        if let Some(error) = &self.export.error {
             controls = controls.push(
                 container(scrollable(
                     text(format!("Export blocked: {error}"))
@@ -11766,18 +9931,19 @@ impl CleanSlateApp {
     }
 
     fn workspace(&self, compact: bool, _height: f32, width: f32) -> Element<'_, Message> {
-        let ownership_stale = self.reference_stale;
+        let ownership_stale = self.analysis.stale;
         let ownership_states = self
-            .supervised_result
+            .analysis
+            .result
             .as_ref()
             .and_then(|analysis| analysis.temporal.states_at(self.timeline.playhead()).ok());
-        let ownership_estimates = self.supervised_result.as_ref().and_then(|analysis| {
+        let ownership_estimates = self.analysis.result.as_ref().and_then(|analysis| {
             analysis
                 .ownership
                 .estimates_at(self.timeline.playhead())
                 .ok()
         });
-        let ownership_status = match (&self.project, &self.supervised_result, &ownership_states) {
+        let ownership_status = match (&self.project, &self.analysis.result, &ownership_states) {
             (Some(project), Some(_), Some(states)) => {
                 let speakers = project
                     .sources
@@ -11836,7 +10002,7 @@ impl CleanSlateApp {
                     .then_some(LegacyButton::NewProject)
             ),
             button("Open project").style(quiet_button).on_press_maybe(
-                (!self.sources_busy() && self.processing.is_none())
+                (!self.imports.is_busy() && !self.export.is_rendering())
                     .then_some(LegacyButton::OpenProject)
             ),
             self.action_control(
@@ -11852,7 +10018,7 @@ impl CleanSlateApp {
         .align_y(iced::Center);
 
         let mut timeline_content = column![].spacing(6).height(Fill);
-        if self.import_jobs.iter().any(|job| !job.accepted) {
+        if self.imports.jobs().iter().any(|job| !job.accepted) {
             timeline_content = timeline_content.push(row![
                 text("Pending audio is excluded from Save, Analyze and Export. Ready tracks remain editable.").size(14),
                 button("Cancel all pending").style(secondary_button).on_press(LegacyButton::CancelPendingImports)
@@ -11862,7 +10028,7 @@ impl CleanSlateApp {
             timeline_content =
                 timeline_content.push(text(error).size(14).color(self.appearance.colors().error));
         }
-        if self.project.is_none() && self.import_jobs.is_empty() {
+        if self.project.is_none() && self.imports.jobs().is_empty() {
             timeline_content = timeline_content.push(
                 container(
                     column![
@@ -11880,7 +10046,7 @@ impl CleanSlateApp {
                 .height(Fill),
             );
         }
-        if self.project.is_some() || !self.import_jobs.is_empty() {
+        if self.project.is_some() || !self.imports.jobs().is_empty() {
             timeline_content = timeline_content.push(
                 container(
                     canvas(
@@ -11898,7 +10064,7 @@ impl CleanSlateApp {
             );
             for (accepted, pending) in self.import_display_rows() {
                 if let Some((job_index, channel)) = pending {
-                    let job = &self.import_jobs[job_index];
+                    let job = &self.imports.jobs()[job_index];
                     let id = job.id;
                     let mut actions = row![
                         text(job.sources[channel].display_name()).size(14),
@@ -12009,19 +10175,19 @@ impl CleanSlateApp {
                 };
                 let mut header = row![
                     button(
-                        text(if self.solo_tracks & (1u64 << index) != 0 {
+                        text(if self.audition.is_soloed(index) {
                             "Solo · on"
                         } else {
                             "Solo"
                         })
                         .size(14)
                     )
-                    .style(if self.solo_tracks & (1u64 << index) != 0 {
+                    .style(if self.audition.is_soloed(index) {
                         selected_button
                     } else {
                         secondary_button
                     })
-                    .selected(self.solo_tracks & (1u64 << index) != 0)
+                    .selected(self.audition.is_soloed(index))
                     .on_press(LegacyButton::SoloTrack(index)),
                     title,
                     text(if self.editing_track() == Some(index) {
@@ -12061,7 +10227,7 @@ impl CleanSlateApp {
                         .iter()
                         .find(|estimate| estimate.track == source.track_id)
                 {
-                    let state = self.supervised_result.as_ref().and_then(|analysis| {
+                    let state = self.analysis.result.as_ref().and_then(|analysis| {
                         let index = analysis
                             .temporal
                             .tracks
@@ -12131,7 +10297,10 @@ impl CleanSlateApp {
                                 cache,
                                 &self.timeline,
                                 move |event| Message::TrackTimeline(index, event),
-                                self.preview.as_ref().map(|preview| (preview, index)),
+                                self.analysis
+                                    .preview
+                                    .as_ref()
+                                    .map(|preview| (preview, index)),
                                 self.selecting_range || self.calibrating,
                             )
                             .with_revision(self.drawing_revision)
@@ -12174,11 +10343,13 @@ impl CleanSlateApp {
                             track: source.track_id,
                             viewport: &self.timeline,
                             automatic: self
-                                .effective_result
+                                .analysis
+                                .effective
                                 .as_ref()
                                 .and_then(|result| result.automatic.get(index))
                                 .map(AsRef::as_ref),
                             effective: self
+                                .analysis
                                 .preview
                                 .as_ref()
                                 .and_then(|preview| preview.envelopes.get(index)),
@@ -12231,9 +10402,9 @@ impl CleanSlateApp {
         );
         let mut waveform_modes = row![].spacing(4).align_y(iced::Center);
         for mode in [
-            waveform::WaveformDisplay::Original,
-            waveform::WaveformDisplay::Processed,
-            waveform::WaveformDisplay::Both,
+            timeline_canvas::WaveformDisplay::Original,
+            timeline_canvas::WaveformDisplay::Processed,
+            timeline_canvas::WaveformDisplay::Both,
         ] {
             let selected = self.waveform_display == mode;
             let control = button(container(ToolbarIcon::Waveform(mode).view(None)).center(Fill))
@@ -12296,13 +10467,9 @@ impl CleanSlateApp {
                 || !project.pending_source_reviews().is_empty()
                 || project.sources.iter().any(|source| !source.available)
         });
-        let preview_state: Element<'_, Message> = if let Some(processing) = &self.preview_processing
+        let preview_state: Element<'_, Message> = if let Some(processing) = self.analysis.running()
         {
-            let stage = processing
-                .feedback
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let seconds = processing.elapsed().as_secs();
             column![
                 row![
                     inspector_heading("Analyzing"),
@@ -12312,14 +10479,9 @@ impl CleanSlateApp {
                         .on_press(LegacyButton::CancelAnalysis),
                 ]
                 .align_y(iced::Center),
-                text(format!(
-                    "Elapsed {:02}:{:02}",
-                    processing.started_at.elapsed().as_secs() / 60,
-                    processing.started_at.elapsed().as_secs() % 60
-                ))
-                .size(14),
-                text(stage).size(14),
-                text(if self.preview.is_some() {
+                text(format!("Elapsed {:02}:{:02}", seconds / 60, seconds % 60)).size(14),
+                text(processing.stage()).size(14),
+                text(if self.analysis.preview.is_some() {
                     "Previous completed preview remains available"
                 } else {
                     "No completed preview yet"
@@ -12328,7 +10490,7 @@ impl CleanSlateApp {
             ]
             .spacing(6)
             .into()
-        } else if let Some(error) = &self.preview_error {
+        } else if let Some(error) = &self.analysis.error {
             text(format!("Preview failed: {error}"))
                 .size(14)
                 .color(self.appearance.colors().error)
@@ -12337,7 +10499,7 @@ impl CleanSlateApp {
             inspector_heading("Sources need review")
                 .color(self.appearance.colors().warning)
                 .into()
-        } else if self.reference_stale {
+        } else if self.analysis.stale {
             text("Analysis needs updating")
                 .color(self.appearance.colors().warning)
                 .font(iced::Font {
@@ -12345,7 +10507,7 @@ impl CleanSlateApp {
                     ..iced::Font::with_name("Segoe UI")
                 })
                 .into()
-        } else if self.preview.is_some() {
+        } else if self.analysis.preview.is_some() {
             row![
                 container(Space::new().width(5).height(5)).style(|theme| container::Style {
                     background: Some(colors(theme).success.into()),
@@ -12367,7 +10529,8 @@ impl CleanSlateApp {
                 )
                 .style(quiet_button)
                 .on_press_maybe(
-                    self.analysis_details
+                    self.analysis
+                        .timings
                         .as_ref()
                         .map(|_| LegacyButton::AnalysisDetails(!self.analysis_details_open))
                 ),
@@ -12440,11 +10603,11 @@ impl CleanSlateApp {
         ]
         .spacing(12);
         let mut inspector_header = column![preview_state].spacing(6);
-        if self.preview.is_none()
-            || self.reference_stale
+        if self.analysis.preview.is_none()
+            || self.analysis.stale
             || setup_required
-            || self.preview_error.is_some()
-            || self.preview_processing.is_some()
+            || self.analysis.error.is_some()
+            || self.analysis.running().is_some()
         {
             inspector_header = inspector_header.push(
                 text(self.next_action())
@@ -12452,10 +10615,10 @@ impl CleanSlateApp {
                     .color(self.appearance.colors().muted),
             );
         }
-        if self.preview.is_some()
-            && !self.reference_stale
-            && self.preview_processing.is_none()
-            && let Some(details) = &self.analysis_details
+        if self.analysis.preview.is_some()
+            && !self.analysis.stale
+            && self.analysis.running().is_none()
+            && let Some(details) = &self.analysis.timings
         {
             let mut timings = column![].spacing(4);
             for (index, (label, seconds)) in details.iter().enumerate() {
@@ -12546,7 +10709,7 @@ impl CleanSlateApp {
             .padding(16)
             .width(if compact { Fill } else { Length::Fixed(340.0) })
             .style(editor_panel);
-        let inspector: Element<'_, Message> = if self.project.is_none() && self.sources_busy() {
+        let inspector: Element<'_, Message> = if self.project.is_none() && self.imports.is_busy() {
             container(column![text("Loading tracks").size(20),
                 text("Waveforms appear as tracks load. Once the source checks finish, add speaker examples and run Analyze."),
                   text("You can scroll the tracks and drop more audio files. Editing becomes available when the import is validated."),
@@ -12554,20 +10717,16 @@ impl CleanSlateApp {
         } else {
             inspector.into()
         };
-        let can_audition = self.preview.is_some()
-            || self.audition_mode == AuditionMode::Original
+        let can_audition = self.analysis.preview.is_some()
+            || self.audition.mode == AuditionMode::Original
                 && self
                     .project
                     .as_ref()
                     .is_some_and(|project| crate::original_envelopes(project).is_ok());
-        let can_stop = self.audition.is_some()
-            || self.audition_range.is_some()
-            || self.audition_preparation.is_busy();
-        let playback_icon = if self
-            .reference_audition
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.paused)
-        {
+        let can_stop = self.audition.is_playing()
+            || self.audition.is_waiting()
+            || self.audition.is_preparing();
+        let playback_icon = if self.audition.reference_paused() == Some(false) {
             ToolbarIcon::Pause
         } else {
             ToolbarIcon::Play
@@ -12577,9 +10736,9 @@ impl CleanSlateApp {
             self.timeline.playhead() / TICKS_PER_SECOND / 60,
             (self.timeline.playhead() % (TICKS_PER_SECOND * 60)) as f64 / TICKS_PER_SECOND as f64
         ))];
-        if let Some(status) = self.audition_status().or_else(|| {
-            self.audition_preparation
-                .is_busy()
+        if let Some(status) = self.audition.status().or_else(|| {
+            self.audition
+                .is_preparing()
                 .then_some("Preparing playback…")
         }) {
             timestamp = timestamp.push(text(status).size(13));
@@ -12654,8 +10813,8 @@ impl CleanSlateApp {
                 LegacyButton::Removed,
             ),
         ] {
-            let selected = self.audition_mode == mode;
-            let enabled = mode == AuditionMode::Original || self.preview.is_some();
+            let selected = self.audition.mode == mode;
+            let enabled = mode == AuditionMode::Original || self.analysis.preview.is_some();
             listening_modes = listening_modes.push(
                 self.shortcut_control(
                     command,
@@ -12678,8 +10837,8 @@ impl CleanSlateApp {
         }
         let listening = row![
             listening_modes,
-            text(format!("Monitor {:+.1} dB", self.monitor_db)),
-            slider(-24.0..=6.0, self.monitor_db, Message::MonitorGain)
+            text(format!("Monitor {:+.1} dB", self.audition.monitor_db)),
+            slider(-24.0..=6.0, self.audition.monitor_db, Message::MonitorGain)
                 .step(1.0_f32)
                 .width(120),
         ]
@@ -12849,9 +11008,9 @@ impl CleanSlateApp {
                     );
                 }
             }
-            if let Some(status) = self.audition_status() {
+            if let Some(status) = self.audition.status() {
                 menu = menu.push(text(status).size(14));
-            } else if self.reference_audition.as_ref().is_some_and(|s| s.paused) {
+            } else if self.audition.reference_paused() == Some(true) {
                 menu = menu.push(
                     text(format!(
                         "Audition paused · {} resumes",
@@ -12859,7 +11018,7 @@ impl CleanSlateApp {
                     ))
                     .size(14),
                 );
-            } else if self.audition.is_none()
+            } else if !self.audition.is_playing()
                 && let Some(error) = self.messages.first()
             {
                 menu = menu.push(text(error).size(14));

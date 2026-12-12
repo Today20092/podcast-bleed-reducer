@@ -1,28 +1,13 @@
 //! Direct native delivery of an accepted sparse envelope, with private completion.
-use crate::audio_io::AtomicOutput;
+use super::{ExportEncoding, RenderGeneration};
+use crate::storage::AtomicOutput;
 use crate::{AnalysisRecipe, EditorAnalysisResult, EffectiveEnvelopes, Project, RenderBlocker};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
-
-#[derive(Default)]
-pub struct RenderGeneration(pub(crate) Mutex<u64>);
-impl RenderGeneration {
-    pub fn current(&self) -> u64 {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-    pub fn invalidate(&self) {
-        let mut value = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        *value = value.wrapping_add(1);
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupervisedRenderSnapshot {
@@ -111,61 +96,21 @@ impl PublishedSupervisedRender {
         Ok(())
     }
 }
-pub fn prepare_supervised_render(
-    project: &Project,
-    analysis: &EditorAnalysisResult,
-    effective: &EffectiveEnvelopes,
-    snapshot: &SupervisedRenderSnapshot,
-    destination: &Path,
-    progress: &AtomicU8,
-    cancelled: Option<&AtomicBool>,
-) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    prepare_render(
-        project,
-        analysis,
-        effective,
-        snapshot,
-        destination,
-        progress,
-        cancelled,
-        crate::ExportEncoding::PreserveSource,
-    )
-}
 
-/// Lossless f32 intermediate for final export encoding, before any integer dither.
-pub fn prepare_supervised_float_render(
+/// Render accepted envelopes to private WAVs. Exports start from `Float32`, the lossless
+/// intermediate, so integer dither is applied only once.
+#[allow(clippy::too_many_arguments)] // The full identity of one render job.
+pub fn prepare_render(
     project: &Project,
     analysis: &EditorAnalysisResult,
     effective: &EffectiveEnvelopes,
     snapshot: &SupervisedRenderSnapshot,
     destination: &Path,
+    encoding: ExportEncoding,
     progress: &AtomicU8,
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    prepare_render(
-        project,
-        analysis,
-        effective,
-        snapshot,
-        destination,
-        progress,
-        cancelled,
-        crate::ExportEncoding::Float32,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn prepare_render(
-    project: &Project,
-    analysis: &EditorAnalysisResult,
-    effective: &EffectiveEnvelopes,
-    snapshot: &SupervisedRenderSnapshot,
-    destination: &Path,
-    progress: &AtomicU8,
-    cancelled: Option<&AtomicBool>,
-    encoding: crate::ExportEncoding,
-) -> Result<PreparedSupervisedRender, RenderBlocker> {
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     if SupervisedRenderSnapshot::capture(project, analysis, effective)? != *snapshot {
         return Err(RenderBlocker("Final render snapshot changed.".into()));
     }
@@ -189,7 +134,7 @@ fn prepare_render(
     }
     let mut files = Vec::new();
     for (i, source) in project.sources.iter().enumerate() {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let name = format!(
             "{:02}-{}.wav",
             i + 1,
@@ -219,7 +164,7 @@ fn prepare_render(
         files.push(RenderedFile {
             name,
             metadata: crate::SourceMetadata::read_cancellable(&path, cancelled)?,
-            sha256: crate::project::fingerprint_cancellable(&path, cancelled)?,
+            sha256: crate::storage::fingerprint_cancellable(&path, cancelled)?,
         });
         progress.store(
             ((i + 1) * 90 / project.sources.len()) as u8,
@@ -229,7 +174,7 @@ fn prepare_render(
     let mut regions = Vec::new();
     for (i, region) in analysis.temporal.regions().iter().enumerate() {
         if i % 1024 == 0 {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
         }
         let owners: Vec<_> = region
             .states
@@ -249,16 +194,16 @@ fn prepare_render(
         };
         regions.push(serde_json::json!({"start":region.start,"end":region.end,"decision":decision,"owners":owners,"affected_track":null,"applied_attenuation_db":0,"evidence_reasons":[],"review_warning":null}));
     }
-    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"supervised_warnings":crate::ReviewWorkspace::from_ownership(&analysis.temporal).warnings})) .map_err(|e|RenderBlocker(e.to_string()))?;
+    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"supervised_warnings":analysis.temporal.review_warnings()})) .map_err(|e|RenderBlocker(e.to_string()))?;
     output.write_report(&report)?;
-    crate::prepared_analysis::check_cancelled(cancelled)?;
+    crate::storage::check_cancelled(cancelled)?;
     progress.store(95, Ordering::Relaxed);
     Ok(PreparedSupervisedRender {
         output,
         record: RenderRecord {
             snapshot: snapshot.clone(),
             report: destination.join("report.json"),
-            report_sha256: format!("{:x}", Sha256::digest(report.as_bytes())),
+            report_sha256: crate::storage::sha256_hex(report.as_bytes()),
             files,
         },
     })
@@ -274,7 +219,7 @@ impl PreparedSupervisedRender {
         project.validate_sources_cancellable(cancelled)?;
         for file in &self.record.files {
             let path = self.output.path(&file.name);
-            if crate::project::fingerprint_cancellable(&path, cancelled)? != file.sha256
+            if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
                 || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
             {
                 return Err(RenderBlocker(
@@ -282,7 +227,7 @@ impl PreparedSupervisedRender {
                 ));
             }
         }
-        if crate::project::fingerprint_cancellable(&self.output.path("report.json"), cancelled)?
+        if crate::storage::fingerprint_cancellable(&self.output.path("report.json"), cancelled)?
             != self.record.report_sha256
         {
             return Err(RenderBlocker(
@@ -290,9 +235,9 @@ impl PreparedSupervisedRender {
             ));
         }
         self.output.sync_all()?;
-        let _guard = generation.0.lock().unwrap_or_else(|e| e.into_inner());
-        crate::prepared_analysis::check_cancelled(cancelled)?;
-        if *_guard != expected_generation
+        let guard = generation.hold();
+        crate::storage::check_cancelled(cancelled)?;
+        if *guard != expected_generation
             || !self.record.snapshot.matches(project)
             || Project::saved_sound_identity(project.path())? != self.record.snapshot.sound_identity
         {
@@ -302,7 +247,7 @@ impl PreparedSupervisedRender {
             ));
         }
         project.validate_interactive_sources()?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.output.commit()?;
         Ok(PublishedSupervisedRender {
             record: self.record,

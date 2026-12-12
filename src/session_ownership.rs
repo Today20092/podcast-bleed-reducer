@@ -4,7 +4,6 @@ use crate::{
     OwnershipTrainingSettings, PreparedAnalysisAudio, Project, RenderBlocker, SpeakerId,
     SpeakerMapping, TICKS_PER_SECOND, TrackId,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -12,6 +11,12 @@ use std::{
         atomic::{AtomicBool, AtomicU8},
     },
 };
+
+impl From<cleanslate_ownership_model::RenderBlocker> for crate::RenderBlocker {
+    fn from(error: cleanslate_ownership_model::RenderBlocker) -> Self {
+        Self(error.0)
+    }
+}
 pub const OWNERSHIP_FEATURE_RECIPE: &str =
     "acoustic-raw-silero-acoustic08-uniontruth-centers-fulltime-classcap2048-trackbound-v3";
 pub const OWNERSHIP_FRAME_TICKS: u64 = TICKS_PER_SECOND * 32 / 1000;
@@ -112,7 +117,7 @@ pub struct SessionOwnership {
 }
 impl SessionOwnership {
     pub(crate) fn source_identity(project: &Project) -> String {
-        hash(&serde_json::json!(
+        crate::storage::json_sha256(&serde_json::json!(
             project
                 .sources
                 .iter()
@@ -122,7 +127,7 @@ impl SessionOwnership {
     }
     /// Current trusted truth and source bindings, excluding gain or manual edits.
     pub(crate) fn reference_identity(project: &Project) -> String {
-        hash(
+        crate::storage::json_sha256(
             &serde_json::json!({"sources":project.sources.iter().map(|s|(s.track_id,s.speaker_id,&s.fingerprint,s.metadata.grid)).collect::<Vec<_>>(),"references":project.reference_labels()}),
         )
     }
@@ -137,7 +142,7 @@ impl SessionOwnership {
         project: &Project,
         cancelled: Option<&AtomicBool>,
     ) -> Result<crate::TemporalEvidenceGrid, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         if self.reference_identity != Self::reference_identity(project) {
             return Err(RenderBlocker(
                 "Ownership analysis does not match current sources and references.".into(),
@@ -146,7 +151,7 @@ impl SessionOwnership {
         let mut rows = vec![Vec::with_capacity(self.frame_count()); self.tracks.len()];
         for frame in 0..self.frame_count() {
             if frame % 1024 == 0 {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
             }
             for (track, estimate) in self
                 .estimates_at(frame as u64 * OWNERSHIP_FRAME_TICKS)?
@@ -182,7 +187,7 @@ impl SessionOwnership {
         )?;
         result.bind_upstream_identity(&self.cache_key);
         result.set_acoustic_only(self.acoustic_only);
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         Ok(result)
     }
     pub fn frame_count(&self) -> usize {
@@ -274,7 +279,7 @@ impl SessionOwnershipCache {
         cancelled: Option<&AtomicBool>,
         feedback: &dyn Fn(&str),
     ) -> Result<Arc<SessionOwnership>, RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         feedback("Measuring acoustic relationships between tracks");
         let acoustics = self.acoustics.analyze(project, audio, cancelled)?;
         let mapping = SpeakerMapping {
@@ -285,7 +290,7 @@ impl SessionOwnershipCache {
                 .collect(),
             issues: vec![],
             readiness: crate::reference_readiness(project, audio, cancelled)?,
-            cache_key: hash(
+            cache_key: crate::storage::json_sha256(
                 &serde_json::json!({"recipe":"human-assigned-acoustic-v1","references":SessionOwnership::reference_identity(project)}),
             ),
         };
@@ -303,16 +308,16 @@ impl SessionOwnershipCache {
             .into_iter()
             .max()
             .unwrap_or(0);
-        let key = hash(
-            &serde_json::json!({"recipe":OWNERSHIP_FEATURE_RECIPE,"model":crate::OWNERSHIP_MODEL_RECIPE,"mapping":mapping.cache_key,"acoustics":acoustics.cache_key,"settings":settings}),
+        let key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":OWNERSHIP_FEATURE_RECIPE,"model":cleanslate_ownership_model::OWNERSHIP_MODEL_RECIPE,"mapping":mapping.cache_key,"acoustics":acoustics.cache_key,"settings":settings}),
         );
         if let Some(accepted) = &self.accepted
             && accepted.cache_key == key
         {
             return Ok(accepted.clone());
         }
-        let vad_key = hash(
-            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":format!("{:x}",Sha256::digest(include_bytes!("../assets/silero_vad.onnx"))),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
+        let vad_key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
         );
         let vad = if let Some(vad) = &self.vad
             && vad.key == vad_key
@@ -327,7 +332,7 @@ impl SessionOwnershipCache {
                 .checked_mul(3)
                 .and_then(|count| usize::try_from(count).ok())
                 .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
-            let facts = crate::vad::prepare_analysis_tracks_with_feedback(
+            let facts = crate::vad::prepare_analysis_tracks(
                 audio,
                 count,
                 &AtomicU8::new(0),
@@ -362,7 +367,7 @@ impl SessionOwnershipCache {
         let frames = duration.div_ceil(OWNERSHIP_FRAME_TICKS) as usize;
         let mut examples: Vec<Vec<OwnershipTrainingExample>> = vec![vec![]; project.sources.len()];
         for start in (0..frames).step_by(BLOCK) {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             let end = (start + BLOCK).min(frames);
             if !truth.range(start..end).next().is_some() {
                 continue;
@@ -421,7 +426,7 @@ impl SessionOwnershipCache {
         } else {
             let mut models = vec![];
             for (track, source) in project.sources.iter().enumerate() {
-                crate::prepared_analysis::check_cancelled(cancelled)?;
+                crate::storage::check_cancelled(cancelled)?;
                 let rows = capped_rows(&examples[track]);
                 let model =
                     OwnershipModel::train(names[track].clone(), &rows, settings, cancelled)?;
@@ -463,7 +468,7 @@ impl SessionOwnershipCache {
         };
         feedback("Applying learned speaker activity across the recording");
         for start in (0..frames).step_by(BLOCK) {
-            crate::prepared_analysis::check_cancelled(cancelled)?;
+            crate::storage::check_cancelled(cancelled)?;
             let end = (start + BLOCK).min(frames);
             for frame in start..end {
                 result.global_activity.push(
@@ -500,7 +505,7 @@ impl SessionOwnershipCache {
         // Validate mutable disk boundaries once more before installing a completed derivation.
         feedback("Verifying analysis audio before accepting speaker activity");
         self.acoustics.analyze(project, audio, cancelled)?;
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         self.stats.model_fits += new_fits;
         self.stats.probability_passes += 1;
         self.models = Some(Arc::new(result.models.as_ref().unwrap().clone()));
@@ -508,9 +513,6 @@ impl SessionOwnershipCache {
         self.accepted = Some(result.clone());
         Ok(result)
     }
-}
-fn hash(value: &serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 type TruthFrames = BTreeMap<usize, Vec<SpeakerId>>;
 fn truth_frames(project: &Project) -> Result<(TruthFrames, BTreeSet<usize>), RenderBlocker> {

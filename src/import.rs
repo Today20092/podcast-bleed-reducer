@@ -1,7 +1,7 @@
 //! Transient recording jobs. Provisional audio never enters a Project.
 use crate::{
     AudioSource, RenderBlocker, SourceMetadata, SourceStamp, project::SourceIdentity,
-    waveform::WaveformCache,
+    waveform_cache::WaveformCache,
 };
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -127,7 +127,7 @@ fn prepare(
         .iter()
         .map(|s| s.metadata(Some(cancelled)))
         .collect::<Result<Vec<_>, _>>()?;
-    crate::engine::validate_source_metadata(&metadata)?;
+    crate::audio_io::validate_source_metadata(&metadata)?;
     send(
         sender,
         Event::Metadata(
@@ -145,7 +145,7 @@ fn prepare(
     let preview_ms = started.elapsed().as_millis();
     let mut last = Instant::now() - Duration::from_secs(1);
     let fingerprint =
-        crate::project::fingerprint_progress(&sources[0].path, Some(cancelled), |done, total| {
+        crate::storage::fingerprint_progress(&sources[0].path, Some(cancelled), |done, total| {
             if last.elapsed() >= Duration::from_millis(100) || done == total {
                 let _ = sender.try_send(Event::Progress("Checking source identity", done, total));
                 last = Instant::now();
@@ -159,14 +159,14 @@ fn prepare(
     let cached = fingerprints
         .iter()
         .zip(&metadata)
-        .map(|(h, m)| crate::waveform::import_cache(h, *m))
+        .map(|(h, m)| crate::waveform_cache::import_cache(h, *m))
         .collect::<Option<Vec<_>>>();
     if let Some(cached) = &cached {
         send(sender, Event::Preview(cached.clone()))?;
     }
     let mut builders: Vec<_> = sources
         .iter()
-        .map(|_| crate::waveform::WaveformBuilder::default())
+        .map(|_| crate::waveform_cache::WaveformBuilder::default())
         .collect();
     let mut counts = vec![0_u64; sources.len()];
     let mut last_refinement = Instant::now();
@@ -230,7 +230,7 @@ fn prepare(
             "Source changed during import; Retry to inspect it again.".into(),
         ));
     }
-    crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+    crate::storage::check_cancelled(Some(cancelled))?;
     let identities = sources
         .iter()
         .cloned()
@@ -243,8 +243,8 @@ fn prepare(
     for ((fingerprint, metadata), waveform) in
         fingerprints.into_iter().zip(metadata).zip(&waveforms)
     {
-        crate::prepared_analysis::check_cancelled(Some(cancelled))?;
-        crate::waveform::save_import_cache(fingerprint, metadata, waveform);
+        crate::storage::check_cancelled(Some(cancelled))?;
+        crate::waveform_cache::save_import_cache(fingerprint, metadata, waveform);
     }
     eprintln!(
         "IMPORT_STAGES preview_ms={preview_ms} hash_ms={} validation_ms={} total_ms={} container_hashes=1 selected_channels={}",
@@ -283,7 +283,7 @@ fn coarse_preview(
         let file_length = reader.inner.seek(SeekFrom::End(0))?;
         reader.inner.seek(SeekFrom::Start(12))?;
         let data_start = loop {
-            crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+            crate::storage::check_cancelled(Some(cancelled))?;
             let mut chunk = [0_u8; 8];
             reader.inner.read_exact(&mut chunk)?;
             let start = reader.inner.stream_position()?;
@@ -345,7 +345,7 @@ fn sampled_preview(
     let mut buffer = vec![0.0_f32; 128 * channels];
     let mut peaks = vec![Vec::new(); sources.len()];
     for start in (0..count).step_by(bucket) {
-        crate::prepared_analysis::check_cancelled(Some(cancelled))?;
+        crate::storage::check_cancelled(Some(cancelled))?;
         let length = 128.min(count - start);
         let read = read(start, length, &mut buffer[..length * channels])?;
         if read != length {
@@ -437,7 +437,8 @@ mod tests {
                     assert_eq!(identity.metadata, source.metadata(None).unwrap());
                 }
                 assert!(waveforms.iter().all(|w| w.sample_count == 30_001));
-                let reopened = crate::waveform::load_source_waveforms(&sources, |_, _| {}).unwrap();
+                let reopened =
+                    crate::waveform_cache::load_source_waveforms(&sources, |_, _| {}).unwrap();
                 assert_eq!(
                     serde_json::to_value(waveforms).unwrap(),
                     serde_json::to_value(reopened).unwrap()

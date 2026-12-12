@@ -1,5 +1,6 @@
 //! Read-only control ablation using one prepared cache and a saved session.
-use rust_app::{Decision, OwnershipSettings, PreviewCache, Project, Region, SourceStamp};
+use rust_app::legacy::{Decision, OwnershipSettings, PreviewCache, Region};
+use rust_app::{Project, SourceStamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Write, sync::atomic::AtomicU8, time::Instant};

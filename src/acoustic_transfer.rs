@@ -55,7 +55,7 @@ fn visit(
         }
     }
     for (start, end) in united {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let start = start.div_ceil(TICKS_PER_SECOND / 16_000) as usize + GUARD;
         let end = (end / (TICKS_PER_SECOND / 16_000)) as usize;
         let end = end.saturating_sub(GUARD);
@@ -215,7 +215,7 @@ pub(crate) fn residual_frames(
         .unwrap_or(0);
     let mut results = vec![Vec::with_capacity(length.div_ceil(512)); models.len()];
     for start in (0..length).step_by(4096) {
-        crate::prepared_analysis::check_cancelled(cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
         let end = (start + 4096).min(length);
         let left = start.saturating_sub(GUARD);
         let right = (end + GUARD).min(length);

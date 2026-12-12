@@ -76,12 +76,13 @@ fn multichannel_sources_train_and_deliver_the_same_native_samples_as_audition() 
         rust_app::SupervisedRenderSnapshot::capture(&project, &analysis, &effective).unwrap();
     let destination = root.join("delivery");
     let gate = rust_app::RenderGeneration::default();
-    rust_app::prepare_supervised_render(
+    rust_app::prepare_render(
         &project,
         &analysis,
         &effective,
         &snapshot,
         &destination,
+        rust_app::ExportEncoding::PreserveSource,
         &progress,
         None,
     )

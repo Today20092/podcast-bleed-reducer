@@ -1,8 +1,9 @@
 use bwavfile::WaveReader;
+use rust_app::legacy::{RunRequest, run};
 use rust_app::{
-    Rounding, RunRequest, SourceTimebase,
+    Rounding, SourceTimebase,
     release_gate::{Label, LabelKind, evaluate},
-    run, time_from_seconds,
+    time_from_seconds,
 };
 use std::{
     fs,

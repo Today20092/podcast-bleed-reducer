@@ -1,7 +1,6 @@
 //! Frozen build receipts are pinned before comparison, never inferred from scores.
 use crate::RenderBlocker;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -12,7 +11,7 @@ pub const FROZEN_BASELINE_COMMIT: &str = "6a60cc2bfe187ea889fd2d8bcc3344311cfd70
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FrozenExample {
-    kind: crate::CalibrationKind,
+    kind: crate::legacy::CalibrationKind,
     track: usize,
     start: u64,
     end: u64,
@@ -31,7 +30,7 @@ pub fn validate_frozen_development_settings(
     json: &str,
     cancel: Option<&AtomicBool>,
 ) -> Result<(), RenderBlocker> {
-    crate::prepared_analysis::check_cancelled(cancel)?;
+    crate::storage::check_cancelled(cancel)?;
     project.require_alignment()?;
     project.validate_sources_cancellable(cancel)?;
     let settings: FrozenSettings =
@@ -54,7 +53,7 @@ pub fn validate_frozen_development_settings(
         ));
     }
     for example in settings.examples {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         let source = project
             .sources
             .get(example.track)
@@ -67,13 +66,15 @@ pub fn validate_frozen_development_settings(
         }
         let usable = project.reference_labels().iter().any(|label| {
             let kind_matches = match example.kind {
-                crate::CalibrationKind::RoomTone => {
+                crate::legacy::CalibrationKind::RoomTone => {
                     label.active_speakers.is_empty()
                         && label
                             .reference_track
                             .is_none_or(|track| track == source.track_id)
                 }
-                crate::CalibrationKind::SoloSpeech => label.active_speakers == [source.speaker_id],
+                crate::legacy::CalibrationKind::SoloSpeech => {
+                    label.active_speakers == [source.speaker_id]
+                }
             };
             kind_matches
                 && label.sources.iter().any(|binding| {
@@ -128,8 +129,8 @@ pub fn verify_frozen_artifacts(
     expected_sha256: &str,
     cancel: Option<&AtomicBool>,
 ) -> Result<FrozenBuildReceipt, RenderBlocker> {
-    crate::prepared_analysis::check_cancelled(cancel)?;
-    if format!("{:x}", Sha256::digest(bytes)) != expected_sha256 {
+    crate::storage::check_cancelled(cancel)?;
+    if crate::storage::sha256_hex(bytes) != expected_sha256 {
         return Err(RenderBlocker(
             "Frozen baseline receipt checksum changed.".into(),
         ));
@@ -155,7 +156,7 @@ pub fn verify_frozen_artifacts(
     for artifact in &receipt.artifacts {
         if !names.insert(artifact.name.to_lowercase())
             || artifact.path.file_name().and_then(|s| s.to_str()) != Some(&artifact.name)
-            || crate::project::fingerprint_cancellable(&artifact.path, cancel)? != artifact.sha256
+            || crate::storage::fingerprint_cancellable(&artifact.path, cancel)? != artifact.sha256
         {
             return Err(RenderBlocker(
                 "Frozen baseline artifact identity or bytes changed.".into(),
@@ -171,7 +172,7 @@ pub fn verify_frozen_artifacts(
 }
 impl FrozenBuildReceipt {
     pub fn verify_checkout(&self, cancel: Option<&AtomicBool>) -> Result<(), RenderBlocker> {
-        crate::prepared_analysis::check_cancelled(cancel)?;
+        crate::storage::check_cancelled(cancel)?;
         let git = |args: &[&str]| -> Result<String, RenderBlocker> {
             let output = std::process::Command::new("git")
                 .current_dir(&self.checkout)
@@ -186,9 +187,9 @@ impl FrozenBuildReceipt {
         };
         if git(&["rev-parse", "HEAD"])? != FROZEN_BASELINE_COMMIT
             || !git(&["status", "--porcelain"])?.is_empty()
-            || crate::project::fingerprint_cancellable(&self.checkout.join("Cargo.lock"), cancel)?
+            || crate::storage::fingerprint_cancellable(&self.checkout.join("Cargo.lock"), cancel)?
                 != self.lock_sha256
-            || crate::project::fingerprint_cancellable(
+            || crate::storage::fingerprint_cancellable(
                 &self.checkout.join("assets/silero_vad.onnx"),
                 cancel,
             )? != self.silero_model_sha256
@@ -197,7 +198,7 @@ impl FrozenBuildReceipt {
                 "Frozen baseline checkout, lockfile or embedded model changed.".into(),
             ));
         }
-        crate::prepared_analysis::check_cancelled(cancel)
+        crate::storage::check_cancelled(cancel)
     }
     pub fn executable(&self, variant: &str) -> Result<&Path, RenderBlocker> {
         if !supported(variant) || !self.allowed_variants.iter().any(|v| v == variant) {

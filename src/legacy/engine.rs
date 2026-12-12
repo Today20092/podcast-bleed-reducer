@@ -1,89 +1,21 @@
-use crate::{
-    audio_io::{AtomicOutput, Stem},
-    vad::{ENERGY_MARGIN_DB, SPEECH_PROBABILITY},
+//! Superseded batch renderer: one automatic decision per region, no manual constraints.
+use super::{
+    LegacyPreview, OwnershipSettings, PreviewCache, prepared_analysis::validate_calibration,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::{
+    AutomixParameters, GainEnvelope, Protection, RenderBlocker, Validation,
+    audio_io::{Stem, validate_source_metadata},
+    effective_envelope::GainPoint,
+    storage::{AtomicOutput, source_stamps},
+};
 use std::{
     collections::HashSet,
-    fmt, io,
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct AutomixParameters {
-    pub speech_sensitivity: f32,
-    pub bleed_discrimination_db: f32,
-    pub attenuation_db: f32,
-    pub mute: bool,
-    pub speech_padding_ms: f32,
-    pub open_ms: f32,
-    pub close_ms: f32,
-    pub minimum_gap_ms: f32,
-}
-
-impl AutomixParameters {
-    pub fn attenuation_gain(self) -> f32 {
-        if self.mute {
-            0.0
-        } else {
-            10.0_f32.powf(self.attenuation_db / 20.0)
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for AutomixParameters {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Stored {
-            #[serde(default = "default_speech_sensitivity")]
-            speech_sensitivity: f32,
-            #[serde(default = "default_bleed_discrimination")]
-            bleed_discrimination_db: f32,
-            #[serde(default = "default_attenuation")]
-            attenuation_db: f32,
-            #[serde(default)]
-            mute: bool,
-            #[serde(default = "default_speech_padding")]
-            speech_padding_ms: f32,
-            open_ms: Option<f32>,
-            close_ms: Option<f32>,
-            transition_ms: Option<f32>,
-            #[serde(default = "default_minimum_gap")]
-            minimum_gap_ms: f32,
-        }
-        let stored = Stored::deserialize(deserializer)?;
-        Ok(Self {
-            speech_sensitivity: stored.speech_sensitivity,
-            bleed_discrimination_db: stored.bleed_discrimination_db,
-            attenuation_db: stored.attenuation_db,
-            mute: stored.mute,
-            speech_padding_ms: stored.speech_padding_ms,
-            open_ms: stored.open_ms.or(stored.transition_ms).unwrap_or(50.0),
-            close_ms: stored.close_ms.or(stored.transition_ms).unwrap_or(500.0),
-            minimum_gap_ms: stored.minimum_gap_ms,
-        })
-    }
-}
-
-fn default_speech_sensitivity() -> f32 {
-    SPEECH_PROBABILITY
-}
-fn default_bleed_discrimination() -> f32 {
-    ENERGY_MARGIN_DB
-}
-fn default_attenuation() -> f32 {
-    -18.0
-}
-fn default_speech_padding() -> f32 {
-    512.0
-}
-fn default_minimum_gap() -> f32 {
-    768.0
-}
 
 #[cfg(test)]
 mod preview_tests {
@@ -431,57 +363,6 @@ mod preview_tests {
     }
 
     #[test]
-    fn bounded_gain_queries_refuse_legacy_retargets_before_evaluating() {
-        let envelope = GainEnvelope {
-            sample_count: 40,
-            sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
-            effective: None,
-            points: vec![
-                GainPoint {
-                    sample: 0,
-                    gain: 0.25,
-                    alpha: 0.0,
-                    target: 0.25,
-                },
-                GainPoint {
-                    sample: 10,
-                    gain: 0.75,
-                    alpha: 0.0,
-                    target: 0.75,
-                },
-                GainPoint {
-                    sample: 20,
-                    gain: 0.5,
-                    alpha: 0.0,
-                    target: 0.5,
-                },
-            ],
-        };
-        assert_eq!(
-            envelope.gain_bounds_bounded(0, 40, 1),
-            BoundedGainBounds::TooDense
-        );
-        assert_eq!(
-            envelope.gain_bounds_bounded(0, 40, 2),
-            BoundedGainBounds::Bounds(0.25, 0.75)
-        );
-        assert_eq!(
-            envelope.gain_bounds_bounded(10, 20, 0),
-            BoundedGainBounds::Bounds(0.75, 0.75)
-        );
-        assert_eq!(
-            envelope.gain_bounds_bounded(20, usize::MAX, 0),
-            BoundedGainBounds::Bounds(0.5, 0.5)
-        );
-        for (start, end) in [(40, 50), (20, 20), (20, 10)] {
-            assert_eq!(
-                envelope.gain_bounds_bounded(start, end, 0),
-                BoundedGainBounds::Empty
-            );
-        }
-    }
-
-    #[test]
     fn one_pole_matches_closed_form_and_retargets_from_current_gain() {
         let floor = 0.25;
         let regions = vec![
@@ -521,338 +402,6 @@ mod preview_tests {
         assert!(envelope.gain_at(40) < 1.0);
         assert_eq!(envelope.points.len(), 4);
     }
-
-    #[test]
-    fn legacy_transition_time_migrates_to_both_time_constants() {
-        let parameters: AutomixParameters = serde_json::from_str(
-            r#"{"speech_sensitivity":0.6,"bleed_discrimination_db":4.0,"attenuation_db":-12.0,"speech_padding_ms":300.0,"transition_ms":75.0}"#,
-        ).unwrap();
-        assert_eq!(parameters.open_ms, 75.0);
-        assert_eq!(parameters.close_ms, 75.0);
-        assert_eq!(parameters.minimum_gap_ms, 768.0);
-    }
-}
-
-impl Default for AutomixParameters {
-    fn default() -> Self {
-        Self {
-            speech_sensitivity: SPEECH_PROBABILITY,
-            bleed_discrimination_db: ENERGY_MARGIN_DB,
-            attenuation_db: -18.0,
-            mute: false,
-            speech_padding_ms: 512.0,
-            open_ms: 50.0,
-            close_ms: 500.0,
-            minimum_gap_ms: default_minimum_gap(),
-        }
-    }
-}
-
-/// Linear attenuation on this envelope's source-frame grid, with project-time queries.
-/// The current effective-envelope path composes automatic gain with manual constraints;
-/// legacy point envelopes retain their sample-grid interpolation behavior.
-/// See the [effective-envelope contract](https://github.com/Today20092/podcast-bleed-reducer/blob/development/docs/effective-envelopes.md).
-#[derive(Clone, Debug, PartialEq)]
-pub struct GainEnvelope {
-    effective: Option<std::sync::Arc<crate::effective_envelope::EffectiveTrackEnvelope>>,
-    sample_count: usize,
-    sample_rate: u32,
-    points: Vec<GainPoint>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct GainPoint {
-    sample: usize,
-    gain: f32,
-    alpha: f32,
-    target: f32,
-}
-
-impl GainPoint {
-    fn gain_at(self, sample: usize) -> f32 {
-        let elapsed = sample.saturating_sub(self.sample) as f32;
-        self.target + (self.gain - self.target) * (1.0 - self.alpha).powf(elapsed)
-    }
-}
-
-#[test]
-fn sequential_gain_matches_random_access_across_seeks() {
-    let envelope = GainEnvelope {
-        effective: None,
-        sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
-        sample_count: 6000,
-        points: vec![
-            GainPoint {
-                sample: 0,
-                gain: 1.0,
-                alpha: 0.001,
-                target: 0.1,
-            },
-            GainPoint {
-                sample: 2000,
-                gain: 0.22,
-                alpha: 0.02,
-                target: 1.0,
-            },
-            GainPoint {
-                sample: 3100,
-                gain: 1.0,
-                alpha: 0.0,
-                target: 1.0,
-            },
-        ],
-    };
-    let mut cursor = 0;
-    for sample in (0..6000).chain(1990..3200).chain(0..20) {
-        assert_eq!(
-            envelope.gain_at_sequential(sample, &mut cursor),
-            envelope.gain_at(sample)
-        );
-    }
-}
-
-/// Result of an exact source-frame extrema query with an indexed edge budget.
-#[must_use]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BoundedGainBounds {
-    /// Exact lower and upper linear gain in the clipped half-open range.
-    Bounds(f32, f32),
-    /// The clipped source range is empty or cannot be converted.
-    Empty,
-    /// The indexed candidate count exceeds the caller's budget.
-    TooDense,
-}
-
-impl GainEnvelope {
-    pub(crate) fn from_effective(
-        grid: crate::SourceTimebase,
-        effective: std::sync::Arc<crate::effective_envelope::EffectiveTrackEnvelope>,
-    ) -> Result<Self, RenderBlocker> {
-        Ok(Self {
-            sample_count: usize::try_from(grid.frame_count)
-                .map_err(|_| RenderBlocker("Envelope source is too large.".into()))?,
-            sample_rate: grid.sample_rate,
-            points: vec![],
-            effective: Some(effective),
-        })
-    }
-    /// Construct constant linear gain on a grid of `sample_count` frames at `sample_rate` Hz.
-    /// Reject invalid/unrepresentable grids and nonfinite or out-of-range gains (`[0, 1]`).
-    pub fn constant_at_rate(
-        sample_count: usize,
-        sample_rate: u32,
-        gain: f32,
-    ) -> Result<Self, RenderBlocker> {
-        crate::SourceTimebase::new(sample_rate, sample_count as u64)?;
-        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-            return Err(RenderBlocker(
-                "envelope gain must be finite attenuation".into(),
-            ));
-        }
-        Ok(Self {
-            effective: None,
-            sample_count,
-            sample_rate,
-            points: vec![GainPoint {
-                sample: 0,
-                gain,
-                alpha: 0.0,
-                target: gain,
-            }],
-        })
-    }
-    /// Frames per second for sample-index queries, independent of the analysis grid.
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-    /// Exclusive source end in project ticks, rounded up on non-exact grids.
-    pub fn duration(&self) -> crate::TimePosition {
-        self.source_grid()
-            .duration()
-            .expect("validated envelope grid")
-    }
-    /// Coordinate grid for this envelope's sample indices; no resampling is implied.
-    pub fn source_grid(&self) -> crate::SourceTimebase {
-        crate::SourceTimebase {
-            sample_rate: self.sample_rate,
-            frame_count: self.sample_count as u64,
-        }
-    }
-    /// Query linear gain at project ticks, returning unity at or beyond the source end.
-    /// Effective envelopes evaluate the shared time-domain curve directly; legacy point
-    /// envelopes round down to a source frame before using [`Self::gain_at`].
-    pub fn gain_at_time(&self, time: crate::TimePosition) -> f32 {
-        if let Some(effective) = &self.effective {
-            return effective.gain_at_time(time);
-        }
-        self.source_grid()
-            .frame_at_time(time, crate::Rounding::Floor)
-            .ok()
-            .and_then(|sample| usize::try_from(sample).ok())
-            .filter(|&sample| sample < self.sample_count)
-            .map_or(1.0, |sample| self.gain_at(sample))
-    }
-    /// Sampled minimum/maximum for an ordered half-open project-time interval.
-    /// Endpoints are capped at the source duration, then start rounds down and end up
-    /// before [`Self::gain_bounds`] is queried. `None` means that converted/clipped sample
-    /// range is empty or conversion failed. Ordering is checked after conversion, so even
-    /// equal off-grid endpoints can cover a sample; validate a time range before calling
-    /// when strict time-domain nonemptiness is required.
-    pub fn gain_bounds_time(
-        &self,
-        start: crate::TimePosition,
-        end: crate::TimePosition,
-    ) -> Option<(f32, f32)> {
-        let duration = self.duration();
-        let start = usize::try_from(
-            self.source_grid()
-                .frame_at_time(start.min(duration), crate::Rounding::Floor)
-                .ok()?,
-        )
-        .ok()?;
-        let end = usize::try_from(
-            self.source_grid()
-                .frame_at_time(end.min(duration), crate::Rounding::Ceil)
-                .ok()?,
-        )
-        .ok()?;
-        self.gain_bounds(start, end)
-    }
-    /// Query the same source-frame coordinate as [`Self::gain_at`], retaining an opaque
-    /// segment cursor for playback. Start the cursor at zero for an envelope and retain it
-    /// across calls; backward seeks and out-of-range cursors are handled internally.
-    /// Effective envelopes return unity after the source; legacy points extrapolate.
-    pub fn gain_at_sequential(&self, sample: usize, cursor: &mut usize) -> f32 {
-        if let Some(effective) = &self.effective {
-            if sample >= self.sample_count {
-                return 1.0;
-            }
-            return self
-                .source_grid()
-                .time_at_frame(sample as u64, crate::Rounding::Floor)
-                .map_or(1.0, |time| effective.gain_sequential(time, cursor));
-        }
-        if self.points.is_empty() {
-            return 1.0;
-        }
-        if *cursor >= self.points.len() || sample < self.points[*cursor].sample {
-            *cursor = self
-                .points
-                .partition_point(|point| point.sample <= sample)
-                .saturating_sub(1);
-        }
-        while *cursor + 1 < self.points.len() && self.points[*cursor + 1].sample <= sample {
-            *cursor += 1;
-        }
-        self.points[*cursor].gain_at(sample)
-    }
-    #[cfg(test)]
-    pub(crate) fn constant(sample_count: usize, gain: f32) -> Self {
-        Self {
-            effective: None,
-            sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
-            sample_count,
-            points: vec![GainPoint {
-                sample: 0,
-                gain,
-                alpha: 0.0,
-                target: gain,
-            }],
-        }
-    }
-
-    /// Query linear gain at a frame index on [`Self::source_grid`], not project ticks.
-    /// Effective envelopes convert that frame to project ticks (rounding down) and return
-    /// unity for `sample >= sample_count`. Legacy point envelopes continue their last
-    /// segment beyond the end, so callers needing source-bounded values should use only
-    /// indices in `0..sample_count` or use [`Self::gain_at_time`].
-    pub fn gain_at(&self, sample: usize) -> f32 {
-        if let Some(effective) = &self.effective {
-            if sample >= self.sample_count {
-                return 1.0;
-            }
-            return self
-                .source_grid()
-                .time_at_frame(sample as u64, crate::Rounding::Floor)
-                .map_or(1.0, |time| effective.gain_at_time(time));
-        }
-        let point = self.points[self
-            .points
-            .partition_point(|point| point.sample <= sample)
-            .saturating_sub(1)];
-        point.gain_at(sample)
-    }
-
-    /// Number of source frames; valid in-source sample indices are `0..sample_count`.
-    pub fn sample_count(&self) -> usize {
-        self.sample_count
-    }
-
-    /// Exact gain extrema in `[start, end)` on the envelope's source-frame grid.
-    /// Clip the end to [`Self::sample_count`]; return `None` if no source frames remain.
-    pub fn gain_bounds(&self, start: usize, end: usize) -> Option<(f32, f32)> {
-        if let Some(effective) = &self.effective {
-            return effective.bounds(self.source_grid(), start, end);
-        }
-        let end = end.min(self.sample_count);
-        if start >= end {
-            return None;
-        }
-        let first = self.points.partition_point(|point| point.sample <= start);
-        let last = self.points.partition_point(|point| point.sample < end);
-        let mut bounds = (self.gain_at(start), self.gain_at(start));
-        // One-pole segments are monotonic. Include both sides of every retarget.
-        for sample in std::iter::once(end - 1).chain(
-            self.points[first..last]
-                .iter()
-                .flat_map(|point| [point.sample - 1, point.sample]),
-        ) {
-            let gain = self.gain_at(sample);
-            bounds = (bounds.0.min(gain), bounds.1.max(gain));
-        }
-        Some(bounds)
-    }
-
-    /// Query exact extrema while limiting the indexed candidate edges inspected.
-    /// The budget counts effective-envelope edges (including interval endpoints)
-    /// or legacy retargets strictly inside the clipped range, not output points.
-    pub fn gain_bounds_bounded(
-        &self,
-        start: usize,
-        end: usize,
-        max_edges: usize,
-    ) -> BoundedGainBounds {
-        let end = end.min(self.sample_count);
-        if start >= end {
-            return BoundedGainBounds::Empty;
-        }
-        let count = if let Some(effective) = &self.effective {
-            let Some(count) = effective.bounds_edge_count(self.source_grid(), start, end) else {
-                return BoundedGainBounds::Empty;
-            };
-            count
-        } else {
-            let first = self.points.partition_point(|point| point.sample <= start);
-            let last = self.points.partition_point(|point| point.sample < end);
-            last - first
-        };
-        if count > max_edges {
-            return BoundedGainBounds::TooDense;
-        }
-        self.gain_bounds(start, end)
-            .map_or(BoundedGainBounds::Empty, |(low, high)| {
-                BoundedGainBounds::Bounds(low, high)
-            })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AnalysisPreview {
-    pub stems: Vec<PathBuf>,
-    pub regions: Vec<Region>,
-    pub envelopes: Vec<GainEnvelope>,
-    pub protections: Vec<Protection>,
-    pub parameters: AutomixParameters,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -867,28 +416,6 @@ pub struct Region {
     pub start: crate::TimePosition,
     pub end: crate::TimePosition,
     pub decision: Decision,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Protection {
-    pub track: Option<usize>,
-    pub start: crate::TimePosition,
-    pub end: crate::TimePosition,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Validation {
-    pub warnings: Vec<String>,
-    pub alignment_verified: bool,
-}
-
-impl Validation {
-    pub fn require_alignment(&self, supplied_alignment: bool) -> Result<(), RenderBlocker> {
-        if !self.alignment_verified && !supplied_alignment {
-            return Err(RenderBlocker("alignment unverified: confirm the supplied tracks are synchronized before analysis/export".into()));
-        }
-        Ok(())
-    }
 }
 
 pub struct RunRequest {
@@ -907,28 +434,6 @@ pub struct RunResult {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug)]
-pub struct RenderBlocker(pub String);
-impl fmt::Display for RenderBlocker {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-impl std::error::Error for RenderBlocker {}
-impl From<io::Error> for RenderBlocker {
-    fn from(value: io::Error) -> Self {
-        Self(value.to_string())
-    }
-}
-impl From<bwavfile::Error> for RenderBlocker {
-    fn from(value: bwavfile::Error) -> Self {
-        match value {
-            bwavfile::Error::IOError(error) => Self(error.to_string()),
-            error => Self(error.to_string()),
-        }
-    }
-}
-
 pub fn run(request: RunRequest) -> Result<RunResult, RenderBlocker> {
     run_with_progress(request, None)
 }
@@ -945,23 +450,17 @@ pub fn run_with_parameters(
     progress: Option<Arc<AtomicU8>>,
     parameters: AutomixParameters,
 ) -> Result<RunResult, RenderBlocker> {
-    run_with_ownership(
-        request,
-        progress,
-        parameters,
-        &crate::OwnershipSettings::default(),
-    )
+    run_with_ownership(request, progress, parameters, &OwnershipSettings::default())
 }
 
 pub fn run_with_ownership(
     request: RunRequest,
     progress: Option<Arc<AtomicU8>>,
     parameters: AutomixParameters,
-    ownership: &crate::OwnershipSettings,
+    ownership: &OwnershipSettings,
 ) -> Result<RunResult, RenderBlocker> {
-    use crate::prepared_analysis::{source_stamps, validate_calibration, validate_parameters};
     check_cancelled(&request)?;
-    validate_parameters(parameters)?;
+    parameters.validate()?;
     if request.output_dir.exists() {
         return Err(RenderBlocker("output directory already exists".into()));
     }
@@ -1027,7 +526,7 @@ pub fn run_with_ownership(
     let joint = automated && ownership.enabled;
     let regions = if automated {
         let fallback_progress = AtomicU8::new(0);
-        crate::PreviewCache::default()
+        PreviewCache::default()
             .with_supplied_alignment(request.supplied_alignment)
             .analyze_with_ownership(
                 &request.stems,
@@ -1204,37 +703,14 @@ pub fn run_with_ownership(
     })()
 }
 
-pub fn validate(stems: &[PathBuf]) -> Result<Validation, RenderBlocker> {
-    validate_cancellable(stems, None)
-}
-
-pub fn validate_cancellable(
-    stems: &[PathBuf],
-    cancelled: Option<&AtomicBool>,
-) -> Result<Validation, RenderBlocker> {
-    if stems.is_empty() || stems.len() > 8 {
-        return Err(RenderBlocker(
-            "session requires one to eight mono tracks".into(),
-        ));
-    }
-    let metadata = stems
-        .iter()
-        .map(|path| {
-            crate::audio_io::decode_chunks(path, cancelled, |_, _| Ok(()))
-                .map(|decoded| decoded.metadata)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    validate_source_metadata(&metadata)
-}
-
 pub fn analyze_preview(
     stems: &[PathBuf],
     protections: &[Protection],
     parameters: AutomixParameters,
     progress: Arc<AtomicU8>,
     supplied_alignment: bool,
-) -> Result<AnalysisPreview, RenderBlocker> {
-    crate::PreviewCache::default()
+) -> Result<LegacyPreview, RenderBlocker> {
+    PreviewCache::default()
         .with_supplied_alignment(supplied_alignment)
         .analyze(stems, protections, parameters, &progress, None)
 }
@@ -1372,80 +848,6 @@ pub(crate) fn load_and_validate(
     let validation =
         validate_source_metadata(&stems.iter().map(|stem| stem.metadata).collect::<Vec<_>>())?;
     Ok((stems, validation))
-}
-
-pub(crate) fn validate_source_metadata(
-    sources: &[crate::SourceMetadata],
-) -> Result<Validation, RenderBlocker> {
-    if sources.is_empty() || sources.len() > 8 {
-        return Err(RenderBlocker(
-            "session requires one to eight mono tracks".into(),
-        ));
-    }
-    let first = sources[0].grid;
-    let duration = first.duration()?;
-    for source in sources {
-        if source.channels != 1 || source.grid.frame_count == 0 {
-            return Err(RenderBlocker(
-                "stems contain no audio samples or are not mono".into(),
-            ));
-        }
-        let tolerance = crate::SourceTimebase::new(source.grid.sample_rate, 1)?
-            .duration()?
-            .max(crate::SourceTimebase::new(first.sample_rate, 1)?.duration()?);
-        if source.grid.duration()?.abs_diff(duration) > tolerance {
-            return Err(RenderBlocker("stems have unequal physical durations (unequal sample counts on a shared rate); sources will not be stretched, trimmed or padded".into()));
-        }
-    }
-    if sources
-        .iter()
-        .filter_map(|source| source.timing_origin)
-        .collect::<HashSet<_>>()
-        .len()
-        > 1
-    {
-        return Err(RenderBlocker("conflicting BEXT time references".into()));
-    }
-    let alignment_verified = sources
-        .iter()
-        .all(|source| source.timing_origin.is_some() && source.gapless_timing);
-    let mut warnings = Vec::new();
-    if !alignment_verified {
-        warnings.push("alignment unverified: timing metadata is missing; declare that supplied sources are synchronized".into());
-    }
-    if sources.iter().any(|source| !source.gapless_timing) {
-        warnings.push("AAC-LC is not guaranteed gapless: decoded priming/padding is retained. Check decoded onset/duration; conflicting durations cannot be overridden by an alignment declaration.".into());
-    }
-    Ok(Validation {
-        warnings,
-        alignment_verified,
-    })
-}
-
-pub fn validate_audio_sources(sources: &[crate::AudioSource]) -> Result<Validation, RenderBlocker> {
-    if sources.is_empty() || sources.len() > 8 {
-        return Err(RenderBlocker(
-            "session requires one to eight speaker tracks".into(),
-        ));
-    }
-    let metadata = sources
-        .iter()
-        .map(|source| {
-            crate::audio_io::decode_source_chunks(source, None, |_, _| Ok(()))
-                .map(|decoded| decoded.metadata)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut validation = validate_source_metadata(&metadata)?;
-    if sources
-        .iter()
-        .all(|source| source.channel.is_some() && source.path == sources[0].path)
-    {
-        validation.alignment_verified = true;
-        validation
-            .warnings
-            .retain(|warning| !warning.starts_with("alignment unverified:"));
-    }
-    Ok(validation)
 }
 
 fn report_regions(
