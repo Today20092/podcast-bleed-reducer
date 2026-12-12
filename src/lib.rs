@@ -39,7 +39,6 @@ mod parameter_dial;
 pub mod performance;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod project;
-mod references;
 pub mod release_gate;
 mod session_ownership;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
@@ -89,10 +88,6 @@ pub use gain_editor::{GainEditorEvent, GainPointer, hit_gain_point};
 pub use ownership_model::*;
 pub use package_check::package_self_check;
 pub use project::*;
-pub use references::{
-    IdentityReview, REFERENCE_MAPPING_RECIPE, ReferenceReadiness, SpeakerMapping,
-    reference_readiness,
-};
 pub use session_ownership::*;
 pub use sound::{AutomixParameters, SoundSettings};
 pub use storage::{RenderBlocker, SourceStamp};

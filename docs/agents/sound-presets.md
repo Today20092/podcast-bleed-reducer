@@ -1,6 +1,6 @@
 # Sound presets and named project saves
 
-`src/sound.rs` owns `SoundSettings`, factory values and the versioned custom `Presets` collection. `Project::apply_sound` in `src/project.rs` applies these values through `set_parameters`, the same transaction used by individual controls. That transaction owns validation, local persistence, sound undo/redo and render staleness. Mute stays outside `SoundSettings`; individual attenuation gestures explicitly clear it, while presets preserve it.
+`src/sound.rs` owns `SoundSettings`, factory values and the versioned custom `Presets` collection. `Project::apply_sound` in `src/project/` applies these values through `set_parameters`, the same transaction used by individual controls. That transaction owns validation, local persistence, sound undo/redo and render staleness. Mute stays outside `SoundSettings`; individual attenuation gestures explicitly clear it, while presets preserve it.
 
 `src/app/presets.rs` presents the dialog and dispatches registered commands. The name and selection are transient dialog drafts. A stored collection changes in memory only after its candidate has been saved successfully. `sound-presets.json` lives beside `preferences.json`; malformed or unsupported stored data is preserved and disables custom writes until repaired. Factory presets remain usable.
 
