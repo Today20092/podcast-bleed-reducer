@@ -13,9 +13,44 @@ The sole active roadmap is `.scratch/offline-supervised-migration/map.md`. Its r
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` — never a single combined tickets file
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
-- Implementation readiness uses the canonical triage labels. Claim an unblocked ticket with `Status: claimed` and an assignee before work; use `Status: done` only after its scoped acceptance checks pass. `Blocked by: NN, NN` refers to sibling implementation tickets and requires all to be `done`. Readiness alone does not clear dependencies.
+- Implementation readiness uses the canonical triage labels. Claim an unblocked implementation ticket with `scripts/ticket.ps1 claim` before work (see [Coordination](#coordination-across-worktrees)); it writes `Status: claimed` and `Assignee:`. Use `Status: done` only after its scoped acceptance checks pass. `Blocked by: NN, NN` refers to sibling implementation tickets and requires all to be `done`. Readiness alone does not clear dependencies.
 - Consolidation closes a duplicate with `Status: superseded` and `Consolidated into: NN` (or a relative path to the continuing checklist). Preserve its specification/results and transfer every unmet check to the named open ticket or recurring procedure. Superseded does not mean its checks passed; update active dependencies explicitly rather than treating superseded as done.
 - `Status: deferred` parks an unapproved future proposal outside the active queue. Retain its scope and reopening conditions; deferred does not mean implemented or rejected.
+
+## Coordination across worktrees
+
+Markdown is the record of scope, status and dependencies. It is per branch, so `scripts/ticket.ps1` also keeps one reservation per claimed ticket in the shared Git directory (`cleanslate-claims/`). Every worktree of this clone sees it at once. Requires PowerShell 7.
+
+```powershell
+scripts/ticket.ps1 status                                  # unfinished tickets; -All, a number, or -Json
+scripts/ticket.ps1 claim 94 -Owner t3/<thread-id>
+scripts/ticket.ps1 handoff 94 -Owner t3/<thread-id> -To t3/<next-thread-id>
+scripts/ticket.ps1 release 94 -Owner t3/<thread-id>
+```
+
+Use one unique owner name per session, never a shared name such as `Codex`. Run `git fetch` first: the scripts work offline and compare with the last fetched `origin/main`. Another computer or clone does not see these reservations. Other trackers need `-Tracker .scratch/<feature-slug>/issues`.
+
+| State | Meaning |
+| --- | --- |
+| `available` | Open, `ready-for-agent`, dependencies done in this worktree, unclaimed |
+| `blocked` | Waits for the listed tickets. If they are done on `main`, update this branch |
+| `claimed`, `handoff` | Held by the shown owner, or offered to the named receiver |
+| `elsewhere` | An unmerged worktree or `main` has a newer claimed or closed version |
+| `not-ready`, `invalid` | Triage is incomplete, or the ticket needs repair; neither can be claimed |
+
+- **Finish:** set `Status: done` and commit. After the PR merges, fetch and run `release`. Until then the reservation stops a second implementation.
+- **Give up:** `release` a claimed ticket; it returns to `open`.
+- **Hand off:** commit everything, including the ticket, record the next step under `## Comments`, then run `handoff`. The receiver merges that branch and runs `claim`. The ticket is held throughout; the sender can run `claim` again to cancel before acceptance.
+- **Interrupted claim:** the same owner runs the same `claim` again in the same worktree. If that worktree is gone, the owner claims from one that contains the reserved branch's commits.
+- **Dead session:** age never frees a claim. With the repository owner's approval, hand the ticket off in the dead session's name from its worktree. Do not delete reservation files.
+- **Markdown claim without a reservation** (made before this tool): its assignee, or the repository owner, confirms that work stopped, sets `Status: open`, then claims normally.
+- **Overnight runs:** the [overnight runner](../overnight-runner.md) uses the same reservations as `overnight/<run_id>`. After reviewing a run, hand off or release with that owner name.
+
+### Worktrees
+
+`scripts/worktrees.ps1 status` lists every worktree and each reason to keep it. `cleanup` is a dry run. `cleanup -Path <worktree> -Apply` removes one worktree marked `finished`: merged into `main`, with no local or ignored files, reservation, lock or active overnight run. It never forces a removal and keeps the branch. Worktrees from T3 Code, Claude or Codex are always kept; remove those from the host.
+
+`scripts/test-coordination.ps1` checks both scripts in a disposable repository.
 
 ## When a skill says "publish to the issue tracker"
 
@@ -33,5 +68,5 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
 - **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
 - **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
+- **Claim**: set `Status: claimed` and save before any work. `ticket.ps1` covers implementation trackers, not wayfinder questions.
 - **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.

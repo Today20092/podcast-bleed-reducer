@@ -185,6 +185,9 @@ try {
                 if ($checkpoint.source.fingerprint -ne $source.fingerprint) { $entry.reason='source-changed';$entry.next_action='Tracked or untracked source changed since the checkpoint; review before resuming.';continue }
             } elseif ($source.dirty) { $entry.reason='dirty-workspace';$entry.next_action='Preserve/review source edits before selecting this baseline.';continue }
             $specs=@($step.commands | ForEach-Object { Command-Spec $_ $path })
+            # Reservations cover claims made in other worktrees, which this checkout's Markdown cannot show.
+            $coordination=& (Join-Path $PSScriptRoot 'ticket.ps1') status $task.id -RepositoryRoot $RepositoryRoot -Tracker $queue.canonical_tracker
+            if ($(if ($checkpoint) { $coordination.State -ne 'claimed' -or $coordination.Owner -cne $owner } else { $coordination.State -ne 'available' })) { $entry.reason='claimed-other';$entry.next_action="$($coordination.State): $($coordination.Detail)";continue }
             if (-not $Start) { $entry.status='ready';$entry.reason='explicit-command-selected';continue }
             $entry.checkpoint_path=$checkpointPath
             if (-not $checkpoint) {
@@ -193,9 +196,8 @@ try {
                 $checkpoint=@{schema_version=1;ticket_id=$task.id;owner=$owner;status='claiming';source=$source;plan_sha256=(File-Hash $PlanPath);queue_sha256=(File-Hash $QueuePath);ticket_sha256=$null;dependency_hashes=$dependencyHashes;risks=@($step['risks']);commands=@();next_action='Acquire canonical claim before commands.';updated_utc=[DateTime]::UtcNow.ToString('o')}
                 Save-State $checkpointPath $checkpoint
                 if ([IO.File]::ReadAllText($ticket.path) -ne $ticket.text) { throw 'Canonical ticket changed while preparing its claim.' }
-                $claimed=[regex]::Replace($ticket.text,'(?m)^Status:\s*open\s*\r?$','Status: claimed')
-                if ([regex]::IsMatch($claimed,'(?m)^Assignee:')) { $claimed=[regex]::Replace($claimed,'(?m)^Assignee:[^\r\n]*',"Assignee: $owner") } else { $claimed=[regex]::Replace($claimed,'(?m)^Status: claimed',"Status: claimed`nAssignee: $owner") }
-                Write-Atomic $ticket.path $claimed
+                & (Join-Path $PSScriptRoot 'ticket.ps1') claim $task.id -Owner $owner -RepositoryRoot $RepositoryRoot -Tracker $queue.canonical_tracker | Out-Null
+                $claimed=[IO.File]::ReadAllText($ticket.path)
                 $checkpoint.ticket_sha256=Hash-Text $claimed
                 $checkpoint.status='claimed';$checkpoint.next_action='Execute selected guarded command.';Save-State $checkpointPath $checkpoint
             }

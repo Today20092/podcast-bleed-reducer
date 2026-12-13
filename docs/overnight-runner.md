@@ -83,6 +83,8 @@ untrusted-code sandbox.
 One machine-wide coordinator mutex covers canonical claims and all steps. A new
 claim is written atomically as `Status: claimed` with `Assignee: overnight/<run_id>`
 only after dependencies, workspace and all selected commands pass validation.
+The claim also takes the ticket's [shared reservation](agents/issue-tracker.md#coordination-across-worktrees),
+so tickets held in another worktree are skipped as `claimed-other`.
 Other owners and stale claims are never stolen automatically. Preparing a
 checkpoint before the claim keeps interrupted claim acquisition reviewable.
 
