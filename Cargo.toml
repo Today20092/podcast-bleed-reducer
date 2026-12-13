@@ -47,3 +47,10 @@ iced_tiny_skia = "=0.14.0"
 [[example]]
 name = "pan-drawing-probe"
 path = ".scratch/offline-supervised-editor/pan-drawing-probe.rs"
+
+[profile.release]
+debug = false
+strip = "symbols"
+# Decoding, resampling and matrix code is spread over many small crates.
+lto = "thin"
+codegen-units = 1
