@@ -2,10 +2,15 @@
 use crate::{
     AutomaticEnvelope, GainConstraints, GainEnvelope, Project, TrackId, timeline::TimelineViewport,
 };
+use crate::{
+    appearance::Appearance,
+    timeline_canvas::{View, same_curve, view},
+};
 use iced::{
     Point, Rectangle, Renderer, Theme, keyboard, mouse,
     widget::canvas::{self, Action},
 };
+use std::{cell::RefCell, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub enum GainEditorEvent {
@@ -55,27 +60,196 @@ fn gain_y(gain: f32, height: f32) -> f32 {
 }
 
 pub(crate) struct GainCanvas<'a, Message> {
-    pub revision: u64,
     pub project: &'a Project,
     pub constraints: &'a GainConstraints,
     pub track: TrackId,
     pub viewport: &'a TimelineViewport,
-    pub automatic: Option<&'a AutomaticEnvelope>,
+    pub automatic: Option<&'a Arc<AutomaticEnvelope>>,
     pub effective: Option<&'a GainEnvelope>,
     pub editing: bool,
     pub selected_point: Option<(u64, usize)>,
     pub on_event: Box<dyn Fn(GainEditorEvent) -> Message + 'a>,
 }
+
+/// Everything the automatic curve is drawn from.
+struct AutomaticKey {
+    view: View,
+    appearance: Appearance,
+    envelope: Option<Arc<AutomaticEnvelope>>,
+}
+
+/// Everything the editable curve and its markers are drawn from.
+struct EffectiveKey {
+    view: View,
+    appearance: Appearance,
+    envelope: Option<GainEnvelope>,
+    speaker: Option<crate::SpeakerId>,
+    labels: Vec<crate::ReferenceLabel>,
+    edits: Vec<crate::ManualGainEdit>,
+    protections: Vec<crate::BoundProtection>,
+}
+
 #[derive(Default)]
 pub(crate) struct GainCanvasState {
-    appearance: std::cell::Cell<Option<crate::appearance::Appearance>>,
-    geometry: canvas::Cache,
-    revision: std::cell::Cell<Option<u64>>,
+    automatic: canvas::Cache,
+    automatic_key: RefCell<Option<AutomaticKey>>,
+    effective: canvas::Cache,
+    effective_key: RefCell<Option<EffectiveKey>>,
     dragging: bool,
     modifiers: keyboard::Modifiers,
     zoom_drag: Option<crate::timeline_canvas::ZoomDrag>,
     hovered_point: Option<(u64, usize)>,
 }
+
+impl<Message> GainCanvas<'_, Message> {
+    fn speaker(&self) -> Option<crate::SpeakerId> {
+        self.project
+            .sources
+            .iter()
+            .find(|source| source.track_id == self.track)
+            .map(|source| source.speaker_id)
+    }
+
+    fn edits(&self) -> impl Iterator<Item = &crate::ManualGainEdit> {
+        self.constraints
+            .manual_edits
+            .iter()
+            .filter(|edit| edit.source.track == self.track)
+    }
+
+    fn protections(&self) -> impl Iterator<Item = &crate::BoundProtection> {
+        self.constraints
+            .protections
+            .iter()
+            .filter(|protection| protection.sources.iter().any(|s| s.track == self.track))
+    }
+
+    fn automatic_matches(&self, key: &AutomaticKey, appearance: Appearance) -> bool {
+        key.view == view(self.viewport)
+            && key.appearance == appearance
+            && match (&key.envelope, self.automatic) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    fn effective_matches(&self, key: &EffectiveKey, appearance: Appearance) -> bool {
+        key.view == view(self.viewport)
+            && key.appearance == appearance
+            && same_curve(key.envelope.as_ref(), self.effective)
+            && key.speaker == self.speaker()
+            && key.labels == self.project.reference_labels()
+            && key.edits.iter().eq(self.edits())
+            && key.protections.iter().eq(self.protections())
+    }
+
+    fn draw_curve(
+        &self,
+        frame: &mut canvas::Frame,
+        color: iced::Color,
+        width: f32,
+        buckets: Option<Vec<(u64, f32, f32)>>,
+        gain_at: impl Fn(u64) -> f32,
+    ) {
+        let size = frame.size();
+        let stroke = canvas::Stroke::default()
+            .with_color(color)
+            .with_width(width);
+        let samples =
+            crate::editor_drawing::sample_visible_curve(self.viewport, size.width, gain_at);
+        let path = canvas::Path::new(|builder| {
+            for (column, sample) in samples.iter().enumerate() {
+                let point = Point::new(
+                    self.viewport.x_for_sample(sample.time, size.width),
+                    gain_y(sample.gain, size.height),
+                );
+                if column == 0 {
+                    builder.move_to(point);
+                } else {
+                    builder.line_to(point);
+                }
+            }
+        });
+        frame.stroke(&path, stroke);
+        if let Some(buckets) = buckets {
+            let bounds_path = canvas::Path::new(|builder| {
+                for (start, lower, upper) in buckets {
+                    let x = self.viewport.x_for_sample(start, size.width);
+                    builder.move_to(Point::new(x, gain_y(lower, size.height)));
+                    builder.line_to(Point::new(x, gain_y(upper, size.height)));
+                }
+            });
+            frame.stroke(&bounds_path, stroke);
+        }
+    }
+
+    fn draw_markers(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
+        let (width, height) = (frame.width(), frame.height());
+        let start = self.viewport.start().max(0.0) as u64;
+        let end = (self.viewport.start() + self.viewport.visible_samples()).ceil() as u64;
+        let speaker = self.speaker();
+        for label in self
+            .project
+            .reference_labels()
+            .iter()
+            .filter(|label| label.range.start < end && label.range.end > start)
+        {
+            let left = self
+                .viewport
+                .x_for_sample(label.range.start.max(start), width);
+            let right = self.viewport.x_for_sample(label.range.end.min(end), width);
+            let active = speaker.is_some_and(|id| label.active_speakers.contains(&id));
+            frame.fill_rectangle(
+                Point::new(left, height - 5.0),
+                iced::Size::new((right - left).max(1.0), 5.0),
+                if active {
+                    colors.active_label
+                } else {
+                    colors.inactive
+                },
+            );
+        }
+        for protection in self
+            .protections()
+            .filter(|p| p.range.start < end && p.range.end > start)
+        {
+            let left = self
+                .viewport
+                .x_for_sample(protection.range.start.max(start), width);
+            let right = self
+                .viewport
+                .x_for_sample(protection.range.end.min(end), width);
+            frame.fill_rectangle(
+                Point::new(left, 3.0),
+                iced::Size::new((right - left).max(1.0), 5.0),
+                colors.protection,
+            );
+        }
+        for edit in self.edits() {
+            let first = edit
+                .points
+                .partition_point(|p| p.time < start)
+                .saturating_sub(1);
+            let last = edit
+                .points
+                .partition_point(|p| p.time <= end)
+                .saturating_add(1)
+                .min(edit.points.len());
+            for point in &edit.points[first..last] {
+                if point.time < start || point.time > end {
+                    continue;
+                }
+                let position = Point::new(
+                    self.viewport.x_for_sample(point.time, width),
+                    gain_y(point.gain, height),
+                );
+                frame.fill(&canvas::Path::circle(position, 4.0), colors.manual_gain);
+            }
+        }
+    }
+}
+
 impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
     type State = GainCanvasState;
     fn update(
@@ -198,147 +372,61 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let _draw = crate::performance::measure(crate::performance::Metric::GainDraw);
-        let appearance = crate::appearance::Appearance::from_theme(theme);
+        let appearance = Appearance::from_theme(theme);
         let colors = appearance.colors();
-        let revision_changed = state.revision.replace(Some(self.revision)) != Some(self.revision);
-        let appearance_changed = state.appearance.replace(Some(appearance)) != Some(appearance);
-        if revision_changed || appearance_changed {
-            state.geometry.clear();
+        if !state
+            .automatic_key
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| self.automatic_matches(key, appearance))
+        {
+            *state.automatic_key.borrow_mut() = Some(AutomaticKey {
+                view: view(self.viewport),
+                appearance,
+                envelope: self.automatic.cloned(),
+            });
+            state.automatic.clear();
         }
-        let geometry = state.geometry.draw(renderer, bounds.size(), |frame| {
-            let _build = crate::performance::measure(crate::performance::Metric::GainRebuild);
-            let start = self.viewport.start().max(0.0) as u64;
-            let end = (self.viewport.start() + self.viewport.visible_samples()).ceil() as u64;
-            for (automatic, color, width) in [
-                (true, colors.automatic_gain, 1.0),
-                (false, colors.waveform, 2.0),
-            ] {
-                let samples = crate::editor_drawing::sample_visible_curve(
-                    self.viewport,
-                    bounds.width,
-                    |time| {
-                        if automatic {
-                            self.automatic.map_or(1.0, |e| e.gain_at_time(time))
-                        } else {
-                            self.effective.map_or(1.0, |e| e.gain_at_time(time))
-                        }
-                    },
-                );
-                let path = canvas::Path::new(|builder| {
-                    for (column, sample) in samples.iter().enumerate() {
-                        let point = Point::new(
-                            self.viewport.x_for_sample(sample.time, bounds.width),
-                            gain_y(sample.gain, bounds.height),
-                        );
-                        if column == 0 {
-                            builder.move_to(point);
-                        } else {
-                            builder.line_to(point);
-                        }
-                    }
-                });
-                frame.stroke(
-                    &path,
-                    canvas::Stroke::default()
-                        .with_color(color)
-                        .with_width(width),
-                );
-                let buckets = if automatic {
-                    self.automatic.map(|envelope| {
-                        crate::visible_automatic_buckets(self.viewport, bounds.width, envelope)
-                    })
-                } else {
-                    self.effective.map(|envelope| {
-                        crate::visible_gain_buckets(self.viewport, bounds.width, envelope)
-                    })
-                };
-                if let Some(buckets) = buckets {
-                    let bounds_path = canvas::Path::new(|builder| {
-                        for bucket in buckets {
-                            let x = self.viewport.x_for_sample(bucket.start, bounds.width);
-                            builder.move_to(Point::new(x, gain_y(bucket.lower, bounds.height)));
-                            builder.line_to(Point::new(x, gain_y(bucket.upper, bounds.height)));
-                        }
-                    });
-                    frame.stroke(
-                        &bounds_path,
-                        canvas::Stroke::default()
-                            .with_color(color)
-                            .with_width(width),
-                    );
-                }
-            }
-            for label in self
-                .project
-                .reference_labels()
-                .iter()
-                .filter(|label| label.range.start < end && label.range.end > start)
-            {
-                let left = self
-                    .viewport
-                    .x_for_sample(label.range.start.max(start), bounds.width);
-                let right = self
-                    .viewport
-                    .x_for_sample(label.range.end.min(end), bounds.width);
-                let active = self
-                    .project
-                    .sources
+        if !state
+            .effective_key
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| self.effective_matches(key, appearance))
+        {
+            *state.effective_key.borrow_mut() = Some(EffectiveKey {
+                view: view(self.viewport),
+                appearance,
+                envelope: self.effective.cloned(),
+                speaker: self.speaker(),
+                labels: self.project.reference_labels().to_vec(),
+                edits: self.edits().cloned().collect(),
+                protections: self.protections().cloned().collect(),
+            });
+            state.effective.clear();
+        }
+        let automatic = state.automatic.draw(renderer, bounds.size(), |frame| {
+            let buckets = self.automatic.map(|envelope| {
+                crate::visible_automatic_buckets(self.viewport, bounds.width, envelope)
                     .iter()
-                    .find(|s| s.track_id == self.track)
-                    .is_some_and(|s| label.active_speakers.contains(&s.speaker_id));
-                frame.fill_rectangle(
-                    Point::new(left, bounds.height - 5.0),
-                    iced::Size::new((right - left).max(1.0), 5.0),
-                    if active {
-                        colors.active_label
-                    } else {
-                        colors.inactive
-                    },
-                );
-            }
-            for protection in self.constraints.protections.iter().filter(|p| {
-                p.sources.iter().any(|s| s.track == self.track)
-                    && p.range.start < end
-                    && p.range.end > start
-            }) {
-                let left = self
-                    .viewport
-                    .x_for_sample(protection.range.start.max(start), bounds.width);
-                let right = self
-                    .viewport
-                    .x_for_sample(protection.range.end.min(end), bounds.width);
-                frame.fill_rectangle(
-                    Point::new(left, 3.0),
-                    iced::Size::new((right - left).max(1.0), 5.0),
-                    colors.protection,
-                );
-            }
-            for edit in self
-                .constraints
-                .manual_edits
-                .iter()
-                .filter(|edit| edit.source.track == self.track)
-            {
-                let first = edit
-                    .points
-                    .partition_point(|p| p.time < start)
-                    .saturating_sub(1);
-                let last = edit
-                    .points
-                    .partition_point(|p| p.time <= end)
-                    .saturating_add(1)
-                    .min(edit.points.len());
-                for point in &edit.points[first..last] {
-                    if point.time < start || point.time > end {
-                        continue;
-                    }
-                    let position = Point::new(
-                        self.viewport.x_for_sample(point.time, bounds.width),
-                        gain_y(point.gain, bounds.height),
-                    );
-                    frame.fill(&canvas::Path::circle(position, 4.0), colors.manual_gain);
-                }
-            }
+                    .map(|b| (b.start, b.lower, b.upper))
+                    .collect()
+            });
+            self.draw_curve(frame, colors.automatic_gain, 1.0, buckets, |time| {
+                self.automatic.map_or(1.0, |e| e.gain_at_time(time))
+            });
+        });
+        let effective = state.effective.draw(renderer, bounds.size(), |frame| {
+            let _build = crate::performance::measure(crate::performance::Metric::GainRebuild);
+            let buckets = self.effective.map(|envelope| {
+                crate::visible_gain_buckets(self.viewport, bounds.width, envelope)
+                    .iter()
+                    .map(|b| (b.start, b.lower, b.upper))
+                    .collect()
+            });
+            self.draw_curve(frame, colors.waveform, 2.0, buckets, |time| {
+                self.effective.map_or(1.0, |e| e.gain_at_time(time))
+            });
+            self.draw_markers(frame, &colors);
         });
         let mut overlay = canvas::Frame::new(renderer, bounds.size());
         crate::timeline_canvas::draw_selection_edges(
@@ -384,7 +472,7 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
         if let Some(drag) = &state.zoom_drag {
             drag.draw(&mut overlay, bounds.height, theme);
         }
-        vec![geometry, overlay.into_geometry()]
+        vec![automatic, effective, overlay.into_geometry()]
     }
 
     fn mouse_interaction(
@@ -402,20 +490,8 @@ impl<Message: 'static> canvas::Program<Message> for GainCanvas<'_, Message> {
         if state.dragging {
             return mouse::Interaction::Grabbing;
         }
-        if cursor.position_in(bounds).is_some_and(|point| {
-            hit_gain_point(
-                self.constraints,
-                self.track,
-                self.viewport,
-                GainPointer {
-                    x: point.x,
-                    y: point.y,
-                    width: bounds.width,
-                    height: bounds.height,
-                },
-            )
-            .is_some()
-        }) {
+        // `update` sees every move first, so the hover it recorded is still under the pointer.
+        if state.hovered_point.is_some() && cursor.is_over(bounds) {
             mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()

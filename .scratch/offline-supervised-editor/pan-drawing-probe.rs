@@ -118,10 +118,11 @@ fn main() {
                 GainFadeSettings::default(),
                 None,
             )
+            .map(std::sync::Arc::new)
             .unwrap()
         })
         .collect();
-    let mut effective: Vec<_> = project
+    let mut effective: std::sync::Arc<[_]> = project
         .sources
         .iter()
         .map(|s| {
@@ -147,11 +148,7 @@ fn main() {
                 Some(&cancel),
             )
             .unwrap();
-        automatic = envelopes
-            .automatic
-            .iter()
-            .map(|envelope| (**envelope).clone())
-            .collect();
+        automatic = envelopes.automatic.to_vec();
         effective = envelopes.envelopes.clone();
         println!(
             "Workload: actual analyzed envelopes, {} reference labels, {} ownership regions; analysis excluded from drawing timing",
@@ -193,14 +190,12 @@ fn main() {
         iced::Font::default(),
         iced::Pixels(16.0),
     ));
-    let states: Vec<_> = project
-        .sources
-        .iter()
+    // The canvases compare their own inputs, so each sampling mode keeps its own caches.
+    let tracks = project.sources.len();
+    let states: Vec<_> = (0..tracks * 2)
         .map(|_| gain_editor::GainCanvasState::default())
         .collect();
-    let waveform_states: Vec<_> = project
-        .sources
-        .iter()
+    let waveform_states: Vec<_> = (0..tracks * 2)
         .map(|_| timeline_canvas::TimelineCanvasState::default())
         .collect();
     let mut viewport = timeline::TimelineViewport::new(duration);
@@ -251,7 +246,7 @@ fn main() {
                     frame * 2 + u64::from(dense)
                 });
                 std::hint::black_box(waveform.draw(
-                    &waveform_states[i],
+                    &waveform_states[i + usize::from(dense) * tracks],
                     &renderer,
                     &iced::Theme::Dark,
                     iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 180.0)),
@@ -260,11 +255,6 @@ fn main() {
                 waveform_elapsed += waveform_start.elapsed();
                 let gain_start = std::time::Instant::now();
                 let canvas = gain_editor::GainCanvas::<()> {
-                    revision: if cached {
-                        0
-                    } else {
-                        frame * 2 + u64::from(dense)
-                    },
                     project: &project,
                     constraints: &constraints,
                     track: source.track_id,
@@ -276,7 +266,7 @@ fn main() {
                     on_event: Box::new(|_| ()),
                 };
                 std::hint::black_box(canvas.draw(
-                    &states[i],
+                    &states[i + usize::from(dense) * tracks],
                     &renderer,
                     &iced::Theme::Dark,
                     iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 20.0)),

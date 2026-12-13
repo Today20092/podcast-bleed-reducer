@@ -726,7 +726,7 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
     assert_eq!(original[0].gain_at(47999), 1.0);
     let preview = rust_app::AnalysisPreview {
         stems: project.source_paths(),
-        envelopes: vec![rust_app::GainEnvelope::constant_at_rate(48000, 48000, 0.25).unwrap()],
+        envelopes: [rust_app::GainEnvelope::constant_at_rate(48000, 48000, 0.25).unwrap()].into(),
         protections: vec![],
         parameters: project.parameters(),
     };

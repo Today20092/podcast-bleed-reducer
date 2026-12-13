@@ -208,6 +208,16 @@ impl GainEnvelope {
         point.gain_at(sample)
     }
 
+    /// Whether both are the same prepared curve, without walking it. Tracks an edit leaves
+    /// alone keep their curve; one rebuilt with equal values counts as different.
+    pub fn shares_curve(&self, other: &Self) -> bool {
+        match (&self.effective, &other.effective) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.source_grid() == other.source_grid(),
+            (None, None) => self == other,
+            _ => false,
+        }
+    }
+
     /// Number of source frames; valid in-source sample indices are `0..sample_count`.
     pub fn sample_count(&self) -> usize {
         self.sample_count
@@ -893,7 +903,7 @@ impl EffectiveTrackEnvelope {
 pub struct EffectiveEnvelopes {
     pub cache_key: String,
     pub analysis_current: bool,
-    pub envelopes: Vec<crate::GainEnvelope>,
+    pub envelopes: Arc<[crate::GainEnvelope]>,
     pub automatic: Vec<Arc<AutomaticEnvelope>>,
     /// Tracks whose complete effective preparation was retained from the preceding result.
     pub reused_tracks: usize,
@@ -918,12 +928,12 @@ impl EffectiveEnvelopes {
             constraints,
             None,
         )?;
-        let mut envelopes = self.envelopes.clone();
+        let mut envelopes = self.envelopes.to_vec();
         envelopes[index] = crate::GainEnvelope::from_effective(source.metadata.grid, track)?;
         Ok(Arc::new(Self {
             cache_key: String::new(),
             analysis_current: false,
-            envelopes,
+            envelopes: envelopes.into(),
             automatic: self.automatic.clone(),
             reused_tracks: self.envelopes.len() - 1,
         }))
@@ -1091,7 +1101,7 @@ impl EffectiveEnvelopeCache {
         let result = Arc::new(EffectiveEnvelopes {
             cache_key: key,
             analysis_current,
-            envelopes,
+            envelopes: envelopes.into(),
             automatic,
             reused_tracks,
         });

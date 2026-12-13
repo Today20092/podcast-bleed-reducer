@@ -18,7 +18,7 @@ use std::{
 };
 
 /// Sound edits arrive continuously while a control is dragged.
-const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
+pub(crate) const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
 
 pub(crate) type AnalysisTimings = [(&'static str, f64); 6];
 
@@ -106,12 +106,17 @@ impl AnalysisSession {
         self.running.is_some() || self.due.is_some()
     }
 
+    /// The next thing to happen is the end of an edit burst.
+    pub(crate) fn awaits_debounce(&self) -> bool {
+        self.running.is_none() && self.due.is_some()
+    }
+
     /// Changes whenever the accepted source set does.
     pub(crate) fn source_generation(&self) -> u64 {
         self.source_generation
     }
 
-    pub(crate) fn envelopes(&self) -> Option<Vec<GainEnvelope>> {
+    pub(crate) fn envelopes(&self) -> Option<Arc<[GainEnvelope]>> {
         self.effective.as_ref().map(|e| e.envelopes.clone())
     }
 
@@ -410,6 +415,18 @@ impl AnalysisSession {
         }
     }
 
+    /// Whether the installed analysis and envelopes describe the project's current sources.
+    pub(crate) fn can_render(&self, project: &Project) -> bool {
+        !self.stale
+            && self
+                .result
+                .as_ref()
+                .zip(self.effective.as_ref())
+                .is_some_and(|(analysis, effective)| {
+                    SupervisedRenderSnapshot::capture(project, analysis, effective).is_ok()
+                })
+    }
+
     /// Capture the analysis for a Final render, or say what must be finished first.
     pub(crate) fn current_snapshot(
         &self,
@@ -579,7 +596,12 @@ mod tests {
         }
         let shown = session.effective.clone().unwrap();
         assert_ne!(shown.envelopes[0], installed.envelopes[0]);
-        for (before, after) in installed.envelopes.iter().zip(&shown.envelopes).skip(1) {
+        for (before, after) in installed
+            .envelopes
+            .iter()
+            .zip(shown.envelopes.iter())
+            .skip(1)
+        {
             assert!(Arc::ptr_eq(
                 before.effective.as_ref().unwrap(),
                 after.effective.as_ref().unwrap()

@@ -408,7 +408,6 @@ mod tests {
         let render = app.export.generation().current();
         let generations = app.analysis.generations();
         let parameters = app.preview_parameters;
-        let drawing = app.drawing_revision;
         let _ = app.update(super::Message::Appearance(
             crate::appearance::Appearance::Light,
         ));
@@ -423,7 +422,6 @@ mod tests {
         assert_eq!(app.export.generation().current(), render);
         assert_eq!(app.analysis.generations(), generations);
         assert_eq!(app.preview_parameters, parameters);
-        assert_ne!(app.drawing_revision, drawing);
         app.reset_project(true);
         assert_eq!(app.appearance, crate::appearance::Appearance::Light);
         assert!(app.appearance_error.is_some());
@@ -642,6 +640,7 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
+        app.refresh_readiness();
         assert!(app.analysis_is_next_action());
         app.project.as_mut().unwrap().sources[0].available = false;
         assert!(!app.analysis_is_next_action());
@@ -657,10 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn tab_navigation_preserves_drawing_and_existing_menu_ownership() {
+    fn tab_navigation_preserves_existing_menu_ownership() {
         use iced::keyboard::{Key, Modifiers, key::Named};
         let mut app = super::CleanSlateApp::default();
-        let revision = app.drawing_revision;
         for import in [false, true] {
             app.import_dialog = import;
             app.sound_draft = import.then_some((super::SoundParameter::Open, "42".into()));
@@ -669,7 +667,6 @@ mod tests {
                 Key::Named(Named::Tab),
                 Modifiers::empty(),
             ));
-            assert_eq!(app.drawing_revision, revision);
             assert_eq!(app.import_dialog, import);
         }
         app.import_dialog = false;
@@ -1037,7 +1034,7 @@ mod tests {
         app.audition.wait_for(Some((0, crate::TICKS_PER_SECOND)));
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![source.clone()],
-            envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)],
+            envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)].into(),
             protections: vec![],
             parameters: Default::default(),
         });
@@ -1596,7 +1593,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_pan_disables_playback_follow_and_follow_controls_invalidate_drawing() {
+    fn manual_pan_disables_playback_follow_and_stays_put() {
         let mut app = super::CleanSlateApp {
             timeline: crate::timeline::TimelineViewport::new(100 * crate::TICKS_PER_SECOND),
             ..Default::default()
@@ -1607,7 +1604,6 @@ mod tests {
         let visible = app.timeline.visible_samples();
         let _ = app.update(super::Message::LockPlayhead);
         assert_eq!(app.timeline.start(), 0.0);
-        assert_eq!(app.drawing_revision, 1);
         let _ = app.update(super::Message::Timeline(
             crate::timeline::TimelineEvent::Pan {
                 delta_x: 40.0,
@@ -1616,11 +1612,9 @@ mod tests {
         ));
         assert_eq!(app.playback_scroll, crate::timeline::PlaybackScroll::Off);
         assert_eq!(app.timeline.visible_samples(), visible);
-        assert_eq!(app.drawing_revision, 2);
         let start = app.timeline.start();
         let _ = app.update(super::Message::PlaybackFrame);
         assert_eq!(app.timeline.start(), start);
-        assert_eq!(app.drawing_revision, 2);
     }
 
     #[test]
@@ -1820,7 +1814,6 @@ mod tests {
             .is_some()
         );
         let gain = crate::gain_editor::GainCanvas {
-            revision: 0,
             project,
             constraints: &constraints,
             track: project.sources[0].track_id,
@@ -1834,10 +1827,6 @@ mod tests {
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 20.0));
         let mut state = crate::gain_editor::GainCanvasState::default();
         let point = mouse::Cursor::Available(Point::new(40.0, 11.0));
-        assert_eq!(
-            gain.mouse_interaction(&state, bounds, point),
-            mouse::Interaction::Grab
-        );
         let hover = gain
             .update(
                 &mut state,
@@ -1850,6 +1839,10 @@ mod tests {
             .unwrap()
             .into_inner();
         assert!(hover.0.is_none());
+        assert_eq!(
+            gain.mouse_interaction(&state, bounds, point),
+            mouse::Interaction::Grab
+        );
         gain.update(
             &mut state,
             &canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::ALT)),
@@ -1916,21 +1909,239 @@ mod tests {
         }
         assert!(app.imports.loading().is_none());
         assert_eq!(app.imports.pending().len(), 1);
-        assert_eq!(app.drawing_revision, 0);
+        assert_eq!(app.waveform_revision, 0);
         assert_eq!(app.timeline.playhead(), 0);
         assert!(!app.audition.is_playing());
+    }
 
-        app.imports.cancel_queue();
-        let _ = app.update(super::Message::Timeline(
-            crate::timeline::TimelineEvent::Select(0, 1),
+    type Drawing = Vec<std::sync::Arc<[iced_tiny_skia::Primitive]>>;
+
+    /// The cached layers of each track: shading, waveform, labels, automatic and effective gain.
+    fn cached_layers(
+        app: &super::CleanSlateApp,
+        states: &[(
+            crate::timeline_canvas::TimelineCanvasState,
+            crate::gain_editor::GainCanvasState,
+        )],
+        renderer: &iced::Renderer,
+    ) -> Vec<Drawing> {
+        use iced::widget::canvas::{Geometry, Program};
+        let project = app.project.as_ref().unwrap();
+        let bounds = iced::Rectangle::with_size(iced::Size::new(640.0, 80.0));
+        let cursor = iced::mouse::Cursor::Unavailable;
+        let theme = super::editor_theme();
+        states
+            .iter()
+            .enumerate()
+            .map(|(index, (waveform, gain))| {
+                app.waveform_canvas(project, index, &app.waveforms[index])
+                    .draw(waveform, renderer, &theme, bounds, cursor)
+                    .into_iter()
+                    .chain(
+                        app.gain_canvas(project, index)
+                            .draw(gain, renderer, &theme, bounds, cursor),
+                    )
+                    .filter_map(|geometry| match geometry {
+                        Geometry::<iced::Renderer>::Secondary(
+                            iced_tiny_skia::geometry::Geometry::Cache(cache),
+                        ) => Some(cache.primitives.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// For each track, which cached layers were drawn again.
+    fn rebuilt(before: &[Drawing], after: &[Drawing]) -> Vec<Vec<usize>> {
+        before
+            .iter()
+            .zip(after)
+            .map(|(before, after)| {
+                assert_eq!((before.len(), after.len()), (5, 5));
+                (0..5)
+                    .filter(|&layer| !std::sync::Arc::ptr_eq(&before[layer], &after[layer]))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// An analyzed two-track session with one attenuated region on the second track.
+    fn analyzed_app() -> (std::path::PathBuf, super::CleanSlateApp) {
+        use super::Message;
+        let (root, mut project, audio) = export_fixture::session();
+        let analysis = crate::EditorAnalysisWorker::default()
+            .analyze_acoustic_evidence(
+                &project,
+                &audio,
+                &std::sync::atomic::AtomicU8::new(0),
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap();
+        let effective = analysis
+            .install(
+                &mut project,
+                &mut crate::EffectiveEnvelopeCache::default(),
+                None,
+            )
+            .unwrap();
+        let waveforms = (0..2)
+            .map(|_| {
+                let mut builder = crate::waveform_cache::WaveformBuilder::default();
+                builder.push(&vec![0.5; 48_000 * 4]);
+                builder.finish(48_000)
+            })
+            .collect();
+        let mut app = super::CleanSlateApp {
+            preview_parameters: project.parameters(),
+            analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
+            project: Some(project),
+            waveforms,
+            gain_tool: true,
+            timeline: super::TimelineViewport::new(4 * crate::TICKS_PER_SECOND),
+            ..Default::default()
+        };
+        app.timeline
+            .set_selection(Some((crate::TICKS_PER_SECOND, 2 * crate::TICKS_PER_SECOND)));
+        let _ = app.update(Message::GainAction(1, false));
+        assert!(app.analysis.preview.is_some());
+        (root, app)
+    }
+
+    #[test]
+    fn unrelated_messages_keep_every_cached_canvas_layer() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
         ));
-        assert_eq!(app.drawing_revision, 1);
-        let _ = app.update(super::Message::Attenuation(-12.0));
-        assert_eq!(app.drawing_revision, 2);
-        let _ = app.update(super::Message::Tick);
-        assert_eq!(app.drawing_revision, 2);
-        let _ = app.update(super::Message::PlaybackFrame);
-        assert_eq!(app.drawing_revision, 2);
+        let states = [Default::default(), Default::default()];
+        app.track_name_draft = Some((0, "Host".into()));
+        let before = cached_layers(&app, &states, &renderer);
+        for message in [
+            Message::ShortcutHintInput,
+            Message::MonitorGain(-6.0),
+            Message::SoloTrack(1),
+            Message::TrackName("Guest".into()),
+            Message::SoundText("12".into()),
+            Message::Original,
+            Message::Processed,
+            Message::Removed,
+            Message::SetupDetails(true),
+            Message::AnalysisDetails(true),
+            Message::ToggleMeterPlacement,
+            Message::Timeline(crate::timeline::TimelineEvent::Seek(
+                3 * crate::TICKS_PER_SECOND,
+            )),
+            Message::Tick,
+            Message::PlaybackFrame,
+            Message::Menu,
+            Message::CloseHelp,
+        ] {
+            let name = format!("{message:?}");
+            let _ = app.update(message);
+            let after = cached_layers(&app, &states, &renderer);
+            assert_eq!(
+                rebuilt(&before, &after),
+                vec![Vec::<usize>::new(); 2],
+                "{name}"
+            );
+        }
+        assert_eq!(app.timeline.playhead(), 3 * crate::TICKS_PER_SECOND);
+
+        // A new selection redraws its edges only; a zoom redraws everything.
+        let _ = app.update(Message::Timeline(crate::timeline::TimelineEvent::Select(
+            0,
+            crate::TICKS_PER_SECOND,
+        )));
+        let selected = cached_layers(&app, &states, &renderer);
+        assert_eq!(rebuilt(&before, &selected), vec![vec![2]; 2]);
+        let _ = app.update(Message::Timeline(crate::timeline::TimelineEvent::Zoom {
+            cursor_x: 10.0,
+            width: 640.0,
+            direction: 1.0,
+        }));
+        let zoomed = cached_layers(&app, &states, &renderer);
+        assert_eq!(rebuilt(&selected, &zoomed), vec![vec![0, 1, 2, 3, 4]; 2]);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dragging_a_gain_point_redraws_only_the_edited_tracks_effective_curve() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+        ));
+        let states = [Default::default(), Default::default()];
+        let edit = app.project.as_ref().unwrap().manual_gain_edits()[0].clone();
+        let _ = app.update(Message::GainEvent(
+            1,
+            crate::GainEditorEvent::Begin(edit.id, 1),
+        ));
+        let mut before = cached_layers(&app, &states, &renderer);
+        for step in 1..4 {
+            let _ = app.update(Message::GainEvent(
+                1,
+                crate::GainEditorEvent::Move(edit.points[1].time, 0.1 * step as f32),
+            ));
+            let after = cached_layers(&app, &states, &renderer);
+            // The waveform shows processed sound, so it follows the edited track's curve too.
+            assert_eq!(rebuilt(&before, &after), vec![vec![], vec![0, 1, 4]]);
+            before = after;
+        }
+        let _ = app.update(Message::GainEvent(1, crate::GainEditorEvent::End));
+        let committed = cached_layers(&app, &states, &renderer);
+        assert_eq!(rebuilt(&before, &committed)[0], Vec::<usize>::new());
+        assert!(!rebuilt(&before, &committed)[1].contains(&3));
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn view_readiness_is_cached_until_the_sources_are_checked_again() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        assert!(app.readiness.missing_speakers.is_empty() && app.readiness.room_tone);
+        assert!(app.readiness.analysis_matches && app.readiness.original_playback);
+        assert!(app.export_available() && app.can_prepare_export());
+
+        let source = app.project.as_ref().unwrap().sources[0].path.clone();
+        std::fs::remove_file(&source).unwrap();
+        let _ = app.update(Message::PlaybackFrame);
+        let _ = app.update(Message::MonitorGain(-3.0));
+        assert!(app.export_available(), "frequent messages read no files");
+        assert!(!app.can_prepare_export(), "exporting always checks again");
+        let _ = app.update(Message::CheckWindowVisibility);
+        assert!(!app.export_available());
+        assert!(!app.readiness.analysis_matches && !app.readiness.original_playback);
+        assert_eq!(app.readiness.missing_speakers.len(), 2);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn idle_work_and_paused_examples_do_not_spin_the_window() {
+        use super::Message;
+        assert!(super::draws_playback(true, false, None));
+        assert!(super::draws_playback(true, false, Some(false)));
+        assert!(!super::draws_playback(true, false, Some(true)));
+        assert!(!super::draws_playback(true, true, None));
+        let (root, mut app) = analyzed_app();
+        assert_eq!(app.poll_interval(), std::time::Duration::from_millis(100));
+        let _ = app.update(Message::Attenuation(-9.0));
+        assert!(app.analysis.awaits_debounce());
+        assert_eq!(app.poll_interval(), crate::analysis_session::EDIT_DEBOUNCE);
+        std::thread::sleep(crate::analysis_session::EDIT_DEBOUNCE);
+        let _ = app.update(Message::Tick);
+        assert!(!app.analysis.is_busy(), "one tick applies the settled edit");
+        app.analysis.stall();
+        assert_eq!(app.poll_interval(), std::time::Duration::from_millis(50));
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn drawn_waveform(
@@ -1955,7 +2166,7 @@ mod tests {
             false,
         )
         .with_display(app.waveform_display)
-        .with_revision(app.drawing_revision);
+        .with_revision(app.waveform_revision);
         let geometry = canvas.draw(
             state,
             renderer,
@@ -1965,7 +2176,7 @@ mod tests {
         );
         let Geometry::<iced::Renderer>::Secondary(iced_tiny_skia::geometry::Geometry::Cache(
             cached,
-        )) = &geometry[0]
+        )) = &geometry[2]
         else {
             panic!("expected cached software waveform geometry");
         };
@@ -2033,7 +2244,8 @@ mod tests {
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![],
             protections: vec![],
-            envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()],
+            envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()]
+                .into(),
             parameters: Default::default(),
         });
         let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
@@ -2070,7 +2282,6 @@ mod tests {
         assert_ne!(shapes[0], shapes[2]);
         assert_eq!(shapes[0], shapes[3]);
         app.analysis.preview = None;
-        app.drawing_revision += 1;
         let original = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
         app.waveform_display = WaveformDisplay::Processed;
         let unity = drawn_waveform(&app, &state, &renderer, &super::editor_theme(), bounds);
@@ -2099,14 +2310,13 @@ mod tests {
         };
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: app.project.as_ref().unwrap().source_paths(),
-            envelopes: vec![envelope.clone()],
+            envelopes: vec![envelope.clone()].into(),
             protections: vec![],
             parameters: app.project.as_ref().unwrap().parameters(),
         });
         let project = app.project.as_ref().unwrap();
         let constraints = project.gain_constraints();
         let gain = crate::gain_editor::GainCanvas {
-            revision: 0,
             project,
             constraints: &constraints,
             track: project.sources[0].track_id,
@@ -3215,12 +3425,13 @@ mod tests {
         std::fs::create_dir(&directory).unwrap();
         let source = directory.join("voice.wav");
         write_wav(&source, &vec![0.0; 48000]);
-        let app = super::CleanSlateApp {
+        let mut app = super::CleanSlateApp {
             project: Some(
                 crate::Project::create(directory.join("session.cleanslate"), vec![source]).unwrap(),
             ),
             ..Default::default()
         };
+        app.refresh_readiness();
         assert_eq!(app.workspace_status(), "Add speaker and room-tone examples");
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -3503,7 +3714,7 @@ mod tests {
         };
         let preview = crate::AnalysisPreview {
             stems: vec![path.clone()],
-            envelopes: vec![crate::GainEnvelope::constant(1537, 1.0)],
+            envelopes: vec![crate::GainEnvelope::constant(1537, 1.0)].into(),
             protections: vec![],
             parameters: Default::default(),
         };
@@ -5233,10 +5444,14 @@ pub struct CleanSlateApp {
     playback_scroll: PlaybackScroll,
     meters_at_playhead: bool,
     waveform_display: timeline_canvas::WaveformDisplay,
-    drawing_revision: u64,
+    /// Changes with the waveform data; canvases compare every other input themselves.
+    waveform_revision: u64,
     window_minimized: bool,
     window_visibility_generation: u64,
     preview_parameters: AutomixParameters,
+    readiness: Readiness,
+    /// Work installed during this update can change `readiness`.
+    readiness_due: bool,
     analysis: AnalysisSession,
     gain_tool: bool,
     gain_drag: Option<crate::GainPointDrag>,
@@ -5355,10 +5570,12 @@ impl Default for CleanSlateApp {
             playback_scroll: PlaybackScroll::Page,
             meters_at_playhead: true,
             waveform_display: timeline_canvas::WaveformDisplay::Both,
-            drawing_revision: 0,
+            waveform_revision: 0,
             window_minimized: false,
             window_visibility_generation: 0,
             preview_parameters: AutomixParameters::default(),
+            readiness: Readiness::default(),
+            readiness_due: false,
             analysis: AnalysisSession::default(),
             gain_tool: false,
             gain_drag: None,
@@ -5580,6 +5797,44 @@ legacy_buttons! {
     UndoReferences => "UndoReferences: Legacy command pending migration; existing availability and keyboard binding retained.",
     Validate => "Validate: Legacy command pending migration; existing availability and keyboard binding retained.",
     WaveformDisplay(a: timeline_canvas::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
+}
+
+/// Derived state that needs source files or digests, so `view` never computes it.
+#[derive(Debug, Default, PartialEq)]
+struct Readiness {
+    /// Speakers without a current solo example, as shown to the user.
+    missing_speakers: Vec<String>,
+    room_tone: bool,
+    /// The installed analysis still describes the project and its sources.
+    analysis_matches: bool,
+    /// The analysis and envelopes can be rendered once nothing is running.
+    export: bool,
+    original_playback: bool,
+}
+
+/// A paused example keeps its stream open, but its playhead does not move.
+fn draws_playback(playing: bool, minimized: bool, reference_paused: Option<bool>) -> bool {
+    playing && !minimized && reference_paused != Some(true)
+}
+
+fn missing_references(project: &Project) -> (Vec<String>, bool) {
+    let current: Vec<_> = project
+        .reference_labels()
+        .iter()
+        .filter(|label| project.reference_label_is_current(label))
+        .collect();
+    let missing = project
+        .sources
+        .iter()
+        .filter(|source| {
+            !current
+                .iter()
+                .any(|label| label.active_speakers == [source.speaker_id])
+        })
+        .map(|source| format!("Speaker {} solo", source.speaker_id.0))
+        .collect();
+    let room = current.iter().any(|label| label.active_speakers.is_empty());
+    (missing, room)
 }
 
 struct RegisteredButton(Command);
@@ -5941,6 +6196,7 @@ impl CleanSlateApp {
             self.timeline.set_total_samples(cache.duration());
         }
         self.waveforms = waveforms;
+        self.waveform_revision = self.waveform_revision.wrapping_add(1);
         if let Some(project) = &self.project {
             match crate::original_envelopes(project) {
                 Ok(_) => self.audition.prepare(project),
@@ -5962,12 +6218,13 @@ impl CleanSlateApp {
     }
 
     fn apply_imports(&mut self, updates: Vec<ImportUpdate>) {
+        self.readiness_due |= !updates.is_empty();
         for update in updates {
             match update {
                 ImportUpdate::Error(error) => self.messages = vec![error],
                 ImportUpdate::Notice(notice) => self.messages.push(notice),
                 ImportUpdate::Redraw => {
-                    self.drawing_revision = self.drawing_revision.wrapping_add(1);
+                    self.waveform_revision = self.waveform_revision.wrapping_add(1);
                 }
                 ImportUpdate::Extent { duration, first } => {
                     if first {
@@ -6079,16 +6336,57 @@ impl CleanSlateApp {
         });
     }
 
+    /// Checks the source files; `view` uses `export_available` instead.
     fn can_prepare_export(&self) -> bool {
+        self.export_unblocked()
+            && self.project.as_ref().is_some_and(|project| {
+                self.analysis
+                    .current_snapshot(project, self.gain_drag.is_some())
+                    .is_ok()
+            })
+    }
+
+    fn export_available(&self) -> bool {
+        self.export_unblocked() && !self.analysis.is_busy() && self.readiness.export
+    }
+
+    fn export_unblocked(&self) -> bool {
         self.imports.loading().is_none()
             && !self.export.is_busy()
-            && self.project.as_ref().is_some_and(|project| {
-                project.parameters() == self.preview_parameters
-                    && self
-                        .analysis
-                        .current_snapshot(project, self.gain_drag.is_some())
-                        .is_ok()
-            })
+            && self.gain_drag.is_none()
+            && self
+                .project
+                .as_ref()
+                .is_some_and(|project| project.parameters() == self.preview_parameters)
+    }
+
+    /// Read everything `view` shows that needs source files or digests.
+    fn refresh_readiness(&mut self) {
+        if self.gain_drag.is_some()
+            || self
+                .project
+                .as_ref()
+                .is_some_and(|project| project.parameters() != self.preview_parameters)
+        {
+            // Mid-drag; the message that ends the drag refreshes.
+            return;
+        }
+        let Some(project) = &self.project else {
+            self.readiness = Readiness::default();
+            return;
+        };
+        let (missing_speakers, room_tone) = missing_references(project);
+        self.readiness = Readiness {
+            missing_speakers,
+            room_tone,
+            analysis_matches: self
+                .analysis
+                .result
+                .as_ref()
+                .is_some_and(|result| result.snapshot.matches(project)),
+            export: self.analysis.can_render(project),
+            original_playback: crate::original_envelopes(project).is_ok(),
+        };
     }
 
     fn submit_export(&mut self) {
@@ -6153,6 +6451,7 @@ impl CleanSlateApp {
         let Some(update) = self.export.poll(self.project.as_mut()) else {
             return;
         };
+        self.readiness_due = true;
         self.messages = vec![update.message];
         if let Some(delivery) = update.deliver {
             self.deliver(delivery);
@@ -6185,7 +6484,7 @@ impl CleanSlateApp {
             unlock_playhead_when_zooming: self.unlock_playhead_when_zooming,
             preferences_path: self.preferences_path.clone(),
             appearance_error: self.appearance_error.clone(),
-            drawing_revision: self.drawing_revision.wrapping_add(1),
+            waveform_revision: self.waveform_revision.wrapping_add(1),
             window_visibility_generation: self.window_visibility_generation.wrapping_add(1),
             messages: vec!["New project. Import tracks to begin.".into()],
             ..Self::default()
@@ -6292,6 +6591,7 @@ impl CleanSlateApp {
 
     fn apply_analysis(&mut self, update: Option<AnalysisUpdate>) {
         let Some(update) = update else { return };
+        self.readiness_due = true;
         if update == AnalysisUpdate::Installed {
             self.messages.clear();
         }
@@ -6305,7 +6605,6 @@ impl CleanSlateApp {
         if let Some(envelopes) = self.analysis.envelopes() {
             self.audition.replace_envelopes(envelopes);
         }
-        self.drawing_revision = self.drawing_revision.wrapping_add(1);
     }
 
     fn rebuild_effective(&mut self) {
@@ -6363,7 +6662,7 @@ impl CleanSlateApp {
 
     fn gain_event(&mut self, track: usize, event: crate::GainEditorEvent) {
         if let crate::GainEditorEvent::FitRange(start, end) = event {
-            let _ = self.update(Message::Timeline(TimelineEvent::FitRange(start, end)));
+            let _ = self.apply(Message::Timeline(TimelineEvent::FitRange(start, end)));
             return;
         }
         self.export.invalidate();
@@ -6650,7 +6949,7 @@ impl CleanSlateApp {
             }
         };
         if let Some(message) = message {
-            self.update(message)
+            self.apply(message)
         } else {
             Task::none()
         }
@@ -6695,9 +6994,7 @@ impl CleanSlateApp {
             Some(Playback::Finished(position)) => (position, true),
         };
         self.timeline.advance_playhead(position);
-        if self.timeline.follow_playhead(self.playback_scroll) {
-            self.drawing_revision = self.drawing_revision.wrapping_add(1);
-        }
+        self.timeline.follow_playhead(self.playback_scroll);
         if finished {
             self.timeline.cancel_catch_up();
         }
@@ -6899,7 +7196,7 @@ impl CleanSlateApp {
 
     fn user_zoomed(&mut self) {
         if self.unlock_playhead_when_zooming && self.playback_scroll == PlaybackScroll::Locked {
-            let _ = self.update(Message::LockPlayhead);
+            let _ = self.apply(Message::LockPlayhead);
         }
         if self.playback_scroll == PlaybackScroll::Locked {
             self.timeline.follow_playhead(self.playback_scroll);
@@ -7141,7 +7438,7 @@ impl CleanSlateApp {
             return Task::none();
         }
         if command == ManualUpdate {
-            return self.update(Message::OpenLink(AppLink::Releases));
+            return self.apply(Message::OpenLink(AppLink::Releases));
         }
         if command == RestartUpdate {
             if let Some(dialog) = &mut self.update_dialog {
@@ -7210,7 +7507,7 @@ impl CleanSlateApp {
             };
             let _ = sender.send(result);
         }) {
-            return self.update(Message::UpdateFinished(Err(format!(
+            return self.apply(Message::UpdateFinished(Err(format!(
                 "Could not start update work; the installed application was retained: {error}"
             ))));
         }
@@ -7224,6 +7521,38 @@ impl CleanSlateApp {
         )
     }
     fn update(&mut self, message: Message) -> Task<Message> {
+        self.readiness_due |= self.may_change_readiness(&message);
+        let task = self.apply(message);
+        if std::mem::take(&mut self.readiness_due) {
+            self.refresh_readiness();
+        }
+        task
+    }
+
+    /// Frequent messages that cannot change the project, its analysis or its sources.
+    /// Finished background work sets `readiness_due` where it is installed.
+    fn may_change_readiness(&self, message: &Message) -> bool {
+        match message {
+            Message::CheckWindowVisibility => !self.audition.is_playing(),
+            Message::PlaybackFrame
+            | Message::Tick
+            | Message::ShortcutHintInput
+            | Message::WindowVisibilityChecked(..)
+            | Message::MonitorGain(_)
+            | Message::SoloTrack(_)
+            | Message::SoundText(_)
+            | Message::SoundModifiers(_)
+            | Message::TrackName(_)
+            | Message::DragSound(..)
+            | Message::Timeline(_)
+            | Message::TrackTimeline(..)
+            | Message::Example(ExampleEvent::Resize(_, _, false))
+            | Message::GainEvent(_, crate::GainEditorEvent::Move(..)) => false,
+            _ => true,
+        }
+    }
+
+    fn apply(&mut self, message: Message) -> Task<Message> {
         if matches!(message, Message::RequestClose(_)) {
             return self.request_safe_close(matches!(message, Message::RequestClose(true)));
         }
@@ -7382,13 +7711,10 @@ impl CleanSlateApp {
             if self.timeline.is_middle_panning() {
                 // Read the audio position while follow is suspended, before capturing the new anchor.
                 self.update_playback_position();
-                let moved = if cancel {
-                    self.timeline.cancel_middle_pan(self.playback_scroll)
+                if cancel {
+                    self.timeline.cancel_middle_pan(self.playback_scroll);
                 } else {
-                    self.timeline.finish_middle_pan(self.playback_scroll)
-                };
-                if moved {
-                    self.drawing_revision = self.drawing_revision.wrapping_add(1);
+                    self.timeline.finish_middle_pan(self.playback_scroll);
                 }
             }
             return Task::none();
@@ -7404,7 +7730,7 @@ impl CleanSlateApp {
                 && modifiers.is_empty()
                 && proposed.is_some()
             {
-                return self.update(Message::ApplyShortcut);
+                return self.apply(Message::ApplyShortcut);
             }
             if *key == keyboard::Key::Named(keyboard::key::Named::Escape) {
                 self.shortcut_capture = None;
@@ -7473,10 +7799,7 @@ impl CleanSlateApp {
             _ => {}
         }
         if let Message::Appearance(appearance) = message {
-            if self.appearance != appearance {
-                self.appearance = appearance;
-                self.drawing_revision = self.drawing_revision.wrapping_add(1);
-            }
+            self.appearance = appearance;
             self.appearance_error = self
                 .preferences_path
                 .as_ref()
@@ -7573,7 +7896,7 @@ impl CleanSlateApp {
                         Named::Enter | Named::Space
                             if self.app_dialog == Some(AppDialog::Support) =>
                         {
-                            return self.update(match self.support_selected {
+                            return self.apply(match self.support_selected {
                                 1 => Message::OpenLink(AppLink::Purchase),
                                 2 => Message::OpenLink(AppLink::Sponsor),
                                 3 => Message::OpenLink(AppLink::Roadmap),
@@ -7602,24 +7925,24 @@ impl CleanSlateApp {
                             );
                         }
                         Named::Enter if self.app_dialog == Some(AppDialog::Settings) => {
-                            return self.update(self.settings_action());
+                            return self.apply(self.settings_action());
                         }
                         Named::Enter if self.menu_open => {
-                            return self.update(menu_action(self.menu_selected));
+                            return self.apply(menu_action(self.menu_selected));
                         }
                         Named::Enter
                             if self.app_dialog == Some(AppDialog::About)
                                 && self.about_selected == 0 =>
                         {
-                            return self.update(Message::CopyVersion);
+                            return self.apply(Message::CopyVersion);
                         }
                         Named::Enter
                             if self.app_dialog == Some(AppDialog::About)
                                 && self.about_selected == 2 =>
                         {
-                            return self.update(Message::Support);
+                            return self.apply(Message::Support);
                         }
-                        Named::Enter => return self.update(Message::CloseHelp),
+                        Named::Enter => return self.apply(Message::CloseHelp),
                         Named::PageDown | Named::ArrowDown | Named::PageUp | Named::ArrowUp => {
                             return iced::widget::operation::scroll_by(
                                 "app-dialog",
@@ -7648,7 +7971,7 @@ impl CleanSlateApp {
                     if self.shortcuts.resolve(key, *modifiers, Context::Labels)
                         == Some(Command::Reference) =>
                 {
-                    return self.update(Message::KeyboardShortcuts);
+                    return self.apply(Message::KeyboardShortcuts);
                 }
                 Message::Settings
                 | Message::Appearance(_)
@@ -7682,7 +8005,7 @@ impl CleanSlateApp {
                             Task::none()
                         }
                         Named::Enter => {
-                            return self.update(
+                            return self.apply(
                                 if self.shortcuts_open || self.help_close_selected {
                                     Message::CloseHelp
                                 } else {
@@ -7718,7 +8041,7 @@ impl CleanSlateApp {
                         && self.shortcuts.resolve(key, *modifiers, Context::Labels)
                             == Some(Command::Reference) =>
                 {
-                    return self.update(Message::KeyboardShortcuts);
+                    return self.apply(Message::KeyboardShortcuts);
                 }
                 Message::KeyboardShortcuts
                 | Message::Support
@@ -7733,7 +8056,7 @@ impl CleanSlateApp {
                 Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Escape), _)
             )
         {
-            return self.update(Message::CancelChannels);
+            return self.apply(Message::CancelChannels);
         }
         if let Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Tab), modifiers) =
             &message
@@ -7771,10 +8094,6 @@ impl CleanSlateApp {
         if matches!(message, Message::PlaybackFrame) {
             self.update_playback_position();
             return Task::none();
-        }
-        // Polls invalidate geometry only when they install changed timeline data.
-        if !matches!(message, Message::Tick) {
-            self.drawing_revision = self.drawing_revision.wrapping_add(1);
         }
         if (self.reference_menu.is_some() || self.gain_menu.is_some())
             && matches!(
@@ -7968,11 +8287,11 @@ impl CleanSlateApp {
                 }
             }
             Message::CompleteTrackSelection(track, start, end, point) => {
-                let _ = self.update(Message::TrackTimeline(
+                let _ = self.apply(Message::TrackTimeline(
                     track,
                     TimelineEvent::Select(start, end),
                 ));
-                return self.update(Message::OpenReferenceMenu(track, point));
+                return self.apply(Message::OpenReferenceMenu(track, point));
             }
             Message::TrackTimeline(track, event) => {
                 if matches!(
@@ -7981,7 +8300,7 @@ impl CleanSlateApp {
                 ) || (matches!(event, TimelineEvent::Pan { .. })
                     && self.timeline.is_middle_panning())
                 {
-                    return self.update(Message::Timeline(event));
+                    return self.apply(Message::Timeline(event));
                 }
                 self.close_reference_menu();
                 self.selected_example = None;
@@ -7991,10 +8310,10 @@ impl CleanSlateApp {
                 if let TimelineEvent::Select(start, end) = event
                     && start == end
                 {
-                    let _ = self.update(Message::Timeline(TimelineEvent::Seek(start)));
+                    let _ = self.apply(Message::Timeline(TimelineEvent::Seek(start)));
                 }
                 let selecting = matches!(event, TimelineEvent::Select(_, _));
-                let task = self.update(Message::Timeline(event));
+                let task = self.apply(Message::Timeline(event));
                 if selecting {
                     self.selected_gain_point = None;
                     self.selection_track = Some(track);
@@ -8040,7 +8359,7 @@ impl CleanSlateApp {
                     self.begin_reference_audition();
                     return Task::none();
                 }
-                return self.update(Message::OpenGainMenu(track, time, point));
+                return self.apply(Message::OpenGainMenu(track, time, point));
             }
             Message::OpenGainMenu(track, time, point) => {
                 self.close_reference_menu();
@@ -8050,7 +8369,7 @@ impl CleanSlateApp {
                         .then_some((track, time, point))
                 });
                 if self.gain_menu.is_none() {
-                    return self.update(Message::OpenReferenceMenu(track, point));
+                    return self.apply(Message::OpenReferenceMenu(track, point));
                 }
             }
             Message::DeleteRegion(track, time) => {
@@ -8119,7 +8438,7 @@ impl CleanSlateApp {
                     && self.selection_track == Some(track)
                 {
                     self.reference_speakers = speakers;
-                    let _ = self.update(Message::SaveReference(replace));
+                    let _ = self.apply(Message::SaveReference(replace));
                     if self.calibration_error.is_none() {
                         self.close_reference_menu();
                         self.calibrating = false;
@@ -8219,9 +8538,9 @@ impl CleanSlateApp {
             | Message::UnbindShortcut(_) => {}
             Message::EditSound(parameter) => {
                 if self.sound_modifiers.control() {
-                    return self.update(Message::ResetSound(parameter));
+                    return self.apply(Message::ResetSound(parameter));
                 }
-                let _ = self.update(Message::CommitSound);
+                let _ = self.apply(Message::CommitSound);
                 self.sound_draft = Some((
                     parameter,
                     parameter.value(self.preview_parameters).to_string(),
@@ -8259,7 +8578,7 @@ impl CleanSlateApp {
             }
             Message::SoundTab(reverse) => {
                 let origin = self.sound_draft.as_ref().map(|(parameter, _)| *parameter);
-                let _ = self.update(Message::CommitSound);
+                let _ = self.apply(Message::CommitSound);
                 self.sound_typing = false;
                 let next = crate::gui_controls::focus_next(reverse);
                 // Only restore a disappearing input; invalid drafts keep their focus tree.
@@ -8333,7 +8652,7 @@ impl CleanSlateApp {
                 }
                 if self.track_name_draft.is_some() {
                     if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
-                        return self.update(Message::CancelTrackName);
+                        return self.apply(Message::CancelTrackName);
                     }
                     return Task::none();
                 }
@@ -8568,7 +8887,7 @@ impl CleanSlateApp {
                 if let Err(error) = crate::worker_lifetime::spawn(move || {
                     let _ = sender.send(open_app_link(link));
                 }) {
-                    return self.update(Message::LinkOpened(link, Err(error.to_string())));
+                    return self.apply(Message::LinkOpened(link, Err(error.to_string())));
                 }
                 return Task::perform(
                     async move {
@@ -8696,6 +9015,17 @@ impl CleanSlateApp {
         Task::none()
     }
 
+    /// A due preview gets one tick when its debounce ends; running work is polled slowly.
+    fn poll_interval(&self) -> Duration {
+        if self.analysis.awaits_debounce() {
+            crate::analysis_session::EDIT_DEBOUNCE
+        } else if self.analysis.is_busy() || self.imports.is_busy() {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(100)
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let pan_cleanup = if self.timeline.is_middle_panning() {
             iced::event::listen_with(|event, _, _| match event {
@@ -8734,16 +9064,15 @@ impl CleanSlateApp {
                 .as_ref()
                 .is_some_and(Project::recovery_needs_attention)
         {
-            let interval = if self.analysis.is_busy() || self.imports.is_busy() {
-                10
-            } else {
-                100
-            };
-            iced::time::every(Duration::from_millis(interval)).map(|_| Message::Tick)
+            iced::time::every(self.poll_interval()).map(|_| Message::Tick)
         } else {
             Subscription::none()
         };
-        let playback = if self.audition.is_playing() && !self.window_minimized {
+        let playback = if draws_playback(
+            self.audition.is_playing(),
+            self.window_minimized,
+            self.audition.reference_paused(),
+        ) {
             window::frames().map(|_| Message::PlaybackFrame)
         } else {
             Subscription::none()
@@ -9413,7 +9742,7 @@ impl CleanSlateApp {
                                 false,
                             )
                             .with_display(self.waveform_display)
-                            .with_revision(self.drawing_revision),
+                            .with_revision(self.waveform_revision),
                         )
                         .width(Fill)
                         .height(56),
@@ -9455,27 +9784,6 @@ impl CleanSlateApp {
         .height(height)
         .style(container::rounded_box)
         .into()
-    }
-
-    fn missing_references(&self) -> (Vec<String>, bool) {
-        let Some(project) = &self.project else {
-            return (vec![], false);
-        };
-        let missing = project
-            .sources
-            .iter()
-            .filter(|source| {
-                !project.reference_labels().iter().any(|label| {
-                    label.active_speakers == vec![source.speaker_id]
-                        && project.reference_label_is_current(label)
-                })
-            })
-            .map(|source| format!("Speaker {} solo", source.speaker_id.0))
-            .collect();
-        let room = project.reference_labels().iter().any(|label| {
-            label.active_speakers.is_empty() && project.reference_label_is_current(label)
-        });
-        (missing, room)
     }
 
     fn import_display_rows(&self) -> Vec<ImportDisplayRow> {
@@ -9542,18 +9850,17 @@ impl CleanSlateApp {
                     .sum::<usize>()
             );
         }
-        let Some(project) = &self.project else {
+        if self.project.is_none() {
             return "Import tracks to begin".into();
-        };
+        }
         if self.analysis.running().is_some() {
             return "Analyzing".into();
         }
-        let (missing, room) = self.missing_references();
-        if !missing.is_empty() || !room {
+        if !self.readiness.missing_speakers.is_empty() || !self.readiness.room_tone {
             return "Add speaker and room-tone examples".into();
         }
-        if let Some(result) = &self.analysis.result {
-            if !result.snapshot.matches(project) {
+        if self.analysis.result.is_some() {
+            if !self.readiness.analysis_matches {
                 return "Analysis needs updating".into();
             }
             return String::new();
@@ -9573,8 +9880,8 @@ impl CleanSlateApp {
         {
             return "Review source files below before Analyze or Export.";
         }
-        let (missing, room) = self.missing_references();
-        if missing.is_empty() && !room {
+        let missing = &self.readiness.missing_speakers;
+        if missing.is_empty() && !self.readiness.room_tone {
             return "Add a room-tone example.";
         }
         if !missing.is_empty() {
@@ -9590,12 +9897,11 @@ impl CleanSlateApp {
     }
 
     fn analysis_is_next_action(&self) -> bool {
-        let (missing, room) = self.missing_references();
         self.analysis.running().is_none()
             && !self.imports.is_busy()
             && (self.analysis.stale || self.analysis.result.is_none())
-            && missing.is_empty()
-            && room
+            && self.readiness.missing_speakers.is_empty()
+            && self.readiness.room_tone
             && self.project.as_ref().is_some_and(|project| {
                 project.require_alignment().is_ok()
                     && project.pending_source_reviews().is_empty()
@@ -9649,8 +9955,8 @@ impl CleanSlateApp {
             .spacing(6)
             .width(Fill),
         );
-        let (mut missing, room) = self.missing_references();
-        if !room {
+        let mut missing = self.readiness.missing_speakers.clone();
+        if !self.readiness.room_tone {
             missing.push("room tone".into());
         }
         controls = controls.push(
@@ -9671,12 +9977,7 @@ impl CleanSlateApp {
             .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
         );
         if let Some(notice) = project.calibration_notice()
-            && (!project.pending_source_reviews().is_empty()
-                || self
-                    .analysis
-                    .result
-                    .as_ref()
-                    .is_none_or(|result| !result.snapshot.matches(project)))
+            && (!project.pending_source_reviews().is_empty() || !self.readiness.analysis_matches)
         {
             controls = controls.push(text(notice));
         }
@@ -9898,17 +10199,18 @@ impl CleanSlateApp {
                         .on_press(LegacyButton::Cancel),
                 );
         } else {
+            let available = self.export_available();
             controls = controls.push(
                 button(text("Export WAV files").size(16).center())
                     .height(40)
                     .padding([10, 12])
                     .width(Fill)
-                    .style(if self.can_prepare_export() {
+                    .style(if available {
                         primary_button
                     } else {
                         inspector_button
                     })
-                    .on_press_maybe(self.can_prepare_export().then_some(LegacyButton::Export)),
+                    .on_press_maybe(available.then_some(LegacyButton::Export)),
             );
         }
         if self.export.is_saving() {
@@ -10035,13 +10337,75 @@ impl CleanSlateApp {
                     button("Export files").style(primary_button).on_press_maybe(
                         (blocker.is_none()
                             && dialog.destination.is_some()
-                            && self.can_prepare_export())
+                            && self.export_available())
                         .then_some(LegacyButton::SubmitExport)
                     )
                 ]
                 .spacing(12),
             )
             .into()
+    }
+
+    fn waveform_canvas<'a>(
+        &'a self,
+        project: &'a Project,
+        index: usize,
+        cache: &'a WaveformCache,
+    ) -> TimelineCanvas<'a, Message> {
+        TimelineCanvas::waveform(
+            cache,
+            &self.timeline,
+            move |event| Message::TrackTimeline(index, event),
+            self.analysis
+                .preview
+                .as_ref()
+                .map(|preview| (preview, index)),
+            self.selecting_range || self.calibrating,
+        )
+        .with_revision(self.waveform_revision)
+        .with_display(self.waveform_display)
+        .with_editing_target(self.editing_track() == Some(index))
+        .with_context(move |point, time| Message::OpenTimelineMenu(index, time, point))
+        .with_examples(
+            project.reference_labels(),
+            self.selected_example,
+            self.example_draft,
+            Message::Example,
+        )
+        .with_selection(move |start, end, point| {
+            Message::CompleteTrackSelection(index, start, end, point)
+        })
+    }
+
+    fn gain_canvas<'a>(
+        &'a self,
+        project: &'a Project,
+        index: usize,
+    ) -> crate::gain_editor::GainCanvas<'a, Message> {
+        crate::gain_editor::GainCanvas {
+            project,
+            constraints: self
+                .gain_drag
+                .as_ref()
+                .map_or(&self.gain_constraints, |drag| &drag.draft().constraints),
+            track: project.sources[index].track_id,
+            viewport: &self.timeline,
+            automatic: self
+                .analysis
+                .effective
+                .as_ref()
+                .and_then(|result| result.automatic.get(index)),
+            effective: self
+                .analysis
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.envelopes.get(index)),
+            editing: true,
+            selected_point: self
+                .selected_gain_point
+                .and_then(|(track, edit, point)| (track == index).then_some((edit, point))),
+            on_event: Box::new(move |event| Message::GainEvent(index, event)),
+        }
     }
 
     fn workspace(&self, compact: bool, _height: f32, width: f32) -> Element<'_, Message> {
@@ -10169,7 +10533,7 @@ impl CleanSlateApp {
                             self.selecting_range || self.calibrating,
                             Message::Timeline,
                         )
-                        .with_revision(self.drawing_revision),
+                        .with_revision(self.waveform_revision),
                     )
                     .width(Fill)
                     .height(28),
@@ -10217,7 +10581,7 @@ impl CleanSlateApp {
                                 false,
                             )
                             .with_display(self.waveform_display)
-                            .with_revision(self.drawing_revision),
+                            .with_revision(self.waveform_revision),
                         )
                         .width(Fill)
                         .height(Fill),
@@ -10406,38 +10770,10 @@ impl CleanSlateApp {
                             .into()
                     },
                     |cache| {
-                        canvas(
-                            TimelineCanvas::waveform(
-                                cache,
-                                &self.timeline,
-                                move |event| Message::TrackTimeline(index, event),
-                                self.analysis
-                                    .preview
-                                    .as_ref()
-                                    .map(|preview| (preview, index)),
-                                self.selecting_range || self.calibrating,
-                            )
-                            .with_revision(self.drawing_revision)
-                            .with_display(self.waveform_display)
-                            .with_editing_target(self.editing_track() == Some(index))
-                            .with_context(move |point, time| {
-                                Message::OpenTimelineMenu(index, time, point)
-                            })
-                            .with_examples(
-                                project.reference_labels(),
-                                self.selected_example,
-                                self.example_draft,
-                                Message::Example,
-                            )
-                            .with_selection(
-                                move |start, end, point| {
-                                    Message::CompleteTrackSelection(index, start, end, point)
-                                },
-                            ),
-                        )
-                        .width(Fill)
-                        .height(Fill)
-                        .into()
+                        canvas(self.waveform_canvas(project, index, cache))
+                            .width(Fill)
+                            .height(Fill)
+                            .into()
                     },
                 );
                 let mut track_content = column![header].spacing(3).height(Fill);
@@ -10447,34 +10783,9 @@ impl CleanSlateApp {
                 track_content = track_content.push(waveform);
                 if self.gain_tool {
                     track_content = track_content.push(
-                        canvas(crate::gain_editor::GainCanvas {
-                            revision: self.drawing_revision,
-                            project,
-                            constraints: self
-                                .gain_drag
-                                .as_ref()
-                                .map_or(&self.gain_constraints, |drag| &drag.draft().constraints),
-                            track: source.track_id,
-                            viewport: &self.timeline,
-                            automatic: self
-                                .analysis
-                                .effective
-                                .as_ref()
-                                .and_then(|result| result.automatic.get(index))
-                                .map(AsRef::as_ref),
-                            effective: self
-                                .analysis
-                                .preview
-                                .as_ref()
-                                .and_then(|preview| preview.envelopes.get(index)),
-                            editing: true,
-                            selected_point: self.selected_gain_point.and_then(
-                                |(track, edit, point)| (track == index).then_some((edit, point)),
-                            ),
-                            on_event: Box::new(move |event| Message::GainEvent(index, event)),
-                        })
-                        .width(Fill)
-                        .height(20),
+                        canvas(self.gain_canvas(project, index))
+                            .width(Fill)
+                            .height(20),
                     );
                 }
                 timeline_content = timeline_content.push(
@@ -10832,11 +11143,7 @@ impl CleanSlateApp {
             inspector.into()
         };
         let can_audition = self.analysis.preview.is_some()
-            || self.audition.mode == AuditionMode::Original
-                && self
-                    .project
-                    .as_ref()
-                    .is_some_and(|project| crate::original_envelopes(project).is_ok());
+            || self.audition.mode == AuditionMode::Original && self.readiness.original_playback;
         let can_stop = self.audition.is_playing()
             || self.audition.is_waiting()
             || self.audition.is_preparing();

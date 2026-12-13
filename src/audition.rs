@@ -44,7 +44,7 @@ pub struct PreparedAudio {
 impl PreparedAudio {
     pub fn transport(
         &self,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -61,7 +61,7 @@ impl PreparedAudio {
     }
     pub fn playback(
         &self,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         start: TimePosition,
@@ -435,12 +435,14 @@ struct Settings {
     solo: u64,
     monitor: f32,
     seek: Option<usize>,
-    envelopes: Arc<Vec<GainEnvelope>>,
-    retired_envelopes: Option<Arc<Vec<GainEnvelope>>>,
+    // The outer Arc counts only this side and the audio source, so the editor's shares of the
+    // curves cannot hide whether the source still reads a retired snapshot.
+    envelopes: Arc<Arc<[GainEnvelope]>>,
+    retired_envelopes: Option<Arc<Arc<[GainEnvelope]>>>,
 }
 
 impl Settings {
-    fn replace_envelopes(&mut self, envelopes: Vec<GainEnvelope>) {
+    fn replace_envelopes(&mut self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
         // The sole source switches snapshots under this same write lock. Keep
         // its old snapshot alive until a later control-side write can free it.
         if self
@@ -450,7 +452,7 @@ impl Settings {
         {
             self.retired_envelopes = None;
         }
-        let old = std::mem::replace(&mut self.envelopes, Arc::new(envelopes));
+        let old = std::mem::replace(&mut self.envelopes, Arc::new(envelopes.into()));
         if Arc::strong_count(&old) > 1 {
             debug_assert!(self.retired_envelopes.is_none());
             self.retired_envelopes = Some(old);
@@ -483,7 +485,7 @@ impl Controls {
         mode: AuditionMode,
         monitor: f32,
         position: usize,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
     ) -> Self {
         Self {
             position: AtomicUsize::new(position),
@@ -502,7 +504,7 @@ impl Controls {
                 solo: 0,
                 monitor,
                 seek: None,
-                envelopes: Arc::new(envelopes),
+                envelopes: Arc::new(envelopes.into()),
                 retired_envelopes: None,
             }),
         }
@@ -566,7 +568,7 @@ struct AuditionSource {
     mode: AuditionMode,
     solo: u64,
     monitor: f32,
-    envelopes: Arc<Vec<GainEnvelope>>,
+    envelopes: Arc<Arc<[GainEnvelope]>>,
     failure: Option<RenderBlocker>,
     worker_stopped_error: Option<RenderBlocker>,
 }
@@ -635,7 +637,7 @@ impl AuditionPlayback {
         self.source.controls.settings.write().unwrap().monitor = gain;
         Ok(())
     }
-    pub fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    pub fn replace_envelopes(&self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
         self.source
             .controls
             .settings
@@ -1052,7 +1054,7 @@ impl LiveAudition {
     pub(crate) fn start_on_output(
         output: &mut Option<Rc<AuditionOutput>>,
         prepared: PreparedAudio,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -1125,7 +1127,7 @@ impl LiveAudition {
     pub(crate) fn restart(
         &self,
         prepared: &PreparedAudio,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -1175,7 +1177,8 @@ impl LiveAudition {
     pub(crate) fn set_solo(&self, solo: u64) {
         self.controls.settings.write().unwrap().solo = solo;
     }
-    pub(crate) fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    pub(crate) fn replace_envelopes(&self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
+        let envelopes = envelopes.into();
         let mut settings = self.controls.settings.write().unwrap();
         // Added recordings join on the next start; the active stream keeps its source snapshot.
         if settings.envelopes.len() == envelopes.len() {

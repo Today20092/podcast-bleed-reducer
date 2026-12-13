@@ -12,7 +12,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalysisPreview {
     pub stems: Vec<std::path::PathBuf>,
-    pub envelopes: Vec<crate::GainEnvelope>,
+    pub envelopes: Arc<[crate::GainEnvelope]>,
     pub protections: Vec<crate::Protection>,
     pub parameters: crate::AutomixParameters,
 }
@@ -49,7 +49,7 @@ pub fn editor_audition_envelopes(
     project: &Project,
     preview: Option<&crate::AnalysisPreview>,
     mode: crate::AuditionMode,
-) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
+) -> Result<Arc<[crate::GainEnvelope]>, RenderBlocker> {
     if let Some(preview) = preview {
         if preview.stems != project.source_paths()
             || preview.envelopes.len() != project.sources.len()
@@ -73,7 +73,7 @@ pub fn editor_audition_envelopes(
             "Analyze before Processed or Removed playback.".into(),
         ));
     }
-    original_envelopes(project)
+    original_envelopes(project).map(Into::into)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
