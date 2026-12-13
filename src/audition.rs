@@ -1,24 +1,29 @@
 #[cfg(test)]
 use crate::storage::source_stamps;
 use crate::{
-    GainEnvelope, RenderBlocker,
+    GainCursor, GainEnvelope, RenderBlocker,
+    analysis_audio::AnalysisReader,
     storage::SourceStamp,
     timebase::{Rounding, SourceTimebase, TimePosition, TimeRange},
 };
+use crossbeam_queue::ArrayQueue;
 use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
 use std::{
     path::PathBuf,
     rc::Rc,
     sync::{
-        Arc, RwLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     time::Duration,
 };
 
 const CONTROL_BLOCK: usize = 256;
-const PLAYBACK_BLOCKS: usize = 4;
+/// Blocks of 4096 frames that exist per stream, waiting, playing or being refilled.
+const PLAYBACK_BLOCKS: usize = 6;
+/// No frame, for an atomic frame index.
+const NONE: usize = usize::MAX;
 
 #[cfg(test)]
 thread_local! {
@@ -68,20 +73,14 @@ impl PreparedAudio {
         end: TimePosition,
     ) -> Result<AuditionPlayback, RenderBlocker> {
         let grid = SourceTimebase::new(self.sample_rate, self.frame_count() as u64)?;
-        if start > end
-            || end > grid.duration()?
-            || !monitor.is_finite()
-            || !(0.0..=1.0).contains(&monitor)
-        {
-            return Err(RenderBlocker(
-                "invalid audition range or monitoring gain".into(),
-            ));
+        if start > end || end > grid.duration()? {
+            return Err(RenderBlocker("invalid audition range".into()));
         }
         let start = grid.frame_at_time(start, Rounding::Floor)? as usize;
         let end = grid.frame_at_time(end, Rounding::Ceil)? as usize;
         AuditionSource::prepare_stream(
             self.clone(),
-            Arc::new(Controls::new(mode, monitor, start, envelopes)),
+            Arc::new(Controls::new(mode, monitor, start, envelopes)?),
             end,
         )
     }
@@ -423,9 +422,18 @@ fn audition_sample(source: f32, gain: f32, mode: AuditionMode, monitor: f32) -> 
     sample * monitor
 }
 
+/// Transport change the device thread applies whole, at its next sample.
+#[derive(Clone, Copy)]
+struct Transport {
+    range: Option<(usize, usize, bool)>,
+    seek: Option<usize>,
+}
+
+/// State shared by the control side, the device thread and the playback worker. The device
+/// thread only loads and stores atomics here and moves values through lock-free queues: it
+/// never waits, allocates or frees. Values it has finished with go back to the worker.
 struct Controls {
     position: AtomicUsize,
-    settings: RwLock<Settings>,
     generation: AtomicUsize,
     requested: AtomicUsize,
     end: AtomicUsize,
@@ -434,66 +442,51 @@ struct Controls {
     commands: AtomicUsize,
     first_buffer_command: AtomicUsize,
     applied_command: AtomicUsize,
+    mode: AtomicU8,
+    solo: AtomicU64,
+    /// Bits of the linear monitor gain.
+    monitor: AtomicU32,
+    /// First frame of the repeated range, or [`NONE`].
+    loop_start: AtomicUsize,
+    /// Where an unapplied command will move the playhead, and the end it will play to.
+    target: AtomicUsize,
+    target_end: AtomicUsize,
+    envelope_count: AtomicUsize,
+    /// Single-slot mailboxes: a newer value replaces one the device has not taken.
+    transport: ArrayQueue<Transport>,
+    envelopes: ArrayQueue<Vec<GainEnvelope>>,
+    ready: ArrayQueue<PlaybackBlock>,
+    used: ArrayQueue<PlaybackBlock>,
+    used_envelopes: ArrayQueue<Vec<GainEnvelope>>,
+    cancelled: AtomicBool,
+    worker_stopped: AtomicBool,
+    worker: OnceLock<std::thread::Thread>,
 }
 
-struct Settings {
-    range: Option<(usize, usize, bool)>,
-    loop_start: Option<usize>,
-    mode: AuditionMode,
-    solo: u64,
-    monitor: f32,
-    seek: Option<usize>,
-    envelopes: Arc<Vec<GainEnvelope>>,
-    retired_envelopes: Option<Arc<Vec<GainEnvelope>>>,
-}
-
-impl Settings {
-    fn replace_envelopes(&mut self, envelopes: Vec<GainEnvelope>) {
-        // The sole source switches snapshots under this same write lock. Keep
-        // its old snapshot alive until a later control-side write can free it.
-        if self
-            .retired_envelopes
-            .as_ref()
-            .is_some_and(|old| Arc::strong_count(old) == 1)
-        {
-            self.retired_envelopes = None;
-        }
-        let old = std::mem::replace(&mut self.envelopes, Arc::new(envelopes));
-        if Arc::strong_count(&old) > 1 {
-            debug_assert!(self.retired_envelopes.is_none());
-            self.retired_envelopes = Some(old);
-        }
+fn valid_monitor(gain: f32) -> Result<f32, RenderBlocker> {
+    if gain.is_finite() && (0.0..=1.0).contains(&gain) {
+        Ok(gain)
+    } else {
+        Err(RenderBlocker("monitor gain must be finite headroom".into()))
     }
+}
+
+/// The bit of `track` in a solo mask; tracks past the mask have none and cannot be soloed.
+pub(crate) fn solo_bit(track: usize) -> u64 {
+    u32::try_from(track)
+        .ok()
+        .and_then(|track| 1_u64.checked_shl(track))
+        .unwrap_or(0)
 }
 
 impl Controls {
-    fn position_frame(&self) -> usize {
-        let settings = self.settings.read().unwrap();
-        settings
-            .seek
-            .or_else(|| settings.range.map(|(start, _, _)| start))
-            .unwrap_or_else(|| self.position.load(Ordering::Relaxed))
-    }
-    fn seek(&self, frame: usize) {
-        let mut settings = self.settings.write().unwrap();
-        let end = settings
-            .range
-            .map_or_else(|| self.end.load(Ordering::Acquire), |(_, end, _)| end);
-        settings.seek = Some(frame.min(end));
-        self.commands.fetch_add(1, Ordering::AcqRel);
-    }
-    fn is_finished(&self) -> bool {
-        self.applied_command.load(Ordering::Acquire) == self.commands.load(Ordering::Acquire)
-            && self.settings.read().unwrap().loop_start.is_none()
-            && self.position.load(Ordering::Relaxed) >= self.end.load(Ordering::Acquire)
-    }
     fn new(
         mode: AuditionMode,
         monitor: f32,
         position: usize,
         envelopes: Vec<GainEnvelope>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, RenderBlocker> {
+        let controls = Self {
             position: AtomicUsize::new(position),
             generation: AtomicUsize::new(0),
             requested: AtomicUsize::new(position),
@@ -503,56 +496,194 @@ impl Controls {
             commands: AtomicUsize::new(0),
             first_buffer_command: AtomicUsize::new(usize::MAX),
             applied_command: AtomicUsize::new(0),
-            settings: RwLock::new(Settings {
-                range: None,
-                loop_start: None,
-                mode,
-                solo: 0,
-                monitor,
-                seek: None,
-                envelopes: Arc::new(envelopes),
-                retired_envelopes: None,
-            }),
+            mode: AtomicU8::new(mode as u8),
+            solo: AtomicU64::new(0),
+            monitor: AtomicU32::new(valid_monitor(monitor)?.to_bits()),
+            loop_start: AtomicUsize::new(NONE),
+            target: AtomicUsize::new(position),
+            target_end: AtomicUsize::new(0),
+            envelope_count: AtomicUsize::new(0),
+            transport: ArrayQueue::new(1),
+            envelopes: ArrayQueue::new(1),
+            ready: ArrayQueue::new(PLAYBACK_BLOCKS),
+            used: ArrayQueue::new(PLAYBACK_BLOCKS),
+            used_envelopes: ArrayQueue::new(64),
+            cancelled: AtomicBool::new(false),
+            worker_stopped: AtomicBool::new(false),
+            worker: OnceLock::new(),
+        };
+        controls.replace_envelopes(envelopes);
+        Ok(controls)
+    }
+    fn position_frame(&self) -> usize {
+        if self.applied_command.load(Ordering::Acquire) == self.commands.load(Ordering::Acquire) {
+            self.position.load(Ordering::Relaxed)
+        } else {
+            self.target.load(Ordering::Relaxed)
         }
+    }
+    fn seek(&self, frame: usize) {
+        let frame = frame.min(self.target_end.load(Ordering::Relaxed));
+        // A range change the device has not taken yet still applies, from the new frame.
+        let range = self.transport.pop().and_then(|pending| pending.range);
+        self.command(
+            Transport {
+                range,
+                seek: Some(frame),
+            },
+            frame,
+        );
+    }
+    fn restart(
+        &self,
+        grid: SourceTimebase,
+        range: TimeRange,
+        repeating: bool,
+    ) -> Result<(), RenderBlocker> {
+        if range.start >= range.end || range.end > grid.duration()? {
+            return Err(RenderBlocker("invalid audition range".into()));
+        }
+        let start = grid.frame_at_time(range.start, Rounding::Floor)? as usize;
+        let end = grid.frame_at_time(range.end, Rounding::Ceil)? as usize;
+        self.target_end.store(end, Ordering::Relaxed);
+        self.command(
+            Transport {
+                range: Some((start, end, repeating)),
+                seek: None,
+            },
+            start,
+        );
+        self.running.store(true, Ordering::Release);
+        self.wake_worker();
+        Ok(())
+    }
+    fn command(&self, transport: Transport, target: usize) {
+        self.target.store(target, Ordering::Relaxed);
+        self.transport.force_push(transport);
+        self.commands.fetch_add(1, Ordering::AcqRel);
+    }
+    fn is_finished(&self) -> bool {
+        self.applied_command.load(Ordering::Acquire) == self.commands.load(Ordering::Acquire)
+            && self.loop_start.load(Ordering::Relaxed) == NONE
+            && self.position.load(Ordering::Relaxed) >= self.end.load(Ordering::Acquire)
+    }
+    fn set_mode(&self, mode: AuditionMode) {
+        self.mode.store(mode as u8, Ordering::Relaxed);
+    }
+    fn mode(&self) -> AuditionMode {
+        match self.mode.load(Ordering::Relaxed) {
+            mode if mode == AuditionMode::Processed as u8 => AuditionMode::Processed,
+            mode if mode == AuditionMode::Removed as u8 => AuditionMode::Removed,
+            _ => AuditionMode::Original,
+        }
+    }
+    fn set_monitor(&self, gain: f32) -> Result<(), RenderBlocker> {
+        self.monitor
+            .store(valid_monitor(gain)?.to_bits(), Ordering::Relaxed);
+        Ok(())
+    }
+    fn set_solo(&self, solo: u64) {
+        self.solo.store(solo, Ordering::Relaxed);
+    }
+    fn set_loop(&self, start: Option<usize>) {
+        self.loop_start
+            .store(start.unwrap_or(NONE), Ordering::Relaxed);
+    }
+    fn loop_start(&self) -> Option<usize> {
+        Some(self.loop_start.load(Ordering::Relaxed)).filter(|start| *start != NONE)
+    }
+    fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+        self.envelope_count
+            .store(envelopes.len(), Ordering::Relaxed);
+        // A snapshot the device never took is freed here.
+        self.envelopes.force_push(envelopes);
+    }
+    /// Never blocks; a wake-up before the worker parks makes its next park return at once.
+    fn wake_worker(&self) {
+        if let Some(worker) = self.worker.get() {
+            worker.unpark();
+        }
+    }
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.wake_worker();
     }
 }
 
+/// Equal-length samples of every track. The worker owns a fixed set of these and refills them.
+#[derive(Default)]
 struct PlaybackBlock {
     generation: usize,
     start: usize,
     tracks: Vec<Vec<f32>>,
+    failure: Option<RenderBlocker>,
 }
-
-struct BlockRetirement {
-    sender: mpsc::SyncSender<Result<PlaybackBlock, RenderBlocker>>,
-    pending: Option<Result<PlaybackBlock, RenderBlocker>>,
-    disconnected: bool,
-}
-
-impl BlockRetirement {
-    fn flush(&mut self) -> bool {
-        let Some(value) = self.pending.take() else {
-            return true;
-        };
-        match self.sender.try_send(value) {
-            Ok(()) => true,
-            Err(mpsc::TrySendError::Full(value)) => {
-                self.pending = Some(value);
-                false
-            }
-            Err(mpsc::TrySendError::Disconnected(value)) => {
-                self.pending = Some(value);
-                self.disconnected = true;
-                false
-            }
-        }
+impl PlaybackBlock {
+    fn frames(&self) -> usize {
+        self.tracks.first().map_or(0, Vec::len)
     }
+    fn fill(
+        &mut self,
+        prepared: &PreparedAudio,
+        readers: &mut Vec<AnalysisReader>,
+        range: std::ops::Range<usize>,
+    ) -> Result<(), RenderBlocker> {
+        // Files stay open between blocks, and reopen after a failure.
+        if readers.len() != prepared.stems.len() {
+            *readers = prepared
+                .stems
+                .iter()
+                .map(crate::PreparedAnalysisAudio::reader)
+                .collect::<Result<_, _>>()?;
+        }
+        self.tracks.resize_with(readers.len(), Vec::new);
+        for (samples, reader) in self.tracks.iter_mut().zip(readers) {
+            samples.clear();
+            samples.extend_from_slice(reader.read_padded(range.clone())?);
+        }
+        Ok(())
+    }
+}
 
-    fn retire(&mut self, value: Result<PlaybackBlock, RenderBlocker>) -> bool {
-        // Callers stop consuming as soon as the single pending slot is occupied.
-        debug_assert!(self.pending.is_none());
-        self.pending = Some(value);
-        self.flush()
+/// Reads ahead of the device until cancelled, parked whenever there is nothing to do.
+fn feed_playback(prepared: &PreparedAudio, controls: &Controls) {
+    let mut free: Vec<_> = (0..PLAYBACK_BLOCKS)
+        .map(|_| PlaybackBlock::default())
+        .collect();
+    let mut readers = Vec::new();
+    let mut generation = usize::MAX;
+    let (mut position, mut end) = (0, 0);
+    while !controls.cancelled.load(Ordering::Acquire) {
+        while controls.used_envelopes.pop().is_some() {}
+        while let Some(block) = controls.used.pop() {
+            free.push(block);
+        }
+        let current = controls.generation.load(Ordering::Acquire);
+        if generation != current {
+            generation = current;
+            end = controls.end.load(Ordering::Acquire);
+            position = controls.requested.load(Ordering::Acquire).min(end);
+        }
+        if !controls.running.load(Ordering::Acquire) || position == end {
+            std::thread::park();
+            continue;
+        }
+        let Some(mut block) = free.pop() else {
+            std::thread::park();
+            continue;
+        };
+        let next = position.saturating_add(4096).min(end);
+        block.generation = generation;
+        block.start = position;
+        block.failure = block.fill(prepared, &mut readers, position..next).err();
+        position = if block.failure.is_some() {
+            readers.clear();
+            end
+        } else {
+            next
+        };
+        // The queue holds every block there is, so it has room for this one.
+        let _ = controls.ready.push(block);
     }
 }
 
@@ -563,10 +694,7 @@ struct AuditionSource {
     command_generation: usize,
     loop_start: Option<usize>,
     sample_rate: u32,
-    blocks: Receiver<(usize, Result<PlaybackBlock, RenderBlocker>)>,
     block: Option<PlaybackBlock>,
-    retirement: BlockRetirement,
-    cancelled: Arc<AtomicBool>,
     controls: Arc<Controls>,
     end: usize,
     position: usize,
@@ -574,21 +702,22 @@ struct AuditionSource {
     mode: AuditionMode,
     solo: u64,
     monitor: f32,
-    envelopes: Arc<Vec<GainEnvelope>>,
+    envelopes: Vec<GainEnvelope>,
+    /// One per prepared track.
+    cursors: Vec<GainCursor>,
+    /// Samples already mixed under the current settings, the first being frame `mixed_start`.
+    mixed: [f32; CONTROL_BLOCK],
+    mixed_start: usize,
+    mixed_count: usize,
     failure: Option<RenderBlocker>,
     worker_stopped_error: Option<RenderBlocker>,
 }
 
-struct PlaybackWorker {
-    cancelled: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
+/// Ends the worker without waiting for it: a read from a slow disk must not hold up the window.
+struct PlaybackWorker(Arc<Controls>);
 impl Drop for PlaybackWorker {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-        if let Some(worker) = self.handle.take() {
-            let _ = worker.join();
-        }
+        self.0.cancel();
     }
 }
 
@@ -604,7 +733,7 @@ impl AuditionPlayback {
         self.source.failure.is_some() || self.source.controls.is_finished()
     }
     pub fn restart(&mut self, range: TimeRange, repeating: bool) -> Result<(), RenderBlocker> {
-        restart_controls(&self.source.controls, self.grid, range, repeating)
+        self.source.controls.restart(self.grid, range, repeating)
     }
     pub fn stop(&self) {
         self.source.controls.running.store(false, Ordering::Release);
@@ -613,7 +742,7 @@ impl AuditionPlayback {
         self.source.loop_start = enabled
             .then(|| self.source.controls.requested.load(Ordering::Acquire))
             .filter(|start| *start < self.source.end);
-        self.source.controls.settings.write().unwrap().loop_start = self.source.loop_start;
+        self.source.controls.set_loop(self.source.loop_start);
     }
     pub fn position_frame(&self) -> usize {
         self.source.position_frame()
@@ -634,22 +763,13 @@ impl AuditionPlayback {
         self.source.controls.seek(frame);
     }
     pub fn set_mode(&self, mode: AuditionMode) {
-        self.source.set_mode(mode);
+        self.source.controls.set_mode(mode);
     }
     pub fn set_monitor(&self, gain: f32) -> Result<(), RenderBlocker> {
-        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-            return Err(RenderBlocker("monitor gain must be finite headroom".into()));
-        }
-        self.source.controls.settings.write().unwrap().monitor = gain;
-        Ok(())
+        self.source.controls.set_monitor(gain)
     }
     pub fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
-        self.source
-            .controls
-            .settings
-            .write()
-            .unwrap()
-            .replace_envelopes(envelopes);
+        self.source.controls.replace_envelopes(envelopes);
     }
     pub fn error(&self) -> Option<&RenderBlocker> {
         self.source.error()
@@ -672,120 +792,170 @@ impl AuditionSource {
         let grid = SourceTimebase::new(sample_rate, prepared.frame_count() as u64)
             .expect("validated playback grid");
         controls.end.store(end, Ordering::Release);
-        let position = controls.position.load(Ordering::Relaxed);
-        let (sender, blocks) = mpsc::sync_channel(PLAYBACK_BLOCKS);
-        let (retire_sender, retired) = mpsc::sync_channel(PLAYBACK_BLOCKS);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = Arc::clone(&cancelled);
+        controls.target_end.store(end, Ordering::Release);
+        let tracks = prepared.stems.len();
         let worker_controls = Arc::clone(&controls);
         let worker = crate::worker_lifetime::spawn_untracked(move || {
-            let reclaim = || {
-                for _ in 0..PLAYBACK_BLOCKS {
-                    match retired.try_recv() {
-                        Ok(value) => drop(value),
-                        Err(_) => break,
-                    }
-                }
-            };
-            let mut generation = usize::MAX;
-            let mut position = 0;
-            let mut end = end;
-            while !worker_cancelled.load(Ordering::Relaxed) {
-                reclaim();
-                if !worker_controls.running.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(1));
-                    continue;
-                }
-                let current = worker_controls.generation.load(Ordering::Acquire);
-                if generation != current {
-                    generation = current;
-                    end = worker_controls.end.load(Ordering::Acquire);
-                    position = worker_controls.requested.load(Ordering::Acquire).min(end);
-                }
-                if position == end {
-                    std::thread::sleep(Duration::from_millis(1));
-                    continue;
-                }
-                let next = position.saturating_add(4096).min(end);
-                let mut result = prepared
-                    .read_frames(position..next)
-                    .map(|tracks| PlaybackBlock {
-                        generation,
-                        start: position,
-                        tracks,
-                    });
-                let failed = result.is_err();
-                loop {
-                    reclaim();
-                    if worker_cancelled.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    if worker_controls.generation.load(Ordering::Acquire) != generation {
-                        break;
-                    }
-                    match sender.try_send((generation, result)) {
-                        Ok(()) => {
-                            position = if failed { end } else { next };
-                            break;
-                        }
-                        Err(mpsc::TrySendError::Disconnected(_)) => return,
-                        Err(mpsc::TrySendError::Full((_, value))) => {
-                            result = value;
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                    }
+            /// Tells the device if the worker ever ends, even by a panic.
+            struct Stopped<'a>(&'a Controls);
+            impl Drop for Stopped<'_> {
+                fn drop(&mut self) {
+                    self.0.worker_stopped.store(true, Ordering::Release);
                 }
             }
+            let stopped = Stopped(&worker_controls);
+            feed_playback(&prepared, stopped.0);
         })
         .map_err(|error| {
             RenderBlocker(format!(
                 "Could not start playback; press Play to retry: {error}"
             ))
         })?;
+        // Nothing parks for good before this: the worker reads ahead as soon as it starts.
+        let _ = controls.worker.set(worker.thread().clone());
         #[cfg(test)]
         count_playback_work(2);
-        let (loop_start, envelopes) = {
-            let settings = controls.settings.read().unwrap();
-            (settings.loop_start, Arc::clone(&settings.envelopes))
-        };
         let source = Self {
             persistent: false,
             command_generation: 0,
-            loop_start,
+            loop_start: controls.loop_start(),
             sample_rate,
-            blocks,
             block: None,
-            retirement: BlockRetirement {
-                sender: retire_sender,
-                pending: None,
-                disconnected: false,
-            },
-            cancelled: Arc::clone(&cancelled),
-            controls,
             end,
-            position,
+            position: controls.position.load(Ordering::Relaxed),
             remaining: 0,
-            mode: AuditionMode::Original,
-            solo: 0,
-            monitor: 1.0,
-            envelopes,
+            mode: controls.mode(),
+            solo: controls.solo.load(Ordering::Relaxed),
+            monitor: f32::from_bits(controls.monitor.load(Ordering::Relaxed)),
+            envelopes: controls.envelopes.pop().unwrap_or_default(),
+            cursors: vec![GainCursor::default(); tracks],
+            mixed: [0.0; CONTROL_BLOCK],
+            mixed_start: 0,
+            mixed_count: 0,
             failure: None,
             worker_stopped_error: Some(RenderBlocker("playback worker stopped".into())),
+            controls: Arc::clone(&controls),
         };
         Ok(AuditionPlayback {
             grid,
             source,
-            worker: PlaybackWorker {
-                cancelled: Arc::clone(&cancelled),
-                handle: Some(worker),
-            },
+            worker: PlaybackWorker(controls),
         })
+    }
+    /// Take the newest settings. Runs at each control block and at once for a new command.
+    fn refresh(&mut self, command: usize) {
+        if let Some(change) = self.controls.transport.pop() {
+            let mut target = change.seek;
+            if let Some((start, end, repeating)) = change.range {
+                self.end = end;
+                self.controls.end.store(end, Ordering::Release);
+                target.get_or_insert(start);
+                self.controls.set_loop(repeating.then_some(start));
+            }
+            if let Some(target) = target {
+                self.jump(target.min(self.end));
+            }
+        }
+        self.command_generation = command;
+        self.controls
+            .applied_command
+            .store(command, Ordering::Release);
+        self.mode = self.controls.mode();
+        self.loop_start = self.controls.loop_start();
+        self.solo = self.controls.solo.load(Ordering::Relaxed);
+        self.monitor = f32::from_bits(self.controls.monitor.load(Ordering::Relaxed));
+        // Without room to hand the old snapshot back, keep using it until the next control block.
+        if !self.controls.used_envelopes.is_full()
+            && let Some(envelopes) = self.controls.envelopes.pop()
+        {
+            let old = std::mem::replace(&mut self.envelopes, envelopes);
+            let _ = self.controls.used_envelopes.push(old);
+            self.cursors.fill(GainCursor::default());
+            self.controls.wake_worker();
+        }
+        self.mixed_count = 0;
+        self.remaining = CONTROL_BLOCK;
+    }
+    /// Move the playhead and have the worker read from there.
+    fn jump(&mut self, position: usize) {
+        self.position = position;
+        self.mixed_count = 0;
+        self.controls.requested.store(position, Ordering::Release);
+        self.controls.generation.fetch_add(1, Ordering::AcqRel);
+        self.controls.position.store(position, Ordering::Relaxed);
+        self.retire_block();
+        self.controls.wake_worker();
+    }
+    fn retire_block(&mut self) {
+        if let Some(block) = self.block.take() {
+            // The queue holds every block there is, so this cannot fail.
+            let _ = self.controls.used.push(block);
+            self.controls.wake_worker();
+        }
+    }
+    /// Install the block holding the current position, if the worker has delivered it.
+    fn advance_block(&mut self) {
+        let generation = self.controls.generation.load(Ordering::Acquire);
+        while self.failure.is_none() {
+            if let Some(block) = &mut self.block {
+                let current = block.generation == generation;
+                if current && block.failure.is_some() {
+                    self.failure = block.failure.take();
+                } else if current
+                    && block.start <= self.position
+                    && self.position - block.start < block.frames()
+                {
+                    return;
+                }
+                self.retire_block();
+            }
+            // Read before the queue, so a worker's last block is never mistaken for a missing one.
+            let stopped = self.controls.worker_stopped.load(Ordering::Acquire);
+            self.block = self.controls.ready.pop();
+            if self.block.is_none() {
+                if stopped {
+                    self.failure = self.worker_stopped_error.take();
+                }
+                return;
+            }
+        }
+    }
+    /// Mix as many frames as the settings, the range and the current block allow.
+    fn mix(&mut self) {
+        let Some(block) = &self.block else { return };
+        let offset = self.position - block.start;
+        let count = self
+            .remaining
+            .min(self.end - self.position)
+            .min(block.frames() - offset);
+        let mixed = &mut self.mixed[..count];
+        mixed.fill(0.0);
+        for (track, samples) in block.tracks.iter().enumerate() {
+            if self.solo != 0 && self.solo & solo_bit(track) == 0 {
+                continue;
+            }
+            let mut gains = [1.0; CONTROL_BLOCK];
+            if self.mode != AuditionMode::Original
+                && let Some(envelope) = self.envelopes.get(track)
+                && let Err(error) = envelope.apply(
+                    self.sample_rate,
+                    self.position as u64,
+                    &mut gains[..count],
+                    &mut self.cursors[track],
+                )
+            {
+                self.failure = Some(error);
+                return;
+            }
+            for ((mixed, &sample), gain) in mixed.iter_mut().zip(&samples[offset..]).zip(gains) {
+                *mixed += audition_sample(sample, gain, self.mode, self.monitor);
+            }
+        }
+        self.mixed_start = self.position;
+        self.mixed_count = count;
     }
     pub fn position_frame(&self) -> usize {
         self.controls.position_frame()
-    }
-    pub fn set_mode(&self, mode: AuditionMode) {
-        self.controls.settings.write().unwrap().mode = mode;
     }
     pub fn error(&self) -> Option<&RenderBlocker> {
         self.failure.as_ref()
@@ -794,7 +964,7 @@ impl AuditionSource {
 
 impl Drop for AuditionSource {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.controls.cancel();
     }
 }
 
@@ -804,159 +974,37 @@ impl Iterator for AuditionSource {
     fn next(&mut self) -> Option<Self::Item> {
         #[cfg(test)]
         let _sample_call = tests::SampleCall::enter();
-        if !self.retirement.flush() {
-            if self.retirement.disconnected {
-                if self.failure.is_none() {
-                    self.failure = self.worker_stopped_error.take();
-                }
-                return None;
-            }
-            self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-            return Some(0.0);
-        }
-        let command = self.controls.commands.load(Ordering::Acquire);
-        if self.command_generation != command {
-            self.remaining = 0;
-        }
         if self.persistent && !self.controls.running.load(Ordering::Acquire) {
             return Some(0.0);
         }
-        if self.remaining == 0 {
-            if let Ok(mut settings) = self.controls.settings.try_write() {
-                if let Some((start, end, repeating)) = settings.range.take() {
-                    self.end = end;
-                    self.controls.end.store(end, Ordering::Release);
-                    settings.seek.get_or_insert(start);
-                    settings.loop_start = repeating.then_some(start);
-                }
-                if let Some(position) = settings.seek.take() {
-                    self.position = position.min(self.end);
-                    self.controls
-                        .requested
-                        .store(self.position, Ordering::Release);
-                    self.controls.generation.fetch_add(1, Ordering::AcqRel);
-                    self.controls
-                        .position
-                        .store(self.position, Ordering::Relaxed);
-                    if let Some(block) = self.block.take()
-                        && !self.retirement.retire(Ok(block))
-                    {
-                        self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-                        return Some(0.0);
-                    }
-                }
-                self.command_generation = command;
-                self.controls
-                    .applied_command
-                    .store(command, Ordering::Release);
-                self.mode = settings.mode;
-                self.loop_start = settings.loop_start;
-                self.solo = settings.solo;
-                self.monitor = settings.monitor;
-                if !Arc::ptr_eq(&self.envelopes, &settings.envelopes) {
-                    self.envelopes = Arc::clone(&settings.envelopes);
-                }
-            }
-            if self.command_generation != command {
-                return Some(0.0);
-            }
-            self.remaining = CONTROL_BLOCK;
+        let command = self.controls.commands.load(Ordering::Acquire);
+        if self.remaining == 0 || self.command_generation != command {
+            self.refresh(command);
         }
         if self.position >= self.end
             && self.failure.is_none()
             && let Some(start) = self.loop_start
         {
-            self.position = start;
+            self.jump(start);
             self.remaining = CONTROL_BLOCK;
-            self.controls.requested.store(start, Ordering::Release);
-            self.controls.generation.fetch_add(1, Ordering::AcqRel);
-            self.controls.position.store(start, Ordering::Relaxed);
-            if let Some(block) = self.block.take()
-                && !self.retirement.retire(Ok(block))
-            {
-                self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-                return Some(0.0);
-            }
         }
-        let position = self.position;
-        if position >= self.end || self.failure.is_some() {
+        if self.position >= self.end || self.failure.is_some() {
             return (self.persistent && self.failure.is_none()).then_some(0.0);
         }
-        let generation = self.controls.generation.load(Ordering::Acquire);
-        if !self.block.as_ref().is_some_and(|block| {
-            block.generation == generation
-                && block.start <= position
-                && position - block.start < block.tracks.first().map_or(0, Vec::len)
-        }) {
-            if let Some(block) = self.block.take()
-                && !self.retirement.retire(Ok(block))
-            {
-                self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-                return Some(0.0);
-            }
-            // At most the bounded queue is inspected; a stalled worker never
-            // advances any track or performs I/O on the device thread.
-            for _ in 0..PLAYBACK_BLOCKS {
-                match self.blocks.try_recv() {
-                    Ok((block_generation, value)) if block_generation != generation => {
-                        if !self.retirement.retire(value) {
-                            self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-                            return Some(0.0);
-                        }
-                    }
-                    Ok((_, Ok(block))) if block.start == position => {
-                        self.block = Some(block);
-                        break;
-                    }
-                    Ok((_, Ok(block))) => {
-                        if !self.retirement.retire(Ok(block)) {
-                            self.controls.underruns.fetch_add(1, Ordering::Relaxed);
-                            return Some(0.0);
-                        }
-                    }
-                    Ok((_, Err(error))) => {
-                        self.failure = Some(error);
-                        return None;
-                    }
-                    Err(TryRecvError::Disconnected) => {
-                        self.failure = self.worker_stopped_error.take();
-                        return None;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                }
+        if !(self.mixed_start..self.mixed_start + self.mixed_count).contains(&self.position) {
+            self.advance_block();
+            self.mix();
+            if self.failure.is_some() {
+                return None;
             }
             if self.block.is_none() {
+                // A stalled worker never advances any track or performs I/O on this thread.
                 self.controls.underruns.fetch_add(1, Ordering::Relaxed);
                 self.remaining = 0;
                 return Some(0.0);
             }
         }
-        let block = self.block.as_ref().expect("prepared playback block");
-        let time = SourceTimebase {
-            sample_rate: self.sample_rate,
-            frame_count: self.end as u64,
-        }
-        .time_at_frame(position as u64, Rounding::Floor)
-        .expect("bounded playback time");
-        let sample = self
-            .block
-            .as_ref()
-            .expect("prepared playback block")
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(track, samples)| {
-                if self.solo != 0 && self.solo & (1u64 << track) == 0 {
-                    return 0.0;
-                }
-                let source = samples[position - block.start];
-                let gain = self
-                    .envelopes
-                    .get(track)
-                    .map_or(1.0, |envelope| envelope.gain_at_time(time));
-                audition_sample(source, gain, self.mode, self.monitor)
-            })
-            .sum::<f32>();
+        let sample = self.mixed[self.position - self.mixed_start];
         self.position += 1;
         if self.controls.first_buffer_command.load(Ordering::Relaxed) != self.command_generation {
             self.controls
@@ -990,27 +1038,6 @@ impl Source for AuditionSource {
             self.current_span_len()? as f64 / self.sample_rate as f64,
         ))
     }
-}
-
-fn restart_controls(
-    controls: &Controls,
-    grid: SourceTimebase,
-    range: TimeRange,
-    repeating: bool,
-) -> Result<(), RenderBlocker> {
-    if range.start >= range.end || range.end > grid.duration()? {
-        return Err(RenderBlocker("invalid audition range".into()));
-    }
-    let start = grid.frame_at_time(range.start, Rounding::Floor)? as usize;
-    let end = grid.frame_at_time(range.end, Rounding::Ceil)? as usize;
-    {
-        let mut settings = controls.settings.write().unwrap();
-        settings.range = Some((start, end, repeating));
-        settings.seek = None;
-    }
-    controls.commands.fetch_add(1, Ordering::AcqRel);
-    controls.running.store(true, Ordering::Release);
-    Ok(())
 }
 
 #[derive(PartialEq, Eq)]
@@ -1109,9 +1136,9 @@ impl LiveAudition {
         let output = Rc::clone(output.as_ref().expect("available output"));
         let player = Sink::connect_new(output.stream.mixer());
         let end = end.min(prepared.frame_count());
-        let controls = Arc::new(Controls::new(mode, monitor, start.min(end), envelopes));
-        controls.settings.write().unwrap().solo = solo;
-        controls.settings.write().unwrap().loop_start = (repeating && start < end).then_some(start);
+        let controls = Arc::new(Controls::new(mode, monitor, start.min(end), envelopes)?);
+        controls.set_solo(solo);
+        controls.set_loop((repeating && start < end).then_some(start));
         let AuditionPlayback {
             mut source, worker, ..
         } = AuditionSource::prepare_stream(prepared.clone(), Arc::clone(&controls), end)?;
@@ -1148,16 +1175,12 @@ impl LiveAudition {
         {
             return Ok(false);
         }
+        self.controls.set_monitor(monitor)?;
         self.player.pause();
-        {
-            let mut settings = self.controls.settings.write().unwrap();
-            settings.mode = mode;
-            settings.monitor = monitor;
-            settings.solo = solo;
-            settings.replace_envelopes(envelopes);
-            settings.seek = None;
-        }
-        restart_controls(&self.controls, self.grid, range, repeating)?;
+        self.controls.set_mode(mode);
+        self.controls.set_solo(solo);
+        self.controls.replace_envelopes(envelopes);
+        self.controls.restart(self.grid, range, repeating)?;
         self.buffering_started.set(std::time::Instant::now());
         self.player.play();
         Ok(true)
@@ -1175,19 +1198,18 @@ impl LiveAudition {
     }
 
     pub(crate) fn set_mode(&self, mode: AuditionMode) {
-        self.controls.settings.write().unwrap().mode = mode;
+        self.controls.set_mode(mode);
     }
-    pub(crate) fn set_monitor(&self, gain: f32) {
-        self.controls.settings.write().unwrap().monitor = gain;
+    pub(crate) fn set_monitor(&self, gain: f32) -> Result<(), RenderBlocker> {
+        self.controls.set_monitor(gain)
     }
     pub(crate) fn set_solo(&self, solo: u64) {
-        self.controls.settings.write().unwrap().solo = solo;
+        self.controls.set_solo(solo);
     }
     pub(crate) fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
-        let mut settings = self.controls.settings.write().unwrap();
         // Added recordings join on the next start; the active stream keeps its source snapshot.
-        if settings.envelopes.len() == envelopes.len() {
-            settings.replace_envelopes(envelopes);
+        if self.controls.envelope_count.load(Ordering::Relaxed) == envelopes.len() {
+            self.controls.replace_envelopes(envelopes);
         }
     }
     pub(crate) fn position(&self) -> TimePosition {
@@ -1328,10 +1350,12 @@ mod tests {
             end: prepared.duration(),
         };
         let mut output = None;
+        let first = envelope();
+        let pointer = first.as_ptr() as usize;
         let live = LiveAudition::start_on_output(
             &mut output,
             prepared.clone(),
-            envelope(),
+            first,
             AuditionMode::Processed,
             0.0,
             range,
@@ -1352,7 +1376,6 @@ mod tests {
         };
         wait_for_buffer();
         live.stop();
-        let pointer = live.controls.settings.read().unwrap().envelopes.as_ptr() as usize;
         ENVELOPE_FREED.store(false, Ordering::Relaxed);
         FREED_IN_SAMPLE.store(false, Ordering::Relaxed);
         WATCHED_ENVELOPE.store(pointer, Ordering::Relaxed);
@@ -1810,12 +1833,8 @@ mod tests {
 
     #[test]
     fn mode_and_envelope_changes_preserve_position() {
-        let controls = Arc::new(Controls::new(
-            AuditionMode::Processed,
-            1.0,
-            0,
-            vec![GainEnvelope::constant(1024, 0.5)],
-        ));
+        let envelopes = vec![GainEnvelope::constant(1024, 0.5)];
+        let controls = Arc::new(Controls::new(AuditionMode::Processed, 1.0, 0, envelopes).unwrap());
         let mut source = AuditionSource::prepare_stream(
             prepared_samples(&[vec![1.0; 1024]], "changes"),
             Arc::clone(&controls),
@@ -1824,20 +1843,105 @@ mod tests {
         .unwrap();
         assert!((0..CONTROL_BLOCK).all(|frame| next_at(&mut source, frame) == Some(0.5)));
         let position = controls.position.load(Ordering::Relaxed);
-        controls
-            .settings
-            .write()
-            .unwrap()
-            .replace_envelopes(vec![GainEnvelope::constant(1024, 0.25)]);
+        controls.replace_envelopes(vec![GainEnvelope::constant(1024, 0.25)]);
         assert_eq!(controls.position.load(Ordering::Relaxed), position);
         assert!(
             (CONTROL_BLOCK..CONTROL_BLOCK * 2)
                 .all(|frame| next_at(&mut source, frame) == Some(0.25))
         );
         let position = controls.position.load(Ordering::Relaxed);
-        controls.settings.write().unwrap().mode = AuditionMode::Removed;
+        controls.set_mode(AuditionMode::Removed);
         assert_eq!(controls.position.load(Ordering::Relaxed), position);
         assert_eq!(next_at(&mut source, CONTROL_BLOCK * 2), Some(0.75));
+    }
+
+    #[test]
+    fn playback_starts_in_the_chosen_mode_solo_and_monitor() {
+        let prepared = prepared_samples(&[vec![1.0; 2048], vec![1.0; 2048]], "first-buffer");
+        for (mode, expected) in [
+            (AuditionMode::Processed, 0.125),
+            (AuditionMode::Removed, 0.375),
+        ] {
+            let envelopes = vec![GainEnvelope::constant(2048, 0.25); 2];
+            let controls = Arc::new(Controls::new(mode, 0.5, 0, envelopes).unwrap());
+            controls.set_solo(2);
+            let source =
+                AuditionSource::prepare_stream(prepared.clone(), Arc::clone(&controls), 2048)
+                    .unwrap();
+            // Before anything is refreshed, so the very first buffer cannot differ.
+            assert_eq!(
+                (
+                    source.source.mode,
+                    source.source.solo,
+                    source.source.monitor
+                ),
+                (mode, 2, 0.5)
+            );
+            let polling = AtomicBool::new(true);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while polling.load(Ordering::Relaxed) {
+                        std::hint::black_box((controls.position_frame(), controls.is_finished()));
+                        controls.set_mode(mode);
+                    }
+                });
+                let mut source = source;
+                for _ in 0..2048 {
+                    let sample = source.next().unwrap();
+                    assert!(sample == 0.0 || sample == expected, "{mode:?}: {sample}");
+                }
+                polling.store(false, Ordering::Relaxed);
+            });
+        }
+    }
+
+    #[test]
+    fn monitor_outside_headroom_is_refused_and_distant_tracks_have_no_solo_bit() {
+        for gain in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+            assert!(Controls::new(AuditionMode::Original, gain, 0, vec![]).is_err());
+            let controls = Controls::new(AuditionMode::Original, 0.5, 0, vec![]).unwrap();
+            assert!(controls.set_monitor(gain).is_err());
+            assert_eq!(controls.monitor.load(Ordering::Relaxed), 0.5_f32.to_bits());
+        }
+        assert_eq!((solo_bit(0), solo_bit(63)), (1, 1 << 63));
+        assert_eq!((solo_bit(64), solo_bit(usize::MAX)), (0, 0));
+    }
+
+    #[test]
+    fn the_worker_fills_its_blocks_once_then_sleeps_until_playback_needs_more() {
+        let prepared = prepared_samples(&[vec![0.5; 4096 * 20]], "idle-worker");
+        let duration = prepared.duration();
+        let mut playback = prepared
+            .playback(vec![], AuditionMode::Original, 1.0, 0, duration)
+            .unwrap();
+        let controls = Arc::clone(&playback.source.controls);
+        let settle = |expected: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while controls.ready.len() != expected {
+                assert!(Instant::now() < deadline, "{} ready", controls.ready.len());
+                std::thread::yield_now();
+            }
+        };
+        settle(PLAYBACK_BLOCKS);
+        assert!(controls.used.is_empty());
+        // Playing to the end reuses those blocks: none is ever added or lost.
+        for frame in 0..4096 * 20 {
+            assert_eq!(next_at(&mut playback, frame), Some(0.5));
+        }
+        assert_eq!(playback.next(), None);
+        assert!(controls.ready.len() + controls.used.len() <= PLAYBACK_BLOCKS);
+        playback.seek(0);
+        assert_eq!(next_at(&mut playback, 0), Some(0.5));
+        settle(PLAYBACK_BLOCKS - 1);
+        drop(playback);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !controls.worker_stopped.load(Ordering::Acquire) {
+            assert!(
+                Instant::now() < deadline,
+                "a parked worker ends when dropped"
+            );
+            std::thread::yield_now();
+        }
     }
 
     #[test]
@@ -1847,12 +1951,8 @@ mod tests {
             AuditionMode::Processed,
             AuditionMode::Removed,
         ] {
-            let controls = Arc::new(Controls::new(
-                mode,
-                0.5,
-                0,
-                vec![GainEnvelope::constant(2048, 0.25); 3],
-            ));
+            let envelopes = vec![GainEnvelope::constant(2048, 0.25); 3];
+            let controls = Arc::new(Controls::new(mode, 0.5, 0, envelopes).unwrap());
             let mut playback = AuditionSource::prepare_stream(
                 prepared_samples(
                     &[vec![0.2; 2048], vec![0.4; 2048], vec![0.8; 2048]],
@@ -1867,7 +1967,7 @@ mod tests {
                 .enumerate()
             {
                 let position = controls.position.load(Ordering::Relaxed);
-                controls.settings.write().unwrap().solo = solo;
+                controls.set_solo(solo);
                 assert_eq!(controls.position.load(Ordering::Relaxed), position);
                 let expected = audition_sample(sum, 0.25, mode, 0.5);
                 for frame in block * CONTROL_BLOCK..(block + 1) * CONTROL_BLOCK {
@@ -1971,7 +2071,7 @@ mod tests {
             AuditionMode::Processed,
             AuditionMode::Removed,
         ] {
-            let controls = Arc::new(Controls::new(mode, 0.5, 123, envelopes.clone()));
+            let controls = Arc::new(Controls::new(mode, 0.5, 123, envelopes.clone()).unwrap());
             let mut source = AuditionSource::prepare_stream(
                 prepared_samples(&stems, "selection"),
                 Arc::clone(&controls),
@@ -1988,7 +2088,7 @@ mod tests {
                     .sum::<f32>();
                 assert_eq!(next_at(&mut source, position), Some(expected));
             }
-            controls.settings.write().unwrap().seek = Some(17);
+            controls.seek(17);
             for position in 17..1400 {
                 let expected = stems
                     .iter()

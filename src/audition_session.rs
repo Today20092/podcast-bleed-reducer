@@ -228,21 +228,23 @@ impl AuditionSession {
     }
 
     pub(crate) fn set_monitor(&mut self, db: f32) {
-        self.monitor_db = db;
-        if let Some(active) = &self.active {
-            active.set_monitor(monitor_gain(db));
+        if let Some(active) = &self.active
+            && active.set_monitor(monitor_gain(db)).is_err()
+        {
+            return;
         }
+        self.monitor_db = db;
     }
 
     pub(crate) fn is_soloed(&self, track: usize) -> bool {
-        self.solo & (1u64 << track) != 0
+        self.solo & crate::audition::solo_bit(track) != 0
     }
 
     pub(crate) fn toggle_solo(&mut self, track: usize) {
         if self.reference.is_some() {
             return;
         }
-        self.solo ^= 1u64 << track;
+        self.solo ^= crate::audition::solo_bit(track);
         if let Some(active) = &self.active {
             active.set_solo(self.solo);
         }

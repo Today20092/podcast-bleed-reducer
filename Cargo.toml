@@ -16,6 +16,7 @@ required-features = ["desktop-ui"]
 
 [dependencies]
 bwavfile = "2.0.1"
+crossbeam-queue = "0.3.14"
 iced = { version = "0.14.0", features = ["advanced", "canvas", "svg", "sysinfo", "tokio"] }
 ort = "=2.0.0-rc.10"
 rfd = "0.18.0"

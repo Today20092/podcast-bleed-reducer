@@ -21,7 +21,7 @@ pub(crate) fn spawn<T: Send + 'static>(
     })
 }
 
-// Persistent playback has its own cancel/join owner and must not block ordinary close.
+// Persistent playback has its own cancel owner and must not block ordinary close.
 pub(crate) fn spawn_untracked<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<T>> {
