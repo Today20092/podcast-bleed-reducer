@@ -397,7 +397,7 @@ impl ImportSession {
         let project = project.cloned();
         let (sender, events) = mpsc::channel();
         let (publish, accepted) = mpsc::channel();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-import", move || {
             let result = load_sources(request, project, &sender).and_then(|mut loaded| {
                 // Preparation cannot change the saved project. Only the session's
                 // acceptance starts the short, noncancelable atomic publication.
@@ -411,6 +411,7 @@ impl ImportSession {
                     .project
                     .publish_prepared()
                     .map_err(|error| error.to_string())?;
+                loaded.project.save_in_background();
                 Ok(Box::new(loaded))
             });
             let _ = sender.send(SourceEvent::Finished(result));
@@ -490,13 +491,15 @@ impl ImportSession {
                     match path.and_then(|path| {
                         Project::accept_recording(project.as_ref(), path, identities, parameters)
                     }) {
-                        Ok(accepted) => {
+                        Ok(mut accepted) => {
+                            accepted.save_in_background();
                             job.track_ids = accepted.sources[first..]
                                 .iter()
                                 .map(|s| s.track_id)
                                 .collect();
                             *project = Some(accepted);
-                            job.waveforms = waveforms.clone();
+                            // The window draws accepted tracks from its own copy.
+                            job.waveforms = vec![];
                             job.accepted = true;
                             job.status = "Ready · saving waveform cache".into();
                             updates.push(ImportUpdate::SourcesAccepted(waveforms));
@@ -665,7 +668,7 @@ impl ImportSession {
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
+        if let Err(error) = crate::worker_lifetime::spawn("cleanslate-import", move || {
             let _ = sender.send(inspect(additions, &worker_cancelled));
         }) {
             updates.push(ImportUpdate::CloseDialog);
@@ -724,7 +727,7 @@ fn load_sources(
             .ok_or("Unknown source track")?
             .audio_source();
         source.path = path.clone();
-        crate::validate_audio_sources(&[source])
+        crate::validate_audio_sources(&[source], None)
             .map_err(|error| format!("Import blocked: {error}"))?;
         project.as_ref().is_some_and(|project| {
             project
@@ -780,7 +783,7 @@ fn load_sources(
     } else {
         waveform_result.map_err(|error| format!("Import blocked: {error}"))?;
         let _ = sender.send(SourceEvent::Stage("Validating audio"));
-        warnings = crate::validate_audio_sources(&inputs)
+        warnings = crate::validate_audio_sources(&inputs, None)
             .map_err(|error| format!("Import blocked: {error}"))?
             .warnings;
     }

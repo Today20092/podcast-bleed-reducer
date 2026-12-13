@@ -328,14 +328,16 @@ impl Presets {
         Ok(())
     }
     pub(crate) fn rename(&mut self, old: &str, new: &str, replace: bool) -> io::Result<String> {
-        if !self.is_custom(old) {
-            return Err(invalid("Choose a custom preset."));
-        }
-        let sound = self.get(old).unwrap();
+        let preset = self
+            .custom
+            .iter_mut()
+            .find(|p| p.name == old)
+            .ok_or_else(|| invalid("Choose a custom preset."))?;
         let new = name(new)?;
-        if old.eq_ignore_ascii_case(&new) {
-            self.custom.iter_mut().find(|p| p.name == old).unwrap().name = new.clone();
+        if old.to_lowercase() == new.to_lowercase() {
+            preset.name = new.clone();
         } else {
+            let sound = preset.sound;
             self.store(&new, sound, replace)?;
             self.delete(old)?;
         }
@@ -381,7 +383,11 @@ mod tests {
         assert_eq!(reopened.get("Other"), Some(gentle));
         reopened.rename("Other", "Quiet room", false).unwrap();
         assert!(reopened.get("My room").is_none());
-        reopened.delete("Quiet room").unwrap();
+        reopened.rename("Quiet room", "Übung", false).unwrap();
+        reopened.rename("Übung", "übung", false).unwrap();
+        assert_eq!(reopened.get("übung"), Some(gentle));
+        assert!(!reopened.is_custom("Übung"));
+        reopened.delete("übung").unwrap();
         assert_eq!(gentle.attenuation_db, -12.0);
         assert!(reopened.delete("Default").is_err());
         reopened.save(&path).unwrap();

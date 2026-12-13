@@ -16,17 +16,28 @@ fn main() -> iced::Result {
         if std::env::var("CLEANSLATE_UPDATE_FIXTURE_FAILURE").as_deref() == Ok("self-check") {
             std::process::exit(75);
         }
+        let report_path = args
+            .iter()
+            .position(|arg| arg == "--report")
+            .map(|index| args.get(index + 1));
+        if report_path == Some(None) {
+            eprintln!("--report requires a path");
+            std::process::exit(2);
+        }
         let result = rust_app::package_self_check();
         let report = match &result {
             Ok(()) => "PASS: offline model inference, analysis, project save/reopen, render and cancellation.\n".to_string(),
             Err(error) => format!("FAIL: {error}\n"),
         };
-        if let Some(index) = args.iter().position(|arg| arg == "--report") {
-            let path = args.get(index + 1).expect("--report requires a path");
-            std::fs::write(path, &report).expect("Cannot write package check report");
+        let mut passed = result.is_ok();
+        if let Some(path) = report_path.flatten()
+            && let Err(error) = std::fs::write(path, &report)
+        {
+            eprintln!("Cannot write package check report: {error}");
+            passed = false;
         }
         print!("{report}");
-        std::process::exit(if result.is_ok() { 0 } else { 1 });
+        std::process::exit(if passed { 0 } else { 1 });
     }
     let _installation = match rust_app::updater::InstallationLock::startup() {
         Ok(lock) => lock,

@@ -5,7 +5,10 @@ use semver::Version;
 use serde::Deserialize;
 use std::{
     io::{Read, Write},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
     time::Duration,
 };
 pub use transaction::stage as download;
@@ -136,6 +139,9 @@ fn delivery_redirect(url: &str) -> bool {
     url.starts_with("https://release-assets.githubusercontent.com/")
         && !url.chars().any(|c| c.is_control() || c == '\\')
 }
+/// A blocked network call cannot be interrupted, so it runs on its own thread and
+/// cancellation abandons that thread. Safe-close must not wait for it: it only owns the
+/// connection, and ends at its next chunk or network timeout.
 fn transfer(
     url: &str,
     output: &mut impl Write,
@@ -143,6 +149,53 @@ fn transfer(
     cancel: &AtomicBool,
     progress: &mut impl FnMut(u64),
 ) -> Result<u64> {
+    cancelled(cancel)?;
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let url = url.to_string();
+    std::thread::Builder::new()
+        .name("cleanslate-download".into())
+        .spawn(move || {
+            if let Err(error) = fetch(&url, max, &sender) {
+                let _ = sender.send(Err(error));
+            }
+        })
+        .map_err(|e| format!("Cannot start the download: {e}"))?;
+    receive(&receiver, output, max, cancel, progress)
+}
+/// Writes chunks until the empty one that marks a complete response.
+fn receive(
+    chunks: &Receiver<Result<Vec<u8>>>,
+    output: &mut impl Write,
+    max: u64,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(u64),
+) -> Result<u64> {
+    let mut total = 0u64;
+    loop {
+        cancelled(cancel)?;
+        let chunk = match chunks.recv_timeout(Duration::from_millis(100)) {
+            Ok(chunk) => chunk?,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("Download interrupted: the network worker stopped".into());
+            }
+        };
+        if chunk.is_empty() {
+            return Ok(total);
+        }
+        total = total
+            .checked_add(chunk.len() as u64)
+            .ok_or("Download size overflow")?;
+        if total > max {
+            return Err("Download exceeds its size budget".into());
+        }
+        output.write_all(&chunk).map_err(|e| {
+            format!("Cannot stage update: {e}. Check free space and folder permissions.")
+        })?;
+        progress(total);
+    }
+}
+fn fetch(url: &str, max: u64, chunks: &SyncSender<Result<Vec<u8>>>) -> Result<()> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
@@ -156,7 +209,6 @@ fn transfer(
         .into();
     let mut destination = url.to_string();
     for hop in 0..=3 {
-        cancelled(cancel)?;
         let mut response = agent
             .get(&destination)
             .header("Accept-Encoding", "identity")
@@ -206,25 +258,14 @@ fn transfer(
         }
         let mut reader = response.body_mut().as_reader();
         let mut buffer = [0u8; 64 * 1024];
-        let mut total = 0u64;
         loop {
-            cancelled(cancel)?;
             let n = reader
                 .read(&mut buffer)
                 .map_err(|e| format!("Download interrupted: {e}"))?;
-            if n == 0 {
-                return Ok(total);
+            // A failed send means the receiver was cancelled or rejected the download.
+            if chunks.send(Ok(buffer[..n].to_vec())).is_err() || n == 0 {
+                return Ok(());
             }
-            total = total
-                .checked_add(n as u64)
-                .ok_or("Download size overflow")?;
-            if total > max {
-                return Err("Download exceeds its size budget".into());
-            }
-            output.write_all(&buffer[..n]).map_err(|e| {
-                format!("Cannot stage update: {e}. Check free space and folder permissions.")
-            })?;
-            progress(total);
         }
     }
     Err("Too many redirects".into())
@@ -259,6 +300,54 @@ pub fn check(current: &str, prereleases: bool, cancel: &AtomicBool) -> Result<Op
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_interrupts_a_stalled_connection() {
+        // Accepts the connection and never answers the TLS handshake.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/", server.local_addr().unwrap());
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let error = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _connection = server.accept().unwrap();
+                cancel.store(true, Ordering::Relaxed);
+                // Keeps the connection open past the deadline asserted below.
+                std::thread::sleep(Duration::from_secs(3));
+            });
+            let error = transfer(&url, &mut Vec::new(), 1024, &cancel, &mut |_| {}).unwrap_err();
+            assert!(started.elapsed() < Duration::from_secs(2));
+            error
+        });
+        assert!(error.contains("cancelled"), "{error}");
+    }
+
+    #[test]
+    fn received_downloads_must_finish_within_budget() {
+        let run = |chunks: Vec<Result<Vec<u8>>>| {
+            let (sender, receiver) = mpsc::sync_channel(4);
+            for chunk in chunks {
+                sender.send(chunk).unwrap();
+            }
+            drop(sender);
+            let mut output = Vec::new();
+            let cancel = AtomicBool::new(false);
+            receive(&receiver, &mut output, 4, &cancel, &mut |_| {}).map(|total| (total, output))
+        };
+        let (total, output) =
+            run(vec![Ok(b"ab".to_vec()), Ok(b"cd".to_vec()), Ok(vec![])]).unwrap();
+        assert_eq!((total, output.as_slice()), (4, b"abcd".as_slice()));
+        assert!(
+            run(vec![Ok(b"abcde".to_vec())])
+                .unwrap_err()
+                .contains("budget")
+        );
+        assert!(run(vec![Ok(b"ab".to_vec()), Err("reset".into())]).is_err());
+        // A worker that dies without the end marker is not a complete download.
+        assert!(run(vec![Ok(b"ab".to_vec())]).is_err());
+    }
+
     #[test]
     fn malformed_channels_drafts_missing_architecture_and_redirects_fail_closed() {
         assert!(

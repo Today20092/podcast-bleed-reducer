@@ -3,7 +3,7 @@ use super::{Decision, Region};
 use crate::{
     RenderBlocker,
     storage::check_cancelled,
-    vad::{DetectorFacts, MODEL_FRAME, SOURCE_FRAME, silero_frames},
+    vad::{DetectorFacts, SOURCE_FRAME, noise_floors, silero_frames},
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -73,7 +73,8 @@ pub(crate) fn prepare(
     cancelled: Option<&AtomicBool>,
     preprocessing: Preprocessing,
 ) -> Result<DetectorFacts, RenderBlocker> {
-    let frame_count = tracks[0].len().div_ceil(SOURCE_FRAME);
+    let sample_count = tracks.first().map_or(0, |track| track.len());
+    let frame_count = sample_count.div_ceil(SOURCE_FRAME);
     let mut probabilities = Vec::with_capacity(tracks.len());
     let mut energies = Vec::with_capacity(tracks.len());
     for (track, samples) in tracks.iter().enumerate() {
@@ -97,19 +98,11 @@ pub(crate) fn prepare(
                 .collect::<Vec<_>>(),
         );
     }
-    let noise_floors = energies
-        .iter()
-        .map(|track| {
-            let mut sorted = track.clone();
-            sorted.sort_by(f32::total_cmp);
-            sorted[sorted.len() / 5]
-        })
-        .collect::<Vec<_>>();
     Ok(DetectorFacts {
-        sample_count: tracks[0].len(),
+        sample_count,
         probabilities,
+        noise_floors: noise_floors(&energies),
         energies,
-        noise_floors,
     })
 }
 
@@ -182,17 +175,22 @@ impl DetectorFacts {
 }
 
 pub(crate) fn preserve_nearby(detected: &[bool], preservation_frames: usize) -> Vec<bool> {
-    (0..detected.len())
-        .map(|frame| {
-            detected[frame.saturating_sub(preservation_frames)
-                ..frame
-                    .saturating_add(preservation_frames)
-                    .saturating_add(1)
-                    .min(detected.len())]
-                .iter()
-                .any(|active| *active)
-        })
-        .collect()
+    let mut preserved = detected.to_vec();
+    let spread = |cells: &mut dyn Iterator<Item = (&bool, &mut bool)>| {
+        // Frames left to preserve after the most recent detection.
+        let mut remaining = 0;
+        for (&active, preserved) in cells {
+            if active {
+                remaining = preservation_frames;
+            } else if remaining > 0 {
+                remaining -= 1;
+                *preserved = true;
+            }
+        }
+    };
+    spread(&mut detected.iter().zip(&mut preserved));
+    spread(&mut detected.iter().zip(&mut preserved).rev());
+    preserved
 }
 
 fn silero(
@@ -202,19 +200,18 @@ fn silero(
     mut checkpoint: impl FnMut(usize) -> Result<(), RenderBlocker>,
 ) -> Result<Vec<f32>, RenderBlocker> {
     let filter = (preprocessing == Preprocessing::AntiAlias).then(AntiAlias::new);
-    silero_frames(frame_count, |frame| {
+    silero_frames(frame_count, |frame, into| {
         checkpoint(frame)?;
         let offset = frame * SOURCE_FRAME;
-        Ok((0..MODEL_FRAME)
-            .map(|index| {
-                let center = offset + index * 3;
-                if let Some(filter) = &filter {
-                    filter.sample(samples, center)
-                } else {
-                    samples.get(center).copied().unwrap_or(0.0)
-                }
-            })
-            .collect())
+        for (index, sample) in into.iter_mut().enumerate() {
+            let center = offset + index * 3;
+            *sample = if let Some(filter) = &filter {
+                filter.sample(samples, center)
+            } else {
+                samples.get(center).copied().unwrap_or(0.0)
+            };
+        }
+        Ok(())
     })
 }
 
@@ -272,5 +269,27 @@ mod tests {
         assert!(preserved[36]);
         assert!(!preserved[3]);
         assert!(!preserved[37]);
+    }
+
+    #[test]
+    fn linear_preservation_matches_the_window_definition() {
+        let mut random = 7_u32;
+        for length in [0, 1, 5, 64] {
+            for padding in [0, 1, 3, 100, usize::MAX] {
+                let detected: Vec<bool> = (0..length)
+                    .map(|_| {
+                        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        random >> 29 == 0
+                    })
+                    .collect();
+                let expected: Vec<bool> = (0..length)
+                    .map(|frame: usize| {
+                        let end = frame.saturating_add(padding).saturating_add(1).min(length);
+                        detected[frame.saturating_sub(padding)..end].contains(&true)
+                    })
+                    .collect();
+                assert_eq!(preserve_nearby(&detected, padding), expected);
+            }
+        }
     }
 }

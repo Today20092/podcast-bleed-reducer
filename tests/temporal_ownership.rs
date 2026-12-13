@@ -60,11 +60,14 @@ fn brief_overlap_survives_and_contradictions_never_establish_silence() {
             .probability,
         Some(0.01)
     );
+    let regions = result.regions();
+    assert_eq!(regions[0].end, OWNERSHIP_FRAME_TICKS * 3);
     assert!(
-        result.regions()[5]
-            .states
-            .contains(&TemporalTrackState::UncertainUnity)
+        regions
+            .windows(2)
+            .all(|pair| pair[0].end == pair[1].start && pair[0].states != pair[1].states)
     );
+    assert_eq!(regions.last().unwrap().end, result.duration);
     let mut review = rust_app::legacy::ReviewWorkspace::from_ownership(&result);
     review.select_warning(0);
     assert_eq!(review.playhead(), review.warnings[0].start);

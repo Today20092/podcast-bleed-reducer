@@ -28,15 +28,14 @@ struct Samples {
     x: Vec<f32>,
     y: Vec<f32>,
 }
-fn visit(
+/// The leading third of each solo reference for fitting and the trailing third for validation.
+fn slices(
     project: &Project,
     audio: &[PreparedAnalysisAudio],
     source: usize,
     target: usize,
-    validation: bool,
     cancelled: Option<&AtomicBool>,
-    mut use_samples: impl FnMut(Samples),
-) -> Result<(), RenderBlocker> {
+) -> Result<[Vec<Samples>; 2], RenderBlocker> {
     // Union identical truth before splitting: no physical sample may train one
     // reference and validate another overlapping reference.
     let mut ranges: Vec<_> = project
@@ -54,6 +53,15 @@ fn visit(
             united.push((start, end));
         }
     }
+    let mut source = audio[source].reader()?;
+    let mut target = audio[target].reader()?;
+    let mut read = |left: usize, count: usize| -> Result<Samples, RenderBlocker> {
+        Ok(Samples {
+            x: source.read(left - GUARD..left + count + GUARD)?.to_vec(),
+            y: target.read(left..left + count)?.to_vec(),
+        })
+    };
+    let (mut training, mut validation) = (vec![], vec![]);
     for (start, end) in united {
         crate::storage::check_cancelled(cancelled)?;
         let start = start.div_ceil(TICKS_PER_SECOND / 16_000) as usize + GUARD;
@@ -63,13 +71,10 @@ fn visit(
             continue;
         }
         let count = ((end - start) / 3).min(2048);
-        let left = if validation { end - count } else { start };
-        use_samples(Samples {
-            x: audio[source].read_frames(left - GUARD..left + count + GUARD)?,
-            y: audio[target].read_frames(left..left + count)?,
-        });
+        training.push(read(start, count)?);
+        validation.push(read(end - count, count)?);
     }
-    Ok(())
+    Ok([training, validation])
 }
 fn x(samples: &Samples, row: usize, lag: isize) -> f64 {
     f64::from(samples.x[(GUARD as isize + row as isize - lag) as usize])
@@ -81,26 +86,20 @@ pub(crate) fn qualify(
     target: usize,
     cancelled: Option<&AtomicBool>,
 ) -> Result<Option<TransferCandidate>, RenderBlocker> {
+    let [training, validation] = slices(project, audio, source, target, cancelled)?;
     let mut sums = vec![[0.0_f64; 3]; (MAX_LAG * 2 + 1) as usize];
-    visit(
-        project,
-        audio,
-        source,
-        target,
-        false,
-        cancelled,
-        |samples| {
-            for lag in -MAX_LAG..=MAX_LAG {
-                let total = &mut sums[(lag + MAX_LAG) as usize];
-                for (row, &y) in samples.y.iter().enumerate() {
-                    let (x, y) = (x(&samples, row, lag), f64::from(y));
-                    total[0] += x * x;
-                    total[1] += y * y;
-                    total[2] += x * y;
-                }
+    for samples in &training {
+        crate::storage::check_cancelled(cancelled)?;
+        for lag in -MAX_LAG..=MAX_LAG {
+            let total = &mut sums[(lag + MAX_LAG) as usize];
+            for (row, &y) in samples.y.iter().enumerate() {
+                let (x, y) = (x(samples, row, lag), f64::from(y));
+                total[0] += x * x;
+                total[1] += y * y;
+                total[2] += x * y;
             }
-        },
-    )?;
+        }
+    }
     let Some((best, _)) = sums
         .iter()
         .enumerate()
@@ -122,23 +121,15 @@ pub(crate) fn qualify(
         let mut cross = Vector2::<f64>::zeros();
         let mut yy = 0.0;
         let mut n = 0_u64;
-        visit(
-            project,
-            audio,
-            source,
-            target,
-            false,
-            cancelled,
-            |samples| {
-                for (row, &y) in samples.y.iter().enumerate() {
-                    let v = Vector2::new(x(&samples, row, lag), x(&samples, row, lag + 1));
-                    gram += v * v.transpose();
-                    cross += v * f64::from(y);
-                    yy += f64::from(y).powi(2);
-                    n += 1;
-                }
-            },
-        )?;
+        for samples in &training {
+            for (row, &y) in samples.y.iter().enumerate() {
+                let v = Vector2::new(x(samples, row, lag), x(samples, row, lag + 1));
+                gram += v * v.transpose();
+                cross += v * f64::from(y);
+                yy += f64::from(y).powi(2);
+                n += 1;
+            }
+        }
         if n == 0 || yy <= 1e-24 || gram.trace() <= 1e-24 {
             continue;
         }
@@ -160,13 +151,13 @@ pub(crate) fn qualify(
     };
     let (mut scalar_error, mut fir_error, mut power, mut count, mut worst) =
         (0.0_f64, 0.0_f64, 0.0_f64, 0_u64, 1.0_f64);
-    visit(project, audio, source, target, true, cancelled, |samples| {
+    for samples in &validation {
         let (mut local_error, mut local_power) = (0.0_f64, 0.0_f64);
         for (row, &y) in samples.y.iter().enumerate() {
             let y = f64::from(y);
-            let predicted = coefficients[0] * x(&samples, row, lag)
-                + coefficients[1] * x(&samples, row, lag + 1);
-            scalar_error += (y - scalar_gain * x(&samples, row, scalar_lag)).powi(2);
+            let predicted =
+                coefficients[0] * x(samples, row, lag) + coefficients[1] * x(samples, row, lag + 1);
+            scalar_error += (y - scalar_gain * x(samples, row, scalar_lag)).powi(2);
             fir_error += (y - predicted).powi(2);
             power += y * y;
             count += 1;
@@ -174,7 +165,7 @@ pub(crate) fn qualify(
             local_power += y * y;
         }
         worst = worst.min((1.0 - local_error / local_power.max(1e-24)).clamp(0.0, 1.0));
-    })?;
+    }
     if count < 96 || power <= 1e-24 {
         return Ok(None);
     }
@@ -213,20 +204,19 @@ pub(crate) fn residual_frames(
         .map(|copy| copy.identity.frame_count as usize)
         .max()
         .unwrap_or(0);
+    let mut readers = audio
+        .iter()
+        .map(PreparedAnalysisAudio::reader)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut results = vec![Vec::with_capacity(length.div_ceil(512)); models.len()];
     for start in (0..length).step_by(4096) {
         crate::storage::check_cancelled(cancelled)?;
         let end = (start + 4096).min(length);
         let left = start.saturating_sub(GUARD);
         let right = (end + GUARD).min(length);
-        let blocks = audio
-            .iter()
-            .map(|copy| {
-                let available = copy.identity.frame_count as usize;
-                let mut values = copy.read_frames(left.min(available)..right.min(available))?;
-                values.resize(right - left, 0.0);
-                Ok(values)
-            })
+        let blocks = readers
+            .iter_mut()
+            .map(|reader| reader.read_padded(left..right))
             .collect::<Result<Vec<_>, RenderBlocker>>()?;
         for (model, (source, target, candidate)) in models.iter().enumerate() {
             for frame_start in (start..end).step_by(512) {

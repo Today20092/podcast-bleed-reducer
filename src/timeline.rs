@@ -112,8 +112,17 @@ impl TimelineViewport {
         self.cancel_catch_up();
         let span = end.saturating_sub(start).max(TICKS_PER_SECOND / 10) as f64;
         self.visible = (span * 3.0).min(self.total_samples as f64);
-        self.start = ((start as f64 + end as f64 - self.visible) / 2.0)
-            .clamp(0.0, self.total_samples as f64 - self.visible);
+        self.scroll_to((start as f64 + end as f64 - self.visible) / 2.0);
+    }
+
+    /// Rounding can make the view slightly wider than the recording, so the limit never goes
+    /// below the start.
+    fn scroll_to(&mut self, start: f64) {
+        self.start = start.clamp(0.0, self.last_start());
+    }
+
+    fn last_start(&self) -> f64 {
+        (self.total_samples as f64 - self.visible).max(0.0)
     }
 
     pub fn fit_full(&mut self) {
@@ -131,8 +140,7 @@ impl TimelineViewport {
         self.visible = ((end - start) as f64 * 1.2)
             .max(TICKS_PER_SECOND as f64)
             .min(self.total_samples as f64);
-        self.start = ((start as f64 + end as f64 - self.visible) / 2.0)
-            .clamp(0.0, self.total_samples as f64 - self.visible);
+        self.scroll_to((start as f64 + end as f64 - self.visible) / 2.0);
     }
 
     pub fn seek(&mut self, sample: TimePosition) {
@@ -164,7 +172,7 @@ impl TimelineViewport {
     }
 
     pub fn zoom_at(&mut self, cursor_x: f32, width: f32, direction: f32) {
-        if direction == 0.0 {
+        if direction == 0.0 || ![cursor_x, width, direction].iter().all(|v| v.is_finite()) {
             return;
         }
         self.cancel_catch_up();
@@ -173,15 +181,16 @@ impl TimelineViewport {
         let minimum = (TICKS_PER_SECOND as f64 / 10.0).min(self.total_samples as f64);
         self.visible = (self.visible * if direction > 0.0 { 0.8 } else { 1.25 })
             .clamp(minimum, self.total_samples as f64);
-        self.start =
-            (anchor - fraction * self.visible).clamp(0.0, self.total_samples as f64 - self.visible);
+        self.scroll_to(anchor - fraction * self.visible);
     }
 
     pub fn pan_by_pixels(&mut self, delta_x: f32, width: f32) {
+        if !delta_x.is_finite() || !width.is_finite() {
+            return;
+        }
         self.cancel_catch_up();
         let previous = self.start;
-        self.start = (self.start - delta_x as f64 / width.max(1.0) as f64 * self.visible)
-            .clamp(0.0, self.total_samples as f64 - self.visible);
+        self.scroll_to(self.start - delta_x as f64 / width.max(1.0) as f64 * self.visible);
         if let Some(pan) = &mut self.middle_pan {
             pan.moved |= self.start != previous;
         }
@@ -227,9 +236,7 @@ impl TimelineViewport {
                 } else if playhead > self.start + self.visible {
                     self.start = playhead - self.visible;
                 }
-                self.start = self
-                    .start
-                    .clamp(0.0, self.total_samples as f64 - self.visible);
+                self.scroll_to(self.start);
                 self.lock_playhead();
                 return self.start != previous;
             } else {
@@ -262,8 +269,7 @@ impl TimelineViewport {
         self.cancel_catch_up();
         self.override_middle_pan_anchor();
         self.lock_fraction = 0.5;
-        self.start = (self.playhead as f64 - self.visible * self.lock_fraction)
-            .clamp(0.0, self.total_samples as f64 - self.visible);
+        self.scroll_to(self.playhead as f64 - self.visible * self.lock_fraction);
     }
 
     pub fn follow_playhead(&mut self, mode: PlaybackScroll) -> bool {
@@ -280,7 +286,7 @@ impl TimelineViewport {
         }
         let previous = self.start;
         let playhead = self.playhead as f64;
-        let maximum = self.total_samples as f64 - self.visible;
+        let maximum = self.last_start();
         if mode != PlaybackScroll::Page || maximum <= 0.0 {
             self.catch_up = None;
             if mode == PlaybackScroll::Locked {
@@ -349,6 +355,32 @@ pub enum TimelineEvent {
 #[cfg(test)]
 mod catch_up_tests {
     use super::*;
+
+    #[test]
+    fn non_finite_input_and_an_oversized_view_leave_a_usable_viewport() {
+        let mut viewport = TimelineViewport::new(10 * TICKS_PER_SECOND);
+        viewport.zoom_at(50.0, 100.0, 1.0);
+        let before = (viewport.start, viewport.visible);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            viewport.zoom_at(bad, 100.0, 1.0);
+            viewport.zoom_at(50.0, bad, 1.0);
+            viewport.zoom_at(50.0, 100.0, bad);
+            viewport.pan_by_pixels(bad, 100.0);
+            viewport.pan_by_pixels(5.0, bad);
+        }
+        assert_eq!((viewport.start, viewport.visible), before);
+
+        viewport.visible = viewport.total_samples as f64 + 1.0;
+        viewport.center_playhead();
+        viewport.pan_by_pixels(5.0, 100.0);
+        for mode in [PlaybackScroll::Locked, PlaybackScroll::Page] {
+            viewport.follow_playhead(mode);
+        }
+        viewport.begin_middle_pan(PlaybackScroll::Locked);
+        viewport.pan_by_pixels(5.0, 100.0);
+        viewport.finish_middle_pan(PlaybackScroll::Locked);
+        assert_eq!(viewport.start, 0.0);
+    }
 
     fn viewport(now: Instant) -> TimelineViewport {
         let mut viewport = TimelineViewport::new(100 * TICKS_PER_SECOND);

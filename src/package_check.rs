@@ -1,6 +1,28 @@
 //! Offline smoke test executed by the shipped executable.
 use crate::{Project, RenderBlocker, TICKS_PER_SECOND, TimeRange};
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU8},
+};
+
+struct TemporaryDir(PathBuf);
+
+impl Drop for TemporaryDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `check` in a new directory. A failed check outranks a failed cleanup.
+fn in_temporary_dir(
+    root: PathBuf,
+    check: impl FnOnce(&Path) -> Result<(), RenderBlocker>,
+) -> Result<(), RenderBlocker> {
+    std::fs::create_dir_all(&root).map_err(|e| RenderBlocker(e.to_string()))?;
+    let root = TemporaryDir(root);
+    check(&root.0)?;
+    std::fs::remove_dir_all(&root.0).map_err(|e| RenderBlocker(e.to_string()))
+}
 
 pub fn package_self_check() -> Result<(), RenderBlocker> {
     let root = std::env::temp_dir().join(format!(
@@ -11,8 +33,7 @@ pub fn package_self_check() -> Result<(), RenderBlocker> {
             .map_err(|e| RenderBlocker(e.to_string()))?
             .as_nanos()
     ));
-    std::fs::create_dir_all(&root).map_err(|e| RenderBlocker(e.to_string()))?;
-    let result = (|| {
+    in_temporary_dir(root, |root| {
         let mut paths = Vec::new();
         for track in 0..2 {
             let path = root.join(format!("speaker-{track}.wav"));
@@ -105,7 +126,44 @@ pub fn package_self_check() -> Result<(), RenderBlocker> {
             return Err(RenderBlocker("Package cancellation check failed.".into()));
         }
         Ok(())
-    })();
-    std::fs::remove_dir_all(&root).map_err(|e| RenderBlocker(e.to_string()))?;
-    result
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_dir_is_removed_and_cleanup_never_hides_a_failed_check() {
+        let root = std::env::temp_dir().join(format!("cleanslate-check-{}", std::process::id()));
+        let run = |check: fn(&Path) -> Result<(), RenderBlocker>| {
+            let result = in_temporary_dir(root.clone(), check);
+            assert!(!root.exists());
+            result.map_err(|error| error.to_string())
+        };
+        run(|_| Ok(())).unwrap();
+        assert_eq!(
+            run(|_| Err(RenderBlocker("check".into()))).unwrap_err(),
+            "check"
+        );
+        // Removing the directory early makes the cleanup itself fail.
+        run(|root| {
+            std::fs::remove_dir_all(root).unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(
+            run(|root| {
+                std::fs::remove_dir_all(root).unwrap();
+                Err(RenderBlocker("check".into()))
+            })
+            .unwrap_err(),
+            "check"
+        );
+        let panicked = std::panic::catch_unwind(|| {
+            in_temporary_dir(root.clone(), |_| panic!("injected check panic"))
+        });
+        assert!(panicked.is_err());
+        assert!(!root.exists());
+    }
 }

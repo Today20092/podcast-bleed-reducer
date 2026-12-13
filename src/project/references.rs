@@ -1,6 +1,6 @@
 //! Reference labels, their conflicts, and whether prepared audio supports them.
 //! Readiness runs on Analyze workers, never audio or UI callbacks.
-use super::{Project, SourceBinding, SpeakerId, TrackId, invalid};
+use super::{Project, SourceBinding, SpeakerId, TrackId, all_current, invalid};
 use crate::{
     PreparedAnalysisAudio, RenderBlocker, Rounding, SourceTimebase, TICKS_PER_SECOND, TimeRange,
 };
@@ -29,17 +29,12 @@ impl Project {
 
     pub fn reference_label_is_current(&self, label: &ReferenceLabel) -> bool {
         label.sources.len() == self.sources.len()
-            && label
-                .sources
-                .iter()
-                .all(|binding| self.binding_current(binding))
+            && all_current(&self.current_tracks(), &label.sources)
     }
 
     pub fn replace_reference_labels(&mut self, labels: Vec<ReferenceLabel>) -> io::Result<()> {
-        if labels
-            .iter()
-            .any(|l| !l.sources.iter().all(|b| self.binding_current(b)))
-        {
+        let current = self.current_tracks();
+        if labels.iter().any(|l| !all_current(&current, &l.sources)) {
             return Err(invalid(
                 "Sources changed; new labels require current source bindings after relink and review.",
             ));
@@ -131,12 +126,8 @@ impl Project {
         let Some(labels) = self.reference_history.next(redo).cloned() else {
             return Ok(false);
         };
-        if labels.iter().any(|label| {
-            !label
-                .sources
-                .iter()
-                .all(|binding| self.binding_current(binding))
-        }) {
+        let current = self.current_tracks();
+        if labels.iter().any(|l| !all_current(&current, &l.sources)) {
             return Err(invalid(
                 "Source recordings changed; review before undoing bound labels.",
             ));
@@ -281,7 +272,7 @@ pub fn reference_readiness(
         }
         result.usable_labels.push(label.id);
     }
-    result.room_tone = floors.iter().all(Option::is_some);
+    result.room_tone = !floors.is_empty() && floors.iter().all(Option::is_some);
     for label in project
         .reference_labels()
         .iter()
@@ -331,10 +322,11 @@ fn reference_rms(
     let mut count = 0_u64;
     let mut mean = 0.0;
     let mut square = 0.0;
+    let mut reader = audio.reader()?;
     while start < end {
         crate::storage::check_cancelled(cancelled)?;
         let next = start.saturating_add(4096).min(end);
-        for sample in audio.read_frames(start..next)? {
+        for &sample in reader.read(start..next)? {
             count += 1;
             let delta = f64::from(sample) - mean;
             mean += delta / count as f64;

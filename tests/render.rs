@@ -177,6 +177,39 @@ fn renders_float_overlap_and_protection_and_round_trips_bext() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Windows does not allow these characters in a file name.
+#[cfg(unix)]
+#[test]
+fn a_stem_name_that_looks_like_json_stays_text_in_the_report() {
+    let root = std::env::temp_dir().join(format!("cleanslate-json-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let name = r#"a "output": { "input": {.wav"#;
+    let source = root.join(name);
+    wav(&source, 1, &[0.5, -0.5], None);
+    let result = run(RunRequest {
+        supplied_alignment: true,
+        stems: vec![source.clone()],
+        output_dir: root.join("rendered"),
+        regions: vec![Region {
+            start: 0,
+            end: rust_app::SourceTimebase::new(48_000, 2)
+                .unwrap()
+                .duration()
+                .unwrap(),
+            decision: Decision::NoSpeech,
+        }],
+        protections: vec![],
+        cancelled: None,
+    })
+    .unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(result.report).unwrap()).unwrap();
+    assert_eq!(report["input"]["stems"][0], source.display().to_string());
+    assert_eq!(report["output"]["stems"][0], format!("01-{name}"));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn renders_one_pcm_stem_and_report_without_touching_source() {
     let root = std::env::temp_dir().join(format!("cleanslate-{}", std::process::id()));
@@ -339,7 +372,7 @@ fn blocks_bad_alignment_and_cleans_up_failure_and_cancellation() {
     let attempt_root = root.clone();
     let blocker = std::thread::spawn(move || {
         let staging = wait_for_staging(&attempt_root);
-        fs::create_dir(staging.join("02-b.wav")).unwrap();
+        fs::create_dir(staging.join("report.json")).unwrap();
     });
     let error = run(RunRequest {
         supplied_alignment: true,

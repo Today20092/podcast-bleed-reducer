@@ -39,7 +39,7 @@ pub(crate) fn decode_channels(
     mut consume: impl FnMut(u32, &[Vec<f32>]) -> Result<(), RenderBlocker>,
 ) -> Result<SourceMetadata, RenderBlocker> {
     crate::storage::check_cancelled(cancelled)?;
-    let aiff_frames = aiff_frame_count(path)?;
+    let aiff_frames = aiff_frame_count(path, cancelled)?;
     let source = MediaSourceStream::new(
         Box::new(crate::storage::SourceReader::open(path)?),
         Default::default(),
@@ -128,6 +128,8 @@ pub(crate) fn decode_channels(
         )
         .map_err(|error| failure(path, error))?;
     let mut frame_count = 0_u64;
+    let mut buffer = Vec::<f32>::new();
+    let mut selected = vec![Vec::new(); selected_channels.len()];
     loop {
         crate::storage::check_cancelled(cancelled)?;
         let packet = match format.next_packet() {
@@ -146,20 +148,19 @@ pub(crate) fn decode_channels(
                 "audio rate/channels change within the source".into(),
             ));
         }
-        let mut buffer = Vec::<f32>::new();
+        buffer.clear();
         buffer
-            .try_reserve_exact(decoded.frames())
+            .try_reserve_exact(decoded.samples_interleaved())
             .map_err(|_| RenderBlocker("not enough memory to decode audio packet".into()))?;
         decoded.copy_to_vec_interleaved(&mut buffer);
-        let selected: Vec<Vec<_>> = selected_channels
-            .iter()
-            .map(|channel| {
+        for (samples, channel) in selected.iter_mut().zip(selected_channels) {
+            samples.clear();
+            samples.extend(
                 buffer
                     .chunks_exact(channels)
-                    .map(|frame| frame[usize::from(channel.unwrap_or(0))])
-                    .collect()
-            })
-            .collect();
+                    .map(|frame| frame[usize::from(channel.unwrap_or(0))]),
+            );
+        }
         if selected.iter().flatten().any(|sample| !sample.is_finite()) {
             return Err(RenderBlocker("audio contains invalid samples".into()));
         }
@@ -204,7 +205,10 @@ fn failure(path: &Path, error: Error) -> RenderBlocker {
     ))
 }
 
-fn aiff_frame_count(path: &Path) -> Result<Option<u64>, RenderBlocker> {
+fn aiff_frame_count(
+    path: &Path,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Option<u64>, RenderBlocker> {
     let mut file = crate::storage::SourceReader::open(path)?;
     let mut header = [0_u8; 12];
     file.read_exact(&mut header)?;
@@ -224,6 +228,7 @@ fn aiff_frame_count(path: &Path) -> Result<Option<u64>, RenderBlocker> {
     let mut frame_bytes = None;
     let mut data_bytes = None;
     while file.stream_position()? < end {
+        crate::storage::check_cancelled(cancelled)?;
         let mut chunk = [0_u8; 8];
         file.read_exact(&mut chunk)?;
         let length = u64::from(u32::from_be_bytes(chunk[4..].try_into().unwrap()));

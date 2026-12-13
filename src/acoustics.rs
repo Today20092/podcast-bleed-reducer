@@ -49,12 +49,14 @@ pub struct SessionAcoustics {
     pub cache_key: String,
     pub recipe: String,
     pub development_comparisons: Vec<crate::AcousticEstimatorComparison>,
-    fir_features: BTreeMap<(TrackId, TrackId), Vec<f32>>,
+    /// Excess residuals for each direction with a selected two-tap transfer, as in `transfers`.
+    fir_features: Vec<Option<Vec<f32>>>,
     fixed: Arc<FixedAcoustics>,
     floors: Vec<f32>,
+    /// Ordered by source track, then target track; see `direction`.
     transfers: Vec<AcousticTransfer>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct BleedFeatures {
     pub source: TrackId,
     pub explanation: f32,
@@ -71,20 +73,24 @@ pub struct TrackAcousticFeatures {
 }
 impl TrackAcousticFeatures {
     pub fn normalized_values(&self) -> Vec<f32> {
-        let mut values = vec![
-            (self.local_noise_relative_db / 60.0).clamp(-2.0, 2.0),
-            (self.relative_dominance_db / 60.0).clamp(-2.0, 2.0),
-        ];
-        for bleed in &self.bleed {
-            values.extend([
-                bleed.explanation,
-                bleed.expected_level_db.unwrap_or(0.0) / 60.0,
-                bleed.excess_residual_db.unwrap_or(0.0) / 60.0,
-                bleed.reliability,
-                f32::from(bleed.expected_level_db.is_some()),
-            ]);
-        }
-        values
+        normalized_levels(self.local_noise_relative_db, self.relative_dominance_db)
+            .into_iter()
+            .chain(self.bleed.iter().flat_map(BleedFeatures::normalized))
+            .collect()
+    }
+}
+fn normalized_levels(local_noise_relative_db: f32, relative_dominance_db: f32) -> [f32; 2] {
+    [local_noise_relative_db, relative_dominance_db].map(|db| (db / 60.0).clamp(-2.0, 2.0))
+}
+impl BleedFeatures {
+    fn normalized(&self) -> [f32; 5] {
+        [
+            self.explanation,
+            self.expected_level_db.unwrap_or(0.0) / 60.0,
+            self.excess_residual_db.unwrap_or(0.0) / 60.0,
+            self.reliability,
+            f32::from(self.expected_level_db.is_some()),
+        ]
     }
 }
 impl SessionAcoustics {
@@ -93,10 +99,8 @@ impl SessionAcoustics {
             .iter()
             .find(|fit| fit.source == source && fit.target == target)
     }
-    pub fn features_at(
-        &self,
-        time: TimePosition,
-    ) -> Result<Vec<TrackAcousticFeatures>, RenderBlocker> {
+    /// The evidence frame covering `time`.
+    pub(crate) fn frame_at(&self, time: TimePosition) -> Result<usize, RenderBlocker> {
         if time >= self.fixed.duration {
             return Err(RenderBlocker(
                 "Acoustic feature position is outside the recording.".into(),
@@ -106,62 +110,100 @@ impl SessionAcoustics {
         if self.fixed.band.levels(0).get(frame).is_none() {
             return Err(RenderBlocker("No complete acoustic frame covers the terminal analysis roundoff; preserve this source tail.".into()));
         }
-        let levels: Vec<_> = (0..self.fixed.tracks.len())
-            .map(|track| self.fixed.band.levels(track)[frame])
-            .collect();
+        Ok(frame)
+    }
+    pub fn features_at(
+        &self,
+        time: TimePosition,
+    ) -> Result<Vec<TrackAcousticFeatures>, RenderBlocker> {
+        let frame = self.frame_at(time)?;
         Ok(self
             .fixed
             .tracks
             .iter()
             .enumerate()
             .map(|(target, &track)| {
-                let competing = levels
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != target)
-                    .map(|(_, level)| *level)
-                    .fold(-120.0_f32, f32::max);
-                let bleed = self
-                    .fixed
-                    .tracks
-                    .iter()
-                    .enumerate()
-                    .filter(|(source, _)| *source != target)
-                    .map(|(source, &id)| {
-                        let explained = self
-                            .fixed
-                            .band
-                            .explained_correlation(source, target)
-                            .unwrap()[frame]
-                            .clamp(0.0, 1.0);
-                        let fit = self.transfer(id, track).unwrap();
-                        let residual = levels[target] - levels[source] + db(1.0 - explained);
-                        BleedFeatures {
-                            source: id,
-                            explanation: explained,
-                            expected_level_db: fit.level_db,
-                            excess_residual_db: self
-                                .fir_features
-                                .get(&(id, track))
-                                .map(|frames| frames[frame])
-                                .or_else(|| {
-                                    fit.residual_db
-                                        .map(|baseline| (residual - baseline).clamp(-120.0, 120.0))
-                                }),
-                            reliability: fit.reliability,
-                        }
-                    })
-                    .collect();
+                let (local_noise_relative_db, relative_dominance_db) =
+                    self.relative_levels(target, frame);
                 TrackAcousticFeatures {
                     track,
-                    local_noise_relative_db: (levels[target] - self.floors[target])
-                        .clamp(-120.0, 120.0),
-                    relative_dominance_db: (levels[target] - competing).clamp(-120.0, 120.0),
-                    bleed,
+                    local_noise_relative_db,
+                    relative_dominance_db,
+                    bleed: self.bleed(target, frame).collect(),
                 }
             })
             .collect())
     }
+    /// The values of `TrackAcousticFeatures::normalized_values`, without allocating.
+    pub(crate) fn normalized_features(
+        &self,
+        target: usize,
+        frame: usize,
+    ) -> impl Iterator<Item = f32> {
+        let (noise, dominance) = self.relative_levels(target, frame);
+        normalized_levels(noise, dominance).into_iter().chain(
+            self.bleed(target, frame)
+                .flat_map(|bleed| bleed.normalized()),
+        )
+    }
+    /// Level above the room floor and above the loudest other track.
+    fn relative_levels(&self, target: usize, frame: usize) -> (f32, f32) {
+        let level = self.fixed.band.levels(target)[frame];
+        let competing = (0..self.fixed.tracks.len())
+            .filter(|other| *other != target)
+            .map(|other| self.fixed.band.levels(other)[frame])
+            .fold(-120.0_f32, f32::max);
+        (
+            (level - self.floors[target]).clamp(-120.0, 120.0),
+            (level - competing).clamp(-120.0, 120.0),
+        )
+    }
+    fn bleed(&self, target: usize, frame: usize) -> impl Iterator<Item = BleedFeatures> {
+        let band = &self.fixed.band;
+        let sources = self.fixed.tracks.iter().enumerate();
+        sources
+            .filter(move |(source, _)| *source != target)
+            .map(move |(source, &id)| {
+                let explained = band.explained_correlation(source, target)[frame].clamp(0.0, 1.0);
+                let direction = direction(source, target, self.fixed.tracks.len());
+                let fit = &self.transfers[direction];
+                let residual =
+                    band.levels(target)[frame] - band.levels(source)[frame] + db(1.0 - explained);
+                BleedFeatures {
+                    source: id,
+                    explanation: explained,
+                    expected_level_db: fit.level_db,
+                    excess_residual_db: self.fir_features[direction]
+                        .as_ref()
+                        .map(|frames| frames[frame])
+                        .or_else(|| {
+                            fit.residual_db
+                                .map(|baseline| (residual - baseline).clamp(-120.0, 120.0))
+                        }),
+                    reliability: fit.reliability,
+                }
+            })
+    }
+}
+/// Position of a directed pair when every source lists all other tracks in order.
+fn direction(source: usize, target: usize, tracks: usize) -> usize {
+    source * (tracks - 1) + target - usize::from(target > source)
+}
+/// Confirms that each analysis copy still holds the bytes its preparation verified.
+pub(crate) fn verify_payloads(
+    audio: &[PreparedAnalysisAudio],
+    cancelled: Option<&AtomicBool>,
+) -> Result<(), RenderBlocker> {
+    crate::parallel::try_map(audio, |copy| {
+        if crate::storage::fingerprint_cancellable(copy.path(), cancelled)? == copy.audio_sha256() {
+            Ok(())
+        } else {
+            Err(RenderBlocker(
+                "Analysis payload changed; regenerate current analysis copies.".into(),
+            ))
+        }
+    })?;
+    Ok(())
 }
 #[derive(Default)]
 pub struct AcousticEvidenceCache {
@@ -181,14 +223,28 @@ impl AcousticEvidenceCache {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<SessionAcoustics>, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
-        project.require_alignment()?;
-        for copy in audio {
-            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
-                != copy.audio_sha256()
-            {
-                return Err(RenderBlocker("Analysis payload changed; regenerate current analysis copies before acoustic fitting.".into()));
-            }
+        verify_payloads(audio, cancelled)?;
+        let (result, installed) = self.derive(project, audio, cancelled)?;
+        if installed && let Err(error) = verify_payloads(audio, cancelled) {
+            self.discard();
+            return Err(error);
         }
+        Ok(result)
+    }
+    /// Drops evidence that was read from audio which later failed verification.
+    pub(crate) fn discard(&mut self) {
+        self.fixed = None;
+        self.derived = None;
+    }
+    /// Returns the evidence and whether this call derived it. The caller owns payload
+    /// verification before the call and after its last read, so one check covers several stages.
+    pub(crate) fn derive(
+        &mut self,
+        project: &Project,
+        audio: &[PreparedAnalysisAudio],
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<(Arc<SessionAcoustics>, bool), RenderBlocker> {
+        project.require_alignment()?;
         let readiness = crate::reference_readiness(project, audio, cancelled)?;
         if !readiness.ready() {
             return Err(RenderBlocker(format!(
@@ -229,13 +285,14 @@ impl AcousticEvidenceCache {
         if let Some(derived) = &self.derived
             && derived.cache_key == derived_key
         {
-            return Ok(derived.clone());
+            return Ok((derived.clone(), false));
         }
         let mut rooms = vec![vec![]; audio.len()];
         let mut solos = BTreeMap::<TrackId, Vec<usize>>::new();
+        let frame_count = fixed.band.levels.first().map_or(0, Vec::len);
         for label in project.reference_labels() {
-            let frames =
-                label.range.start.div_ceil(STEP) as usize..(label.range.end / STEP) as usize;
+            let frames = label.range.start.div_ceil(STEP) as usize
+                ..((label.range.end / STEP) as usize).min(frame_count);
             if label.active_speakers.is_empty() {
                 for (track, source) in project.sources.iter().enumerate() {
                     if label.reference_track.is_none_or(|id| id == source.track_id) {
@@ -243,12 +300,12 @@ impl AcousticEvidenceCache {
                             .extend(frames.clone().map(|frame| fixed.band.levels(track)[frame]));
                     }
                 }
-            } else if label.active_speakers.len() == 1 {
-                let source = project
+            } else if let [speaker] = label.active_speakers[..]
+                && let Some(source) = project
                     .sources
                     .iter()
-                    .find(|source| source.speaker_id == label.active_speakers[0])
-                    .unwrap();
+                    .find(|source| source.speaker_id == speaker)
+            {
                 solos.entry(source.track_id).or_default().extend(frames);
             }
         }
@@ -256,6 +313,15 @@ impl AcousticEvidenceCache {
             .into_iter()
             .map(|values| median(values).unwrap_or(-120.0).max(-120.0))
             .collect();
+        // Each directed pair reads its own slices, so the fits are independent.
+        let directions: Vec<_> = (0..audio.len())
+            .flat_map(|source| (0..audio.len()).map(move |target| (source, target)))
+            .filter(|(source, target)| source != target)
+            .collect();
+        let mut qualified = crate::parallel::try_map(directions, |(source, target)| {
+            crate::acoustic_transfer::qualify(project, audio, source, target, cancelled)
+        })?
+        .into_iter();
         let mut transfers = vec![];
         let mut candidates = vec![];
         let mut comparisons = vec![];
@@ -285,21 +351,18 @@ impl AcousticEvidenceCache {
                     status: TransferStatus::Unreliable,
                     reason: Some("Insufficient reliable solo acoustic evidence.".into()),
                 };
-                if selected.len() >= 3 {
-                    let levels: Vec<_> = selected
-                        .iter()
-                        .map(|&frame| {
-                            fixed.band.levels(target)[frame] - fixed.band.levels(source)[frame]
-                        })
-                        .collect();
-                    let explanations: Vec<_> = selected
-                        .iter()
-                        .map(|&frame| {
-                            fixed.band.explained_correlation(source, target).unwrap()[frame]
-                        })
-                        .collect();
-                    let explained = median(explanations).unwrap();
-                    let level = median(levels.clone()).unwrap();
+                let explanation = fixed.band.explained_correlation(source, target);
+                let levels: Vec<_> = selected
+                    .iter()
+                    .map(|&frame| {
+                        fixed.band.levels(target)[frame] - fixed.band.levels(source)[frame]
+                    })
+                    .collect();
+                if selected.len() >= 3
+                    && let Some(level) = median(levels.clone())
+                    && let Some(explained) =
+                        median(selected.iter().map(|&frame| explanation[frame]).collect())
+                {
                     let spread = levels
                         .iter()
                         .map(|value| (value - level).abs())
@@ -322,11 +385,7 @@ impl AcousticEvidenceCache {
                                 .map(|&frame| {
                                     fixed.band.levels(target)[frame]
                                         - fixed.band.levels(source)[frame]
-                                        + db(1.0
-                                            - fixed
-                                                .band
-                                                .explained_correlation(source, target)
-                                                .unwrap()[frame])
+                                        + db(1.0 - explanation[frame])
                                 })
                                 .collect(),
                         )
@@ -337,9 +396,7 @@ impl AcousticEvidenceCache {
                         fit.reason = None;
                     }
                 }
-                if let Some(mut candidate) =
-                    crate::acoustic_transfer::qualify(project, audio, source, target, cancelled)?
-                {
+                if let Some(mut candidate) = qualified.next().flatten() {
                     if selected.len() < 3 || matches!(fit.status, TransferStatus::BelowRoomFloor) {
                         candidate.comparison.fir_selected = false;
                     }
@@ -349,15 +406,7 @@ impl AcousticEvidenceCache {
                         fit.reason = None;
                         fit.reliability = candidate.comparison.worst_reference_explained;
                         if fit.level_db.is_none() {
-                            let differences = selected
-                                .iter()
-                                .map(|&frame| {
-                                    fixed.band.levels(target)[frame]
-                                        - fixed.band.levels(source)[frame]
-                                })
-                                .collect();
-                            fit.level_db =
-                                median(differences).map(|value| value.clamp(-120.0, 120.0));
+                            fit.level_db = median(levels).map(|value| value.clamp(-120.0, 120.0));
                         }
                         comparisons.push(candidate.comparison.clone());
                         candidates.push((source, target, candidate));
@@ -379,22 +428,9 @@ impl AcousticEvidenceCache {
             ));
         }
         let residuals = crate::acoustic_transfer::residual_frames(audio, &candidates, cancelled)?;
-        let fir_features = candidates
-            .iter()
-            .zip(residuals)
-            .map(|((source, target, _), frames)| {
-                ((fixed.tracks[*source], fixed.tracks[*target]), frames)
-            })
-            .collect();
-        for copy in audio {
-            if crate::storage::fingerprint_cancellable(copy.path(), cancelled)?
-                != copy.audio_sha256()
-            {
-                return Err(RenderBlocker(
-                    "Analysis payload changed during acoustic fitting; regenerate analysis copies."
-                        .into(),
-                ));
-            }
+        let mut fir_features = vec![None; transfers.len()];
+        for ((source, target, _), frames) in candidates.iter().zip(residuals) {
+            fir_features[direction(*source, *target, fixed.tracks.len())] = Some(frames);
         }
         let result = Arc::new(SessionAcoustics {
             development_comparisons: comparisons,
@@ -411,7 +447,7 @@ impl AcousticEvidenceCache {
         self.stats.reference_fits += 1;
         self.fixed = Some(fixed);
         self.derived = Some(result.clone());
-        Ok(result)
+        Ok((result, true))
     }
 }
 fn median(mut values: Vec<f32>) -> Option<f32> {

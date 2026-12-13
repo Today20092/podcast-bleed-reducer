@@ -1,9 +1,11 @@
 //! Speech-band level and inter-microphone correlation facts in 32 ms frames.
-use crate::{RenderBlocker, storage::check_cancelled};
-use std::sync::atomic::AtomicBool;
+use crate::{RenderBlocker, parallel::try_map, storage::check_cancelled};
+use std::{ops::Range, sync::atomic::AtomicBool};
 
 const BAND_FRAME: usize = 256; // 32 ms at 8 kHz.
 const BLOCK_FRAMES: usize = 8;
+/// Blocks filtered and correlated together; about 16 s, so fan-out costs stay negligible.
+const BATCH_BLOCKS: usize = 64;
 const MAX_LAG: isize = 96; // 12 ms at 8 kHz, either polarity and direction.
 
 #[derive(Debug)]
@@ -23,11 +25,13 @@ impl SpeechBandFacts {
     pub(crate) fn levels(&self, track: usize) -> &[f32] {
         &self.levels[track]
     }
-    pub(crate) fn explained_correlation(&self, a: usize, b: usize) -> Option<&[f32]> {
-        self.pairs
-            .iter()
-            .find(|pair| (pair.a == a && pair.b == b) || (pair.a == b && pair.b == a))
-            .map(|pair| pair.explained.as_slice())
+    /// Per-frame correlation of two different tracks, in either order.
+    pub(crate) fn explained_correlation(&self, a: usize, b: usize) -> &[f32] {
+        let (a, b) = (a.min(b), a.max(b));
+        // Pairs are stored by ascending `a`, then ascending `b`.
+        let pair = &self.pairs[a * self.levels.len() - a * (a + 1) / 2 + b - a - 1];
+        debug_assert_eq!((pair.a, pair.b), (a, b));
+        &pair.explained
     }
     #[cfg(test)]
     pub(crate) fn prepare(
@@ -35,11 +39,14 @@ impl SpeechBandFacts {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
         Self::prepare_blocks(
-            tracks.len(),
-            tracks[0].len(),
+            tracks.to_vec(),
+            tracks.first().map_or(0, |track| track.len()),
             48_000,
             cancelled,
-            |track, start, end| Ok(tracks[track][start..end].to_vec()),
+            |track, range, use_samples| {
+                use_samples(&track[range]);
+                Ok(())
+            },
         )
     }
 
@@ -48,7 +55,10 @@ impl SpeechBandFacts {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Self, RenderBlocker> {
         Self::prepare_blocks(
-            tracks.len(),
+            tracks
+                .iter()
+                .map(crate::PreparedAnalysisAudio::reader)
+                .collect::<Result<_, _>>()?,
             tracks
                 .iter()
                 .map(|track| track.identity.frame_count as usize)
@@ -56,28 +66,40 @@ impl SpeechBandFacts {
                 .unwrap_or(0),
             16_000,
             cancelled,
-            |track, start, end| {
-                let available = tracks[track].identity.frame_count as usize;
-                let mut samples =
-                    tracks[track].read_frames(start.min(available)..end.min(available))?;
-                // Analysis-only boundary extension, never a change to source PCM.
-                samples.resize(end - start, 0.0);
-                Ok(samples)
+            |reader, range, use_samples| {
+                use_samples(reader.read_padded(range)?);
+                Ok(())
             },
         )
     }
 
-    fn prepare_blocks(
-        track_count: usize,
+    fn prepare_blocks<T: Send>(
+        tracks: Vec<T>,
         sample_count: usize,
         sample_rate: u32,
         cancelled: Option<&AtomicBool>,
-        mut read: impl FnMut(usize, usize, usize) -> Result<Vec<f32>, RenderBlocker>,
+        read: impl Fn(&mut T, Range<usize>, &mut dyn FnMut(&[f32])) -> Result<(), RenderBlocker> + Sync,
     ) -> Result<Self, RenderBlocker> {
+        struct Track<T> {
+            audio: T,
+            filter: BandFilter,
+            /// The current batch, one vector per block.
+            band: Vec<Vec<f32>>,
+            levels: Vec<f32>,
+        }
+        let track_count = tracks.len();
         let source_frame = sample_rate as usize * 32 / 1000;
         let decimation = sample_rate as usize / 8_000;
         let frames = sample_count.div_ceil(source_frame);
-        let mut levels = vec![Vec::with_capacity(frames); track_count];
+        let mut tracks: Vec<_> = tracks
+            .into_iter()
+            .map(|audio| Track {
+                audio,
+                filter: BandFilter::new(sample_rate),
+                band: vec![],
+                levels: Vec::with_capacity(frames),
+            })
+            .collect();
         let mut pairs: Vec<_> = (0..track_count)
             .flat_map(|a| {
                 (a + 1..track_count).map(move |b| PairFacts {
@@ -87,61 +109,63 @@ impl SpeechBandFacts {
                 })
             })
             .collect();
-        let mut filters: Vec<_> = (0..track_count)
-            .map(|_| BandFilter::new(sample_rate))
-            .collect();
-        // Only a 256 ms filtered block is live. No full-session sidechain PCM.
-        for start in (0..sample_count).step_by(source_frame * BLOCK_FRAMES) {
-            check_cancelled(cancelled)?;
-            let end = (start + source_frame * BLOCK_FRAMES).min(sample_count);
-            let band: Vec<Vec<f32>> = filters
-                .iter_mut()
-                .enumerate()
-                .map(|(track, filter)| -> Result<Vec<f32>, RenderBlocker> {
-                    let samples = read(track, start, end)?;
-                    let filtered: Vec<_> = samples
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, &x)| {
-                            let y = filter.sample(x);
+        let block = source_frame * BLOCK_FRAMES;
+        // Only one filtered batch is live. No full-session sidechain PCM.
+        for batch in (0..sample_count).step_by(block * BATCH_BLOCKS) {
+            let batch_end = (batch + block * BATCH_BLOCKS).min(sample_count);
+            try_map(&mut tracks, |track| {
+                track.band.clear();
+                for start in (batch..batch_end).step_by(block) {
+                    check_cancelled(cancelled)?;
+                    let end = (start + block).min(batch_end);
+                    let mut filtered = Vec::with_capacity((end - start).div_ceil(decimation));
+                    read(&mut track.audio, start..end, &mut |samples| {
+                        filtered.extend(samples.iter().enumerate().filter_map(|(i, &x)| {
+                            let y = track.filter.sample(x);
                             (i % decimation == 0).then_some(y)
-                        })
-                        .collect();
-                    levels[track].extend(filtered.chunks(BAND_FRAME).map(|frame| {
-                        (10.0
-                            * (frame.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>()
-                                / frame.len() as f64)
-                                .max(1e-12)
-                                .log10()) as f32
-                    }));
-                    Ok(filtered)
-                })
-                .collect::<Result<_, _>>()?;
-            if band.iter().flatten().any(|x| !x.is_finite()) {
-                return Err(RenderBlocker(
-                    "speech-band preparation produced nonfinite evidence".into(),
-                ));
-            }
-            for pair in &mut pairs {
-                check_cancelled(cancelled)?;
-                let a = &band[pair.a];
-                let b = &band[pair.b];
-                // ponytail: one lag per 256 ms block; faster-moving microphones
-                // need shorter blocks or multiple lag candidates.
-                let lag = (-MAX_LAG..=MAX_LAG)
-                    .map(|lag| (lag, correlation(a, b, 0, a.len(), lag, 16)))
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map_or(0, |(lag, _)| lag);
-                for frame in 0..a.len().div_ceil(BAND_FRAME) {
-                    let left = (frame * BAND_FRAME).saturating_sub(BAND_FRAME);
-                    let right = ((frame + 2) * BAND_FRAME).min(a.len());
-                    let explained = (lag - 1..=lag + 1)
-                        .map(|l| correlation(a, b, left, right, l, 1))
-                        .fold(0.0_f32, f32::max);
-                    pair.explained.push(explained);
+                        }));
+                    })?;
+                    if filtered.iter().any(|x| !x.is_finite()) {
+                        return Err(RenderBlocker(
+                            "speech-band preparation produced nonfinite evidence".into(),
+                        ));
+                    }
+                    track
+                        .levels
+                        .extend(filtered.chunks(BAND_FRAME).map(|frame| {
+                            (10.0
+                                * (frame.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>()
+                                    / frame.len() as f64)
+                                    .max(1e-12)
+                                    .log10()) as f32
+                        }));
+                    track.band.push(filtered);
                 }
-            }
+                Ok(())
+            })?;
+            let bands: Vec<_> = tracks.iter().map(|track| &track.band).collect();
+            try_map(&mut pairs, |pair| {
+                for (a, b) in bands[pair.a].iter().zip(bands[pair.b]) {
+                    check_cancelled(cancelled)?;
+                    // ponytail: one lag per 256 ms block; faster-moving microphones
+                    // need shorter blocks or multiple lag candidates.
+                    let lag = (-MAX_LAG..=MAX_LAG)
+                        .map(|lag| (lag, correlation(a, b, 0, a.len(), lag, 16)))
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .map_or(0, |(lag, _)| lag);
+                    for frame in 0..a.len().div_ceil(BAND_FRAME) {
+                        let left = (frame * BAND_FRAME).saturating_sub(BAND_FRAME);
+                        let right = ((frame + 2) * BAND_FRAME).min(a.len());
+                        let explained = (lag - 1..=lag + 1)
+                            .map(|l| correlation(a, b, left, right, l, 1))
+                            .fold(0.0_f32, f32::max);
+                        pair.explained.push(explained);
+                    }
+                }
+                Ok(())
+            })?;
         }
+        let levels: Vec<_> = tracks.into_iter().map(|track| track.levels).collect();
         if levels.iter().flatten().any(|x| !x.is_finite()) {
             return Err(RenderBlocker("speech-band levels are nonfinite".into()));
         }

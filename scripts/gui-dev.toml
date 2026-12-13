@@ -47,3 +47,61 @@ opt-level = 2
 
 [profile.dev.package.ort]
 opt-level = 2
+
+# Decoding, resampling and ownership fitting; unoptimized they dominate import and analysis.
+[profile.dev.package.linfa]
+opt-level = 2
+
+[profile.dev.package.linfa-logistic]
+opt-level = 2
+
+[profile.dev.package.nalgebra]
+opt-level = 2
+
+[profile.dev.package.ndarray]
+opt-level = 2
+
+[profile.dev.package.rubato]
+opt-level = 2
+
+[profile.dev.package.symphonia]
+opt-level = 2
+
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 2
+
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 2
+
+[profile.dev.package.symphonia-common]
+opt-level = 2
+
+[profile.dev.package.symphonia-core]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-isomp4]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 2
+
+[profile.dev.package.symphonia-format-riff]
+opt-level = 2
+
+[profile.dev.package.symphonia-metadata]
+opt-level = 2
+
+[profile.dev.package.cleanslate-ownership-model]
+opt-level = 2

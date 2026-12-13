@@ -48,3 +48,23 @@ fn shipped_executable_exercises_offline_analysis_and_delivery() {
         .unwrap();
     assert!(status.success());
 }
+#[test]
+fn unusable_report_path_fails_without_panicking() {
+    let missing = std::env::temp_dir()
+        .join(format!("cleanslate-no-report-{}", std::process::id()))
+        .join("report.txt");
+    for (path, expected) in [
+        (None, "--report requires a path"),
+        (Some(missing), "Cannot write package check report"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rust-app"))
+            .args(["--package-self-check", "--report"])
+            .args(path)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+    }
+}

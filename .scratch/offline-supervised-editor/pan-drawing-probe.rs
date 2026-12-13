@@ -118,10 +118,11 @@ fn main() {
                 GainFadeSettings::default(),
                 None,
             )
+            .map(std::sync::Arc::new)
             .unwrap()
         })
         .collect();
-    let mut effective: Vec<_> = project
+    let mut effective: std::sync::Arc<[_]> = project
         .sources
         .iter()
         .map(|s| {
@@ -147,11 +148,7 @@ fn main() {
                 Some(&cancel),
             )
             .unwrap();
-        automatic = envelopes
-            .automatic
-            .iter()
-            .map(|envelope| (**envelope).clone())
-            .collect();
+        automatic = envelopes.automatic.to_vec();
         effective = envelopes.envelopes.clone();
         println!(
             "Workload: actual analyzed envelopes, {} reference labels, {} ownership regions; analysis excluded from drawing timing",
@@ -166,41 +163,40 @@ fn main() {
         protections: vec![],
         parameters: project.parameters(),
     };
-    let waveforms: Vec<waveform_cache::WaveformCache> = project.sources.iter().map(|source| {
-        if real_cache.is_some() {
-            let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-                .join("CleanSlate/waveforms-v3").join(format!("{}.json", source.fingerprint));
-            let persisted: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("actual follow probe requires retained waveform cache")).unwrap();
-            assert_eq!(persisted["fingerprint"], source.fingerprint);
-            assert_eq!(persisted["source"], serde_json::to_value(source.metadata).unwrap());
-            let waveform: waveform_cache::WaveformCache = serde_json::from_value(persisted["waveform"].clone()).unwrap();
-            assert_eq!(waveform.sample_count as u64, source.metadata.grid.frame_count);
-            assert_eq!(waveform.sample_rate, source.metadata.grid.sample_rate);
-            return waveform;
-        }
-        let mut bucket = 256usize;
-        let mut count = (source.metadata.grid.frame_count as usize).div_ceil(bucket);
-        let mut levels = vec![];
-        loop {
-            levels.push(serde_json::json!({"samples_per_bucket": bucket, "peaks": vec![(-0.8, 0.9); count]}));
-            if count <= 1 { break; }
-            count = count.div_ceil(2);
-            bucket *= 2;
-        }
-        serde_json::from_value(serde_json::json!({"sample_count": source.metadata.grid.frame_count, "sample_rate": source.metadata.grid.sample_rate, "levels": levels})).unwrap()
-    }).collect();
+    let waveforms: Vec<waveform_cache::WaveformCache> = project
+        .sources
+        .iter()
+        .map(|source| {
+            if real_cache.is_some() {
+                let waveform = waveform_cache::import_cache(&source.fingerprint, source.metadata)
+                    .expect("actual follow probe requires retained waveform cache");
+                assert_eq!(
+                    waveform.sample_count as u64,
+                    source.metadata.grid.frame_count
+                );
+                assert_eq!(waveform.sample_rate, source.metadata.grid.sample_rate);
+                return waveform;
+            }
+            let mut builder = waveform_cache::WaveformBuilder::default();
+            let mut remaining = source.metadata.grid.frame_count as usize;
+            while remaining > 0 {
+                let count = remaining.min(256);
+                builder.push(&[-0.8, 0.9].repeat(128)[..count]);
+                remaining -= count;
+            }
+            builder.finish(source.metadata.grid.sample_rate)
+        })
+        .collect();
     let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
         iced::Font::default(),
         iced::Pixels(16.0),
     ));
-    let states: Vec<_> = project
-        .sources
-        .iter()
+    // The canvases compare their own inputs, so each sampling mode keeps its own caches.
+    let tracks = project.sources.len();
+    let states: Vec<_> = (0..tracks * 2)
         .map(|_| gain_editor::GainCanvasState::default())
         .collect();
-    let waveform_states: Vec<_> = project
-        .sources
-        .iter()
+    let waveform_states: Vec<_> = (0..tracks * 2)
         .map(|_| timeline_canvas::TimelineCanvasState::default())
         .collect();
     let mut viewport = timeline::TimelineViewport::new(duration);
@@ -251,7 +247,7 @@ fn main() {
                     frame * 2 + u64::from(dense)
                 });
                 std::hint::black_box(waveform.draw(
-                    &waveform_states[i],
+                    &waveform_states[i + usize::from(dense) * tracks],
                     &renderer,
                     &iced::Theme::Dark,
                     iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 180.0)),
@@ -260,11 +256,6 @@ fn main() {
                 waveform_elapsed += waveform_start.elapsed();
                 let gain_start = std::time::Instant::now();
                 let canvas = gain_editor::GainCanvas::<()> {
-                    revision: if cached {
-                        0
-                    } else {
-                        frame * 2 + u64::from(dense)
-                    },
                     project: &project,
                     constraints: &constraints,
                     track: source.track_id,
@@ -276,7 +267,7 @@ fn main() {
                     on_event: Box::new(|_| ()),
                 };
                 std::hint::black_box(canvas.draw(
-                    &states[i],
+                    &states[i + usize::from(dense) * tracks],
                     &renderer,
                     &iced::Theme::Dark,
                     iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 20.0)),

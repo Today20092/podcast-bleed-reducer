@@ -199,7 +199,10 @@ pub(super) fn validate_tree(root: &Path, expected_hash: Option<&str>) -> Result<
             );
         }
         let full = root.join(relative);
-        ancestors(&full)?;
+        // `ancestors(root)` above already covered the root and everything over it.
+        for part in full.ancestors().take_while(|part| *part != root) {
+            regular(part)?;
+        }
         if !full.is_file()
             || fs::metadata(&full).map_err(|e| e.to_string())?.len() != file.bytes
             || hash_file(&full)? != file.sha256

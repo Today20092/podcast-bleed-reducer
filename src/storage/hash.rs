@@ -7,12 +7,23 @@ use std::{
     sync::atomic::Ordering,
 };
 
+pub(crate) fn sha256_digest(bytes: impl AsRef<[u8]>) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 pub(crate) fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
 pub(crate) fn json_sha256(value: &serde_json::Value) -> String {
     sha256_hex(value.to_string())
+}
+
+/// The digest of `value` as compact JSON, without holding the text in memory.
+pub(crate) fn json_stream_sha256(value: &impl serde::Serialize) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, value)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 pub(crate) fn fingerprint_cancellable(

@@ -1,12 +1,14 @@
 //! Direct native delivery of an accepted sparse envelope, with private completion.
 use super::{ExportEncoding, RenderGeneration};
 use crate::storage::AtomicOutput;
-use crate::{AnalysisRecipe, EditorAnalysisResult, EffectiveEnvelopes, Project, RenderBlocker};
+use crate::{
+    AnalysisRecipe, EditorAnalysisResult, EffectiveEnvelopes, Project, RenderBlocker, SourceStamp,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +76,8 @@ pub(crate) struct RenderRecord {
 pub struct PreparedSupervisedRender {
     output: AtomicOutput,
     record: RenderRecord,
+    /// The private report and audio, stamped once all were complete.
+    files: Vec<SourceStamp>,
 }
 pub struct PublishedSupervisedRender {
     record: RenderRecord,
@@ -132,8 +136,8 @@ pub fn prepare_render(
             "Effective envelope settings changed; rebuild before rendering.".into(),
         ));
     }
-    let mut files = Vec::new();
-    for (i, source) in project.sources.iter().enumerate() {
+    let completed = AtomicUsize::new(0);
+    let files = crate::parallel::try_map(project.sources.iter().enumerate(), |(i, source)| {
         crate::storage::check_cancelled(cancelled)?;
         let name = format!(
             "{:02}-{}.wav",
@@ -161,16 +165,16 @@ pub fn prepare_render(
                 "Source native grid changed during render.".into(),
             ));
         }
-        files.push(RenderedFile {
+        let file = RenderedFile {
             name,
             metadata: crate::SourceMetadata::read_cancellable(&path, cancelled)?,
+            // The WAV header is final only once all audio is written, so hash the finished file.
             sha256: crate::storage::fingerprint_cancellable(&path, cancelled)?,
-        });
-        progress.store(
-            ((i + 1) * 90 / project.sources.len()) as u8,
-            Ordering::Relaxed,
-        );
-    }
+        };
+        let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+        progress.fetch_max((done * 90 / project.sources.len()) as u8, Ordering::Relaxed);
+        Ok(file)
+    })?;
     let mut regions = Vec::new();
     for (i, region) in analysis.temporal.regions().iter().enumerate() {
         if i % 1024 == 0 {
@@ -198,8 +202,15 @@ pub fn prepare_render(
     output.write_report(&report)?;
     crate::storage::check_cancelled(cancelled)?;
     progress.store(95, Ordering::Relaxed);
+    let stamps = files
+        .iter()
+        .map(|file| file.name.as_str())
+        .chain(["report.json"])
+        .map(|name| SourceStamp::read(&output.path(name)))
+        .collect::<Result<_, _>>()?;
     Ok(PreparedSupervisedRender {
         output,
+        files: stamps,
         record: RenderRecord {
             snapshot: snapshot.clone(),
             report: destination.join("report.json"),
@@ -209,6 +220,7 @@ pub fn prepare_render(
     })
 }
 impl PreparedSupervisedRender {
+    /// Sources and files were hashed while preparing; unchanged stamps show that still holds.
     pub fn publish(
         self,
         project: &Project,
@@ -216,26 +228,8 @@ impl PreparedSupervisedRender {
         expected_generation: u64,
         cancelled: Option<&AtomicBool>,
     ) -> Result<PublishedSupervisedRender, RenderBlocker> {
-        project.validate_sources_cancellable(cancelled)?;
-        for file in &self.record.files {
-            let path = self.output.path(&file.name);
-            if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
-                || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
-            {
-                return Err(RenderBlocker(
-                    "Private rendered payload changed before publication.".into(),
-                ));
-            }
-        }
-        if crate::storage::fingerprint_cancellable(&self.output.path("report.json"), cancelled)?
-            != self.record.report_sha256
-        {
-            return Err(RenderBlocker(
-                "Private render provenance changed before publication.".into(),
-            ));
-        }
         self.output.sync_all()?;
-        let guard = generation.hold();
+        let guard = generation.hold()?;
         crate::storage::check_cancelled(cancelled)?;
         if *guard != expected_generation
             || !self.record.snapshot.matches(project)
@@ -246,7 +240,12 @@ impl PreparedSupervisedRender {
                     .into(),
             ));
         }
-        project.validate_interactive_sources()?;
+        super::check_sources(project)?;
+        if !self.files.iter().all(SourceStamp::is_current) {
+            return Err(RenderBlocker(
+                "Private rendered payload changed before publication.".into(),
+            ));
+        }
         crate::storage::check_cancelled(cancelled)?;
         self.output.commit()?;
         Ok(PublishedSupervisedRender {

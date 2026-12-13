@@ -11,6 +11,9 @@ pub type TimePosition = u64;
 pub const TICKS_PER_SECOND: u64 = 28_224_000;
 pub(crate) const DETECTOR_SAMPLE_RATE: u32 = 48_000;
 
+// Every supported target is 64-bit, so `u64 as usize` on frame counts and indexes is lossless.
+const _: () = assert!(usize::BITS == u64::BITS);
+
 /// Direction used when a physical time is not exactly representable on the target grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rounding {
@@ -60,6 +63,16 @@ fn scale(
     let result =
         product / divisor + u128::from(rounding == Rounding::Ceil && product % divisor != 0);
     u64::try_from(result).map_err(|_| RenderBlocker("time conversion overflow".into()))
+}
+
+/// The first frame starting at or after `time`, without a source end.
+pub(crate) fn first_frame_at(sample_rate: u32, time: TimePosition) -> Result<u64, RenderBlocker> {
+    scale(
+        time,
+        u64::from(sample_rate),
+        TICKS_PER_SECOND,
+        Rounding::Ceil,
+    )
 }
 
 impl SourceTimebase {

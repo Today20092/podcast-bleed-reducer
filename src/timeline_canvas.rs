@@ -1,6 +1,7 @@
 //! Iced waveform and ruler drawing with pointer selection, panning and zoom.
 use crate::{
     AnalysisPreview,
+    appearance::Appearance,
     timebase::{TICKS_PER_SECOND, TimePosition},
     timeline::{TimelineEvent, TimelineViewport},
     waveform_cache::WaveformCache,
@@ -9,7 +10,7 @@ use iced::{
     Point, Rectangle, Renderer, Size, Theme, keyboard, mouse,
     widget::{Action, canvas},
 };
-use std::cell::Cell;
+use std::cell::RefCell;
 
 fn processed_peak((min, max): (f32, f32), (low, high): (f32, f32)) -> (f32, f32) {
     // ponytail: cached peaks lack sample positions, so these are conservative
@@ -190,6 +191,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         }
     }
 
+    /// Identifies the waveform data; every other input is compared when drawing.
     pub fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
         self
@@ -205,14 +207,359 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         self.on_context = Some(Box::new(on_context));
         self
     }
+
+    fn envelope(&self) -> Option<&'a crate::GainEnvelope> {
+        self.preview
+            .and_then(|(preview, track)| preview.envelopes.get(track))
+    }
+
+    fn protections(&self) -> &'a [crate::Protection] {
+        self.preview
+            .map_or(&[], |(preview, _)| preview.protections.as_slice())
+    }
+
+    fn waveform_key(&self, appearance: Appearance) -> WaveformKey {
+        WaveformKey {
+            view: view(self.viewport),
+            appearance,
+            display: self.display,
+            revision: self.revision,
+            envelope: self.envelope().cloned(),
+            protections: self.protections().to_vec(),
+        }
+    }
+
+    fn waveform_matches(&self, key: &WaveformKey, appearance: Appearance) -> bool {
+        key.view == view(self.viewport)
+            && key.appearance == appearance
+            && key.display == self.display
+            && key.revision == self.revision
+            && same_curve(key.envelope.as_ref(), self.envelope())
+            && key.protections == self.protections()
+    }
+
+    fn label_key(&self, appearance: Appearance) -> LabelKey {
+        LabelKey {
+            view: view(self.viewport),
+            appearance,
+            selection: self.viewport.selection(),
+            editing_target: self.editing_target,
+            examples: self.examples.to_vec(),
+            selected: self.selected_example,
+            draft: self.example_draft,
+        }
+    }
+
+    fn labels_match(&self, key: &LabelKey, appearance: Appearance) -> bool {
+        key.view == view(self.viewport)
+            && key.appearance == appearance
+            && key.selection == self.viewport.selection()
+            && key.editing_target == self.editing_target
+            && key.examples == self.examples
+            && key.selected == self.selected_example
+            && key.draft == self.example_draft
+    }
+
+    fn draw_attenuation(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
+        let Some(envelope) = self.envelope() else {
+            return;
+        };
+        let (width, height) = (frame.width(), frame.height());
+        let buckets = crate::visible_gain_buckets(self.viewport, width, envelope);
+        for (start, end) in crate::editor_drawing::attenuation_spans(&buckets) {
+            let left = self.viewport.x_for_sample(start, width).max(0.0);
+            let right = self.viewport.x_for_sample(end, width).min(width);
+            frame.fill_rectangle(
+                Point::new(left, 0.0),
+                Size::new((right - left).max(0.0), height),
+                colors.attenuation,
+            );
+        }
+    }
+
+    fn draw_ruler(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
+        let width = frame.width();
+        let center = frame.height() / 2.0;
+        for tick in 0..=5 {
+            let x = width * tick as f32 / 5.0;
+            let sample = self.viewport.sample_at(x, width);
+            frame.fill_text(canvas::Text {
+                content: format!("{:.1}s", sample as f64 / TICKS_PER_SECOND as f64),
+                position: Point::new((x + 3.0).min((width - 64.0).max(0.0)), center - 6.0),
+                color: colors.muted,
+                size: 13.0.into(),
+                ..canvas::Text::default()
+            });
+        }
+    }
+
+    fn draw_waveform(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
+        let Some(cache) = self.cache else { return };
+        let (width, height) = (frame.width(), frame.height());
+        let center = height / 2.0;
+        let peaks = cache.visible_peaks(self.viewport, width);
+        let scale = center * 0.9;
+        if let Some((preview, track)) = self.preview {
+            for protection in &preview.protections {
+                if protection.track.is_none_or(|protected| protected == track) {
+                    let left = self.viewport.x_for_sample(protection.start, width).max(0.0);
+                    let right = self
+                        .viewport
+                        .x_for_sample(protection.end.min(cache.duration()), width)
+                        .min(width);
+                    if right > left {
+                        frame.stroke(
+                            &canvas::Path::rectangle(
+                                Point::new(left, 1.0),
+                                Size::new(right - left, height - 2.0),
+                            ),
+                            canvas::Stroke::default()
+                                .with_width(2.0)
+                                .with_color(colors.protection),
+                        );
+                    }
+                }
+            }
+        }
+        let envelope = self.envelope();
+        if self.display != WaveformDisplay::Processed || envelope.is_none() {
+            let original = canvas::Path::new(|builder| {
+                for peak in &peaks {
+                    let x = self.viewport.x_for_sample(peak.start, width);
+                    builder.move_to(Point::new(x, center - peak.max * scale));
+                    builder.line_to(Point::new(x, center - peak.min * scale));
+                }
+            });
+            frame.stroke(
+                &original,
+                canvas::Stroke::default()
+                    .with_width(1.0)
+                    .with_color(colors.original_waveform),
+            );
+        }
+        if let Some(envelope) = envelope {
+            if self.display != WaveformDisplay::Original {
+                let processed = canvas::Path::new(|builder| {
+                    for peak in &peaks {
+                        let Some(gains) = envelope.gain_bounds_time(peak.start, peak.end) else {
+                            continue;
+                        };
+                        let (min, max) = processed_peak((peak.min, peak.max), gains);
+                        let x = self.viewport.x_for_sample(peak.start, width);
+                        builder.move_to(Point::new(x, center - max * scale));
+                        builder.line_to(Point::new(x, center - min * scale));
+                    }
+                });
+                frame.stroke(
+                    &processed,
+                    canvas::Stroke::default()
+                        .with_width(1.4)
+                        .with_color(colors.waveform),
+                );
+            }
+            let gain_path = canvas::Path::new(|builder| {
+                for x in 0..width as usize {
+                    let sample = self.viewport.sample_at(x as f32, width);
+                    let y = 4.0 + (1.0 - envelope.gain_at_time(sample)) * 18.0;
+                    if x == 0 {
+                        builder.move_to(Point::new(0.0, y));
+                    } else {
+                        builder.line_to(Point::new(x as f32, y));
+                    }
+                }
+            });
+            frame.stroke(
+                &gain_path,
+                canvas::Stroke::default()
+                    .with_width(1.5)
+                    .with_color(colors.gain),
+            );
+        }
+    }
+
+    /// Selection edges and reference labels: everything static above the waveform.
+    fn draw_labels(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
+        let (width, height) = (frame.width(), frame.height());
+        draw_selection_edges(
+            frame,
+            self.viewport,
+            colors.active_label,
+            self.editing_target || self.ruler,
+        );
+        if self.editing_target && !self.ruler {
+            frame.fill_rectangle(Point::ORIGIN, Size::new(3.0, height), colors.active_label);
+        }
+        for label in self
+            .examples
+            .iter()
+            .filter(|label| Some(label.id) != self.selected_example)
+            .chain(
+                self.examples
+                    .iter()
+                    .filter(|label| Some(label.id) == self.selected_example),
+            )
+        {
+            let selected = Some(label.id) == self.selected_example;
+            let range = if selected {
+                self.example_draft.unwrap_or(label.range)
+            } else {
+                label.range
+            };
+            let left = self.viewport.x_for_sample(range.start, width);
+            let right = self.viewport.x_for_sample(range.end, width);
+            if right < 0.0 || left > width {
+                continue;
+            }
+            let color = if selected {
+                colors.selected_label
+            } else {
+                colors.label
+            };
+            frame.fill_rectangle(
+                Point::new(left.max(0.0), 0.0),
+                Size::new((right.min(width) - left.max(0.0)).max(1.0), 22.0),
+                color,
+            );
+            let name = if label.active_speakers.is_empty() {
+                "Room tone".to_owned()
+            } else {
+                label
+                    .active_speakers
+                    .iter()
+                    .map(|speaker| speaker.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            };
+            if right.min(width) - left.max(0.0) > 65.0 {
+                let name = if name == "Room tone" {
+                    name
+                } else {
+                    format!("Speaker {name}")
+                };
+                let characters = ((right.min(width) - left.max(0.0) - 14.0) / 8.0) as usize;
+                let content = if name.chars().count() > characters {
+                    format!(
+                        "{}…",
+                        name.chars()
+                            .take(characters.saturating_sub(1))
+                            .collect::<String>()
+                    )
+                } else {
+                    name
+                };
+                frame.fill_text(canvas::Text {
+                    content,
+                    position: Point::new(left.max(0.0) + 7.0, 3.0),
+                    color: colors.label_text,
+                    size: 14.0.into(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    /// Drag handles of the selected label; they follow the pointer, so they stay uncached.
+    fn draw_handles(
+        &self,
+        frame: &mut canvas::Frame,
+        colors: &crate::appearance::Colors,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) {
+        let Some(label) = self
+            .examples
+            .iter()
+            .find(|label| Some(label.id) == self.selected_example)
+        else {
+            return;
+        };
+        let range = self.example_draft.unwrap_or(label.range);
+        let left = self.viewport.x_for_sample(range.start, bounds.width);
+        let right = self.viewport.x_for_sample(range.end, bounds.width);
+        let color = colors.selected_label;
+        let hovered_handle = cursor
+            .position_in(bounds)
+            .and_then(|point| self.example_handle(point, bounds.width))
+            .map(|(id, _, left)| (id, left));
+        for (x, is_left) in [(left, true), (right, false)] {
+            if (0.0..=bounds.width).contains(&x) {
+                let hovered = hovered_handle == Some((label.id, is_left));
+                frame.stroke(
+                    &canvas::Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)),
+                    canvas::Stroke::default()
+                        .with_color(color)
+                        .with_width(if hovered { 2.5 } else { 1.5 }),
+                );
+                frame.fill_rectangle(
+                    Point::new((x - 3.0).clamp(0.0, (bounds.width - 6.0).max(0.0)), 2.0),
+                    Size::new(6.0, 18.0_f32.min(bounds.height - 2.0).max(0.0)),
+                    color,
+                );
+                frame.stroke(
+                    &canvas::Path::line(
+                        Point::new(x.clamp(3.0, (bounds.width - 3.0).max(3.0)), 7.0),
+                        Point::new(
+                            x.clamp(3.0, (bounds.width - 3.0).max(3.0)),
+                            15.0_f32.min(bounds.height),
+                        ),
+                    ),
+                    canvas::Stroke::default()
+                        .with_color(colors.label_text)
+                        .with_width(1.0),
+                );
+            }
+        }
+    }
+}
+
+/// Everything the cached waveform geometry is drawn from.
+struct WaveformKey {
+    view: View,
+    appearance: Appearance,
+    display: WaveformDisplay,
+    revision: u64,
+    envelope: Option<crate::GainEnvelope>,
+    protections: Vec<crate::Protection>,
+}
+
+/// Everything the cached label geometry is drawn from.
+struct LabelKey {
+    view: View,
+    appearance: Appearance,
+    selection: Option<(TimePosition, TimePosition)>,
+    editing_target: bool,
+    examples: Vec<crate::ReferenceLabel>,
+    selected: Option<u64>,
+    draft: Option<crate::TimeRange>,
+}
+
+pub(crate) type View = (f64, f64, TimePosition);
+
+/// Everything the time-to-pixel mapping depends on; equal views draw alike.
+pub(crate) fn view(viewport: &TimelineViewport) -> View {
+    (
+        viewport.start(),
+        viewport.visible_samples(),
+        viewport.total_samples(),
+    )
+}
+
+pub(crate) fn same_curve(a: Option<&crate::GainEnvelope>, b: Option<&crate::GainEnvelope>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.shares_curve(b),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct TimelineCanvasState {
-    display: Cell<Option<WaveformDisplay>>,
-    appearance: Cell<Option<crate::appearance::Appearance>>,
-    geometry: canvas::Cache,
-    revision: Cell<Option<u64>>,
+    /// Attenuation shading sits below the selection, the waveform above it; both share a key.
+    shading: canvas::Cache,
+    waveform: canvas::Cache,
+    waveform_key: RefCell<Option<WaveformKey>>,
+    labels: canvas::Cache,
+    label_key: RefCell<Option<LabelKey>>,
     dragging: bool,
     selection_anchor: Option<TimePosition>,
     anchor_x: f32,
@@ -581,274 +928,63 @@ impl<Message: 'static> canvas::Program<Message> for TimelineCanvas<'_, Message> 
         let _draw = crate::performance::measure(crate::performance::Metric::WaveformDraw);
         let appearance = crate::appearance::Appearance::from_theme(theme);
         let colors = appearance.colors();
-        let revision_changed = state.revision.replace(Some(self.revision)) != Some(self.revision);
-        let appearance_changed = state.appearance.replace(Some(appearance)) != Some(appearance);
-        let display_changed = state.display.replace(Some(self.display)) != Some(self.display);
-        if revision_changed || appearance_changed || display_changed {
-            state.geometry.clear();
+        if !state
+            .waveform_key
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| self.waveform_matches(key, appearance))
+        {
+            *state.waveform_key.borrow_mut() = Some(self.waveform_key(appearance));
+            state.shading.clear();
+            state.waveform.clear();
         }
-        let geometry = state.geometry.draw(renderer, bounds.size(), |frame| {
-            let _build = crate::performance::measure(crate::performance::Metric::WaveformRebuild);
-            let center = bounds.height / 2.0;
-            if !self.ruler
-                && let Some((preview, track)) = self.preview
-                && let Some(envelope) = preview.envelopes.get(track)
-            {
-                let buckets = crate::visible_gain_buckets(self.viewport, bounds.width, envelope);
-                for (start, end) in crate::editor_drawing::attenuation_spans(&buckets) {
-                    let left = self.viewport.x_for_sample(start, bounds.width).max(0.0);
-                    let right = self
-                        .viewport
-                        .x_for_sample(end, bounds.width)
-                        .min(bounds.width);
-                    frame.fill_rectangle(
+        if !state
+            .label_key
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| self.labels_match(key, appearance))
+        {
+            *state.label_key.borrow_mut() = Some(self.label_key(appearance));
+            state.labels.clear();
+        }
+        let shading = state.shading.draw(renderer, bounds.size(), |frame| {
+            self.draw_attenuation(frame, &colors);
+        });
+        let mut selected = canvas::Frame::new(renderer, bounds.size());
+        if let Some((start, end)) = self.viewport.selection() {
+            let left = self.viewport.x_for_sample(start, bounds.width).max(0.0);
+            let right = self
+                .viewport
+                .x_for_sample(end, bounds.width)
+                .min(bounds.width);
+            if right > left {
+                selected.fill(
+                    &canvas::Path::rectangle(
                         Point::new(left, 0.0),
-                        Size::new((right - left).max(0.0), bounds.height),
-                        colors.attenuation,
-                    );
-                }
+                        Size::new(right - left, bounds.height),
+                    ),
+                    colors.selection,
+                );
             }
-            if let Some((start, end)) = self.viewport.selection() {
-                let left = self.viewport.x_for_sample(start, bounds.width).max(0.0);
-                let right = self
-                    .viewport
-                    .x_for_sample(end, bounds.width)
-                    .min(bounds.width);
-                if right > left {
-                    frame.fill(
-                        &canvas::Path::rectangle(
-                            Point::new(left, 0.0),
-                            Size::new(right - left, bounds.height),
-                        ),
-                        colors.selection,
-                    );
-                }
-            }
+        }
+        let waveform = state.waveform.draw(renderer, bounds.size(), |frame| {
+            let _build = crate::performance::measure(crate::performance::Metric::WaveformRebuild);
             if self.ruler {
-                for tick in 0..=5 {
-                    let x = bounds.width * tick as f32 / 5.0;
-                    let sample = self.viewport.sample_at(x, bounds.width);
-                    frame.fill_text(canvas::Text {
-                        content: format!("{:.1}s", sample as f64 / TICKS_PER_SECOND as f64),
-                        position: Point::new(
-                            (x + 3.0).min((bounds.width - 64.0).max(0.0)),
-                            center - 6.0,
-                        ),
-                        color: colors.muted,
-                        size: 13.0.into(),
-                        ..canvas::Text::default()
-                    });
-                }
-            } else if let Some(cache) = self.cache {
-                let peaks = cache.visible_peaks(self.viewport, bounds.width);
-                let scale = center * 0.9;
-                if let Some((preview, track)) = self.preview {
-                    for protection in &preview.protections {
-                        if protection.track.is_none_or(|protected| protected == track) {
-                            let left = self
-                                .viewport
-                                .x_for_sample(protection.start, bounds.width)
-                                .max(0.0);
-                            let right = self
-                                .viewport
-                                .x_for_sample(protection.end.min(cache.duration()), bounds.width)
-                                .min(bounds.width);
-                            if right > left {
-                                frame.stroke(
-                                    &canvas::Path::rectangle(
-                                        Point::new(left, 1.0),
-                                        Size::new(right - left, bounds.height - 2.0),
-                                    ),
-                                    canvas::Stroke::default()
-                                        .with_width(2.0)
-                                        .with_color(colors.protection),
-                                );
-                            }
-                        }
-                    }
-                }
-                let original = canvas::Path::new(|builder| {
-                    for peak in &peaks {
-                        let x = self.viewport.x_for_sample(peak.start, bounds.width);
-                        builder.move_to(Point::new(x, center - peak.max * scale));
-                        builder.line_to(Point::new(x, center - peak.min * scale));
-                    }
-                });
-                if self.display != WaveformDisplay::Processed
-                    || self
-                        .preview
-                        .is_none_or(|(preview, track)| preview.envelopes.get(track).is_none())
-                {
-                    frame.stroke(
-                        &original,
-                        canvas::Stroke::default()
-                            .with_width(1.0)
-                            .with_color(colors.original_waveform),
-                    );
-                }
-                if let Some((preview, track)) = self.preview
-                    && let Some(envelope) = preview.envelopes.get(track)
-                {
-                    let processed = canvas::Path::new(|builder| {
-                        for peak in &peaks {
-                            let Some(gains) = envelope.gain_bounds_time(peak.start, peak.end)
-                            else {
-                                continue;
-                            };
-                            let (min, max) = processed_peak((peak.min, peak.max), gains);
-                            let x = self.viewport.x_for_sample(peak.start, bounds.width);
-                            builder.move_to(Point::new(x, center - max * scale));
-                            builder.line_to(Point::new(x, center - min * scale));
-                        }
-                    });
-                    if self.display != WaveformDisplay::Original {
-                        frame.stroke(
-                            &processed,
-                            canvas::Stroke::default()
-                                .with_width(1.4)
-                                .with_color(colors.waveform),
-                        );
-                    }
-                    let gain_path = canvas::Path::new(|builder| {
-                        for x in 0..bounds.width as usize {
-                            let sample = self.viewport.sample_at(x as f32, bounds.width);
-                            let y = 4.0 + (1.0 - envelope.gain_at_time(sample)) * 18.0;
-                            if x == 0 {
-                                builder.move_to(Point::new(0.0, y));
-                            } else {
-                                builder.line_to(Point::new(x as f32, y));
-                            }
-                        }
-                    });
-                    frame.stroke(
-                        &gain_path,
-                        canvas::Stroke::default()
-                            .with_width(1.5)
-                            .with_color(colors.gain),
-                    );
-                }
+                self.draw_ruler(frame, &colors);
+            } else {
+                self.draw_waveform(frame, &colors);
             }
         });
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        draw_selection_edges(
-            &mut frame,
-            self.viewport,
-            colors.active_label,
-            self.editing_target || self.ruler,
-        );
-        if self.editing_target && !self.ruler {
-            frame.fill_rectangle(
-                Point::ORIGIN,
-                Size::new(3.0, bounds.height),
-                colors.active_label,
-            );
-        }
-        let hovered_handle = cursor
-            .position_in(bounds)
-            .and_then(|point| self.example_handle(point, bounds.width))
-            .map(|(id, _, left)| (id, left));
-        for label in self
-            .examples
-            .iter()
-            .filter(|label| Some(label.id) != self.selected_example)
-            .chain(
-                self.examples
-                    .iter()
-                    .filter(|label| Some(label.id) == self.selected_example),
-            )
-        {
-            let selected = Some(label.id) == self.selected_example;
-            let range = if selected {
-                self.example_draft.unwrap_or(label.range)
-            } else {
-                label.range
-            };
-            let left = self.viewport.x_for_sample(range.start, bounds.width);
-            let right = self.viewport.x_for_sample(range.end, bounds.width);
-            if right < 0.0 || left > bounds.width {
-                continue;
-            }
-            let color = if selected {
-                colors.selected_label
-            } else {
-                colors.label
-            };
-            frame.fill_rectangle(
-                Point::new(left.max(0.0), 0.0),
-                Size::new((right.min(bounds.width) - left.max(0.0)).max(1.0), 22.0),
-                color,
-            );
-            let name = if label.active_speakers.is_empty() {
-                "Room tone".to_owned()
-            } else {
-                label
-                    .active_speakers
-                    .iter()
-                    .map(|speaker| speaker.0.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" + ")
-            };
-            if right.min(bounds.width) - left.max(0.0) > 65.0 {
-                let name = if name == "Room tone" {
-                    name
-                } else {
-                    format!("Speaker {name}")
-                };
-                let characters = ((right.min(bounds.width) - left.max(0.0) - 14.0) / 8.0) as usize;
-                let content = if name.chars().count() > characters {
-                    format!(
-                        "{}…",
-                        name.chars()
-                            .take(characters.saturating_sub(1))
-                            .collect::<String>()
-                    )
-                } else {
-                    name
-                };
-                frame.fill_text(canvas::Text {
-                    content,
-                    position: Point::new(left.max(0.0) + 7.0, 3.0),
-                    color: colors.label_text,
-                    size: 14.0.into(),
-                    ..Default::default()
-                });
-            }
-            if selected {
-                for (x, is_left) in [(left, true), (right, false)] {
-                    if (0.0..=bounds.width).contains(&x) {
-                        let hovered = hovered_handle == Some((label.id, is_left));
-                        frame.stroke(
-                            &canvas::Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)),
-                            canvas::Stroke::default()
-                                .with_color(color)
-                                .with_width(if hovered { 2.5 } else { 1.5 }),
-                        );
-                        frame.fill_rectangle(
-                            Point::new((x - 3.0).clamp(0.0, (bounds.width - 6.0).max(0.0)), 2.0),
-                            Size::new(6.0, 18.0_f32.min(bounds.height - 2.0).max(0.0)),
-                            color,
-                        );
-                        frame.stroke(
-                            &canvas::Path::line(
-                                Point::new(x.clamp(3.0, (bounds.width - 3.0).max(3.0)), 7.0),
-                                Point::new(
-                                    x.clamp(3.0, (bounds.width - 3.0).max(3.0)),
-                                    15.0_f32.min(bounds.height),
-                                ),
-                            ),
-                            canvas::Stroke::default()
-                                .with_color(colors.label_text)
-                                .with_width(1.0),
-                        );
-                    }
-                }
-            }
-        }
+        let labels = state.labels.draw(renderer, bounds.size(), |frame| {
+            self.draw_labels(frame, &colors);
+        });
+        let mut overlay = canvas::Frame::new(renderer, bounds.size());
+        self.draw_handles(&mut overlay, &colors, bounds, cursor);
         let playhead_x = self
             .viewport
             .x_for_sample(self.viewport.playhead(), bounds.width);
         if (0.0..=bounds.width).contains(&playhead_x) {
-            frame.stroke(
+            overlay.stroke(
                 &canvas::Path::line(
                     Point::new(playhead_x, 0.0),
                     Point::new(playhead_x, bounds.height),
@@ -859,9 +995,15 @@ impl<Message: 'static> canvas::Program<Message> for TimelineCanvas<'_, Message> 
             );
         }
         if let Some(drag) = &state.zoom_drag {
-            drag.draw(&mut frame, bounds.height, theme);
+            drag.draw(&mut overlay, bounds.height, theme);
         }
-        vec![geometry, frame.into_geometry()]
+        vec![
+            shading,
+            selected.into_geometry(),
+            waveform,
+            labels,
+            overlay.into_geometry(),
+        ]
     }
 
     fn mouse_interaction(

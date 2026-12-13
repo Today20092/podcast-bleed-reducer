@@ -3,6 +3,8 @@ use crate::{
     AcousticEvidenceCache, AnalysisAudioIdentity, OwnershipModel, OwnershipTrainingExample,
     OwnershipTrainingSettings, PreparedAnalysisAudio, Project, RenderBlocker, SpeakerId,
     SpeakerMapping, TICKS_PER_SECOND, TrackId,
+    acoustics::{SessionAcoustics, verify_payloads},
+    parallel::try_map,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,6 +23,8 @@ pub const OWNERSHIP_FEATURE_RECIPE: &str =
     "acoustic-raw-silero-acoustic08-uniontruth-centers-fulltime-classcap2048-trackbound-v3";
 pub const OWNERSHIP_FRAME_TICKS: u64 = TICKS_PER_SECOND * 32 / 1000;
 const BLOCK: usize = 1024;
+/// Speech, two levels and five bleed values for each of seven other tracks.
+const MAX_FEATURES: usize = 3 + 5 * 7;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct OwnershipCacheStats {
     pub fixed_vad_preparations: u64,
@@ -277,11 +281,12 @@ impl SessionOwnershipCache {
         audio: &[PreparedAnalysisAudio],
         settings: OwnershipTrainingSettings,
         cancelled: Option<&AtomicBool>,
-        feedback: &dyn Fn(&str),
+        feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<SessionOwnership>, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
         feedback("Measuring acoustic relationships between tracks");
-        let acoustics = self.acoustics.analyze(project, audio, cancelled)?;
+        verify_payloads(audio, cancelled)?;
+        let (acoustics, _) = self.acoustics.derive(project, audio, cancelled)?;
         let mapping = SpeakerMapping {
             channels: project
                 .sources
@@ -366,21 +371,18 @@ impl SessionOwnershipCache {
             .collect();
         let frames = duration.div_ceil(OWNERSHIP_FRAME_TICKS) as usize;
         let mut examples: Vec<Vec<OwnershipTrainingExample>> = vec![vec![]; project.sources.len()];
+        let mut row = [0.0; MAX_FEATURES];
         for start in (0..frames).step_by(BLOCK) {
             crate::storage::check_cancelled(cancelled)?;
             let end = (start + BLOCK).min(frames);
-            if !truth.range(start..end).next().is_some() {
-                continue;
-            }
             for (frame, active) in truth.range(start..end) {
-                let time = *frame as u64 * OWNERSHIP_FRAME_TICKS;
-                let acoustic = acoustics.features_at(time)?;
+                acoustics.frame_at(*frame as u64 * OWNERSHIP_FRAME_TICKS)?;
                 for (track, source) in project.sources.iter().enumerate() {
                     if !selected[track].contains(frame) {
                         continue;
                     }
                     examples[track].push(OwnershipTrainingExample {
-                        features: features(track, &vad, &acoustic[track], *frame)?,
+                        features: features(track, &vad, &acoustics, *frame, &mut row)?.to_vec(),
                         owns_speech: active.contains(&source.speaker_id),
                     });
                 }
@@ -457,54 +459,66 @@ impl SessionOwnershipCache {
             duration,
             models: Some(model_set),
             tracks: project.sources.iter().map(|s| s.track_id).collect(),
-            probabilities: vec![Vec::with_capacity(frames); audio.len()],
-            warnings: vec![Vec::with_capacity(frames); audio.len()],
+            probabilities: vec![],
+            warnings: vec![],
             unresolved: None,
             reference_identity: SessionOwnership::reference_identity(project),
             raw_speech: vad.probabilities.clone(),
-            assigned_activity: vec![Vec::with_capacity(frames); audio.len()],
-            global_activity: Vec::with_capacity(frames),
-            acoustic_only: true,
-        };
-        feedback("Applying learned speaker activity across the recording");
-        for start in (0..frames).step_by(BLOCK) {
-            crate::storage::check_cancelled(cancelled)?;
-            let end = (start + BLOCK).min(frames);
-            for frame in start..end {
-                result.global_activity.push(
+            assigned_activity: vec![vec![None; frames]; audio.len()],
+            global_activity: (0..frames)
+                .map(|frame| {
                     vad.probabilities
                         .iter()
                         .filter_map(|rows| rows.get(frame))
                         .copied()
-                        .fold(0.0, f32::max),
-                );
-                let acoustic = acoustics.features_at(frame as u64 * OWNERSHIP_FRAME_TICKS);
-                for (track, source) in project.sources.iter().enumerate() {
-                    result.assigned_activity[track].push(None);
-                    if let Ok(acoustic) = &acoustic {
-                        let x = features(track, &vad, &acoustic[track], frame)?;
-                        let probability = result
-                            .models
-                            .as_ref()
-                            .unwrap()
-                            .models
-                            .iter()
-                            .find(|model| model.track == source.track_id)
-                            .unwrap()
-                            .model
-                            .estimate(&x)? as f32;
-                        result.probabilities[track].push(probability);
-                        result.warnings[track].push(0);
-                    } else {
-                        result.probabilities[track].push(0.0);
-                        result.warnings[track].push(1);
+                        .fold(0.0, f32::max)
+                })
+                .collect(),
+            acoustic_only: true,
+        };
+        feedback("Applying learned speaker activity across the recording");
+        let models = &result.models.as_ref().unwrap().models;
+        (result.probabilities, result.warnings) =
+            try_map(project.sources.iter().enumerate(), |(track, source)| {
+                let predictor = models
+                    .iter()
+                    .find(|model| model.track == source.track_id)
+                    .unwrap()
+                    .model
+                    .predictor()?;
+                let mut row = [0.0; MAX_FEATURES];
+                let mut probabilities = Vec::with_capacity(frames);
+                let mut warnings = Vec::with_capacity(frames);
+                for frame in 0..frames {
+                    if frame % BLOCK == 0 {
+                        crate::storage::check_cancelled(cancelled)?;
                     }
+                    if acoustics
+                        .frame_at(frame as u64 * OWNERSHIP_FRAME_TICKS)
+                        .is_err()
+                    {
+                        probabilities.push(0.0);
+                        warnings.push(1);
+                        continue;
+                    }
+                    let x = features(track, &vad, &acoustics, frame, &mut row)?;
+                    let probability = predictor.estimate(x).ok_or_else(|| {
+                        RenderBlocker("Ownership inference features are invalid.".into())
+                    })?;
+                    probabilities.push(probability as f32);
+                    warnings.push(0);
                 }
-            }
-        }
-        // Validate mutable disk boundaries once more before installing a completed derivation.
+                Ok((probabilities, warnings))
+            })?
+            .into_iter()
+            .unzip();
+        // Every read is complete, so one check proves all evidence came from verified audio.
         feedback("Verifying analysis audio before accepting speaker activity");
-        self.acoustics.analyze(project, audio, cancelled)?;
+        if let Err(error) = verify_payloads(audio, cancelled) {
+            self.acoustics.discard();
+            self.vad = None;
+            return Err(error);
+        }
         crate::storage::check_cancelled(cancelled)?;
         self.stats.model_fits += new_fits;
         self.stats.probability_passes += 1;
@@ -605,12 +619,14 @@ fn capped_rows(rows: &[OwnershipTrainingExample]) -> Vec<OwnershipTrainingExampl
     }
     result
 }
-fn features(
+/// Writes one recipe-space row into `row` and returns its used part.
+fn features<'a>(
     track: usize,
     vad: &FixedVad,
-    acoustics: &crate::TrackAcousticFeatures,
+    acoustics: &SessionAcoustics,
     frame: usize,
-) -> Result<Vec<f64>, RenderBlocker> {
+    row: &'a mut [f64; MAX_FEATURES],
+) -> Result<&'a [f64], RenderBlocker> {
     let raw = vad
         .probabilities
         .get(track)
@@ -618,9 +634,13 @@ fn features(
         .ok_or_else(|| {
             RenderBlocker("Missing fixed speech evidence; preserve for review.".into())
         })?;
-    let mut values = vec![];
-    values.push(f64::from(*raw));
-    values.extend(acoustics.normalized_values().into_iter().map(f64::from));
+    let mut dimensions = 0;
+    let values = std::iter::once(*raw).chain(acoustics.normalized_features(track, frame));
+    for (slot, value) in row.iter_mut().zip(values) {
+        *slot = f64::from(value);
+        dimensions += 1;
+    }
+    let values = &row[..dimensions];
     if values.iter().any(|v| !v.is_finite()) {
         return Err(RenderBlocker("Ownership feature is not finite.".into()));
     }
