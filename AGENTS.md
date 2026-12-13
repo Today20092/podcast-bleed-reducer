@@ -14,21 +14,29 @@ CleanSlate turns down microphone bleed in recorded podcasts. The owner labels sp
 | `docs/` | Guides. `docs/research/` holds dated evidence |
 | `.scratch/` | Accepted specification, tickets and roadmap records, tracked in Git |
 
+## Claim the work
+
+The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadmap. Before planning or implementation, read it and the [accepted specification](.scratch/offline-supervised-migration/spec.md). The [implementation sequence](.scratch/offline-supervised-migration/implementation.md) gives status and dependencies, and build tickets live in `.scratch/offline-supervised-editor/issues/`.
+
+1. Choose an unblocked implementation ticket. Every `Blocked by` ticket must be done; `ready-for-agent` only says the specification is ready.
+2. Claim it before editing.
+3. Complete its scoped acceptance checks and record the results in the ticket before marking it done.
+
+Documentation changes and small fixes follow the same steps. See the [tracker conventions](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when updating tickets. For ticket inventories, use context-mode to extract only status, dependencies and scope before returning results.
+
 ## Route the task
 
-Read the row that matches, then start. Every row ends with the matching checks in [VERIFICATION.md](VERIFICATION.md).
+Routes add up: read **every** row that matches, not only the closest one. Then run every matching check in [VERIFICATION.md](VERIFICATION.md).
 
-| Task | Read first |
+| Task touches | Also read |
 | --- | --- |
-| Docs or agent guidance | The page you are changing and the pages that link to it. No ticket needed. |
-| Small fix without a ticket | The affected code and tests. Record scope and checks in the PR. |
-| Desktop feature or ticketed work | [Accepted specification](.scratch/offline-supervised-migration/spec.md), the ticket, and [ticket rules](docs/agents/issue-tracker.md). Claim an unblocked ticket before editing. |
-| Audio, gain, project or export behavior | Also [CONTEXT.md](CONTEXT.md) and [ADR-0006](docs/adr/0006-offline-supervised-editable-envelopes.md) |
-| GUI | [GUI development](docs/gui-development.md). For a new command or button, [actions and shortcuts](docs/agents/actions-and-shortcuts.md). |
-| Smart Gate or another plugin | [User guide](docs/smart-gate.md), [product boundaries](docs/plugin-products.md), the plugin's README, and [ADR-0007](docs/adr/0007-smart-gate-activity-blend.md) for gate behavior |
+| Docs or agent guidance | The page you are changing and the pages that link to it |
+| Domain, audio, gain, project or export behavior | [CONTEXT.md](CONTEXT.md) and [ADR-0006](docs/adr/0006-offline-supervised-editable-envelopes.md) |
+| GUI | [GUI development](docs/gui-development.md), and use [scripts/gui-dev.ps1](scripts/gui-dev.ps1). For a new command or button, [actions and shortcuts](docs/agents/actions-and-shortcuts.md). |
+| Smart Gate or another plugin | [Product workspaces](docs/product-workspaces.md) for where its source is, [product boundaries](docs/plugin-products.md), and the plugin's README if it has one. For Smart Gate, the [user guide](docs/smart-gate.md) and [ADR-0007](docs/adr/0007-smart-gate-activity-blend.md). |
 | Build scripts, CI, branches or worktrees | [Branch and build workflow](docs/branch-workflow.md) |
-| Version choice or release | [Releases](docs/releasing.md) |
-| Choosing the next ticket | Newest entries in the [map](.scratch/offline-supervised-migration/map.md) and [implementation sequence](.scratch/offline-supervised-migration/implementation.md), then the ticket's own `Status` and `Blocked by` |
+| Version choice, release-status wording or a release | [Releases](docs/releasing.md), including its [versioning and stability policy](docs/releasing.md#versioning-and-stability) |
+| Detector comparison | Commit `6a60cc2` is the frozen baseline when the acceptance ticket requires it. See the [benchmark protocol](VERIFICATION.md#benchmark-protocol). |
 
 For planning, review, handoffs, or turning a correction into a regression test, use [working practices](docs/agents/working-practices.md).
 
@@ -41,21 +49,25 @@ The map and implementation sequence are dated logs: the newest entry on a topic 
 ## Invariants
 
 - Originals are read-only. Never modify, move or replace a source recording.
-- Keep source validation, cancellation and safe exports working. Audition and export share one effective-envelope evaluation.
+- Preserve source validation, cancellation and safe exports. Audition and export share one effective-envelope evaluation.
 - Manual gain edits and protections survive reanalysis, save and reopen.
 - Recordings, personal projects, caches and builds stay out of commits.
 
 ## Change the code
 
 - Fix the root cause in the layer that owns the behavior. Update its callers, tests, fixtures and docs in the same change.
-- Choose the smallest coherent solution, judged by the lifetime cost of understanding, testing and changing it. Record unrelated cleanup separately.
-- Discover code with `rg` and targeted reads. Use the code graph for cross-module callers and impact.
-- For Rust, apply the [Google Rust Guidelines](CONTRIBUTING.md#google-rust-guidelines) within the accepted architecture and record substantive exceptions.
+- Choose the smallest coherent solution, judged by the lifetime cost of understanding, testing and changing it. Reuse established project patterns. Record unrelated cleanup separately.
+- Discover code with `rg` and targeted reads. Use the code graph for cross-module callers and impact, and index this checkout first if its coverage is absent or from an old branch.
+- For Rust, apply the [Google Rust Guidelines](CONTRIBUTING.md#google-rust-guidelines) within the accepted scope and architecture. Google platform rules apply only to matching targets. Record substantive exceptions.
 - Fetch current library documentation through Context7 before selecting or changing a dependency.
-- Mark a temporary workaround with a `shortcut:` comment that names its limit and the condition for replacing it.
+- Mark a temporary workaround with a `shortcut:` comment that names its limit, consequences and the condition for replacing it. Record the deferred work in the ticket.
 
 ## Finish the task
 
-Work on a scoped branch from current `main`, in its own worktree. End every code or docs task with a commit and a PR to `main`, unasked. Watch the checks and fix failures until they pass. Merge only when the owner asks. Tagging and publishing need separate owner authorization. [Branch and build workflow](docs/branch-workflow.md) has the commands.
+Work on a scoped branch from current `main`, in its own worktree. Commit work in progress instead of stashing: stashes are shared by every worktree. End every code or docs task with a commit and a PR to `main`, unasked. Watch the checks and fix failures until they pass. Merge only when the owner asks, with a merge commit. [Branch and build workflow](docs/branch-workflow.md) has the commands.
 
-Report what you ran, what it showed, and which checks you skipped.
+Promotion, tagging and publishing are separate steps, and each needs the owner's authorization for that release. Pushing a `v*` or `smart-gate-v*` tag starts a release workflow. Before preparing a release, [look for a draft or running release](docs/releasing.md#release-channels): it belongs to another task. For development packages, dispatch the workflow with `build_only: true`.
+
+Record the source commit and executable path of a tested build. Preserve that executable before retiring a cache or worktree.
+
+Report what you ran, what it showed, which checks you skipped, consequential design tradeoffs and remaining limitations.

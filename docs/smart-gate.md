@@ -12,7 +12,9 @@ This preview loads in a host that supports 64-bit VST3 on Windows, such as FL St
 
 ## Download
 
-The [Smart Gate VST3 workflow](../.github/workflows/smart-gate-vst3.yml) builds one zip, `CleanSlate-Smart-Gate-0.1.0-windows-x64-vst3.zip`. Running that workflow by hand uploads the zip as an Actions artifact. A tag named `smart-gate-v0.1.0` can attach the same zip to a draft GitHub release. Until one of those runs is published, there is no public download on the Releases page.
+Download `CleanSlate-Smart-Gate-0.1.0-windows-x64-vst3.zip` and its `.sha256` file from the [Smart Gate 0.1.0 release](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/smart-gate-v0.1.0), published on 2026-11-01. Smart Gate has its own `smart-gate-v` releases, separate from the desktop app's `v` releases.
+
+The [Smart Gate VST3 workflow](../.github/workflows/smart-gate-vst3.yml) builds that zip. Maintainers can run it with **build_only** on to get an unpublished test build as an Actions artifact. A `smart-gate-v*` tag prepares a draft release, and publishing the draft is a separate step that needs the owner's authorization. See [release channels](releasing.md#release-channels).
 
 The zip contains `CleanSlate Smart Gate.vst3`, the speech-detector DLL beside the plug-in binary, the GNU AGPL-3.0, and the Silero and ONNX notices. This preview is released under the AGPL-3.0 because the window is built with JUCE. The desktop app in this repository stays MIT. Source for the plug-in is this repository.
 

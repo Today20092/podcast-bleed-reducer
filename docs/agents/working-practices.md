@@ -2,7 +2,7 @@
 
 ## Skills by stage
 
-Use a skill when its condition holds and it is installed. Otherwise follow the repository guides. Small, clear tasks need none.
+Use a skill when its condition holds and it is installed. Otherwise follow the repository guides.
 
 | Stage | Condition | Skill |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Skills that publish to an issue tracker use [the local tracker](issue-tracker.md
 
 ## Handoffs
 
-The next agent sees only committed files, the ticket and the PR. Commit work in progress on the task branch, then record in the ticket, or in the PR when there is no ticket:
+The next agent sees only committed files, the ticket and the PR. Commit work in progress on the task branch, then record in the ticket, and link the ticket from the PR:
 
 1. **State**: branch, head commit, worktree path and whether anything is uncommitted.
 2. **Done**: acceptance items met, each with the command run and its result.

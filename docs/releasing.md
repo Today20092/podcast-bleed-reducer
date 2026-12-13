@@ -63,7 +63,7 @@ Choose the highest required increment in the batch. Documentation-only changes c
 
 ### Per-release checklist
 
-Copy this into the release ticket and record actual results and omissions.
+Copy this into the release ticket and record actual results and omissions. It applies to each owner-authorized release; it is not a feature backlog or a request to rebuild published packages. Owner-closed 14 and retired 15/25 are historical evidence, not tickets to reopen.
 
 - [ ] Identify the intended source commit/version and tested build. Run the appropriate current source/package checks; retain checksums, dependency/model notices and truthful platform/support limits.
 - [ ] Verify the actual downloaded final package in clean offline Windows: launch, embedded inference, interactive import/audition, save/reopen/relink and validated export. Exercise supported codecs/rates and advertised session limits as appropriate for the change; distinguish synthetic self-checks from physical use.
@@ -153,9 +153,10 @@ verifies packaging mechanics; it does not establish real-recording audio quality
 
 ## Build drafts on GitHub
 
-Merge the release PR into `main` after its checks pass and the owner approves. Then
-fetch `main` and tag the reviewed commit explicitly. Replace `VERSION`, and check that
-the tag does not already exist before creating it:
+Merge the release PR into `main` after its checks pass and the owner approves. These
+commands start a release, so run them only with the owner's authorization to tag this
+version. Fetch `main`, confirm that `origin/main` is the reviewed commit, replace
+`VERSION`, and check that the tag does not already exist before creating it:
 
 ```powershell
 git fetch origin
@@ -186,6 +187,7 @@ differ from the local build. In GitHub's Releases page, review the draft's versi
 assets, checksum and limitations. For stable versions, clear **Set as a pre-release**
 and select it as the latest release; retain the prerelease flag for a suffixed
 candidate. Publish only after package verification and owner authorization.
+Then verify the public downloads and record the result in the release ticket.
 Do not move a published tag or replace published assets; select the next version
 under the semantic-versioning policy.
 

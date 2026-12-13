@@ -1,12 +1,12 @@
 # Verification
 
-Pick checks by what the change can break. This page owns that choice, the synthetic session, the listening check and the benchmark protocol. [GUI development](docs/gui-development.md) owns the GUI commands and [Releases](docs/releasing.md) owns the package checks.
+Pick checks by what the change can break. Run every row that matches, plus the ticket's own acceptance checks. This page owns that choice, the synthetic session, the listening check and the benchmark protocol. [GUI development](docs/gui-development.md) owns the GUI commands and [Releases](docs/releasing.md) owns the package checks.
 
 ## Which checks to run
 
 | Change | While working | Before the PR |
 | --- | --- | --- |
-| Docs only | Open every changed link and run every changed command | `git diff --check`. CI skips the platform matrix for docs. |
+| Docs | Check every changed link and anchor. Check changed commands as described in [Commands in docs](#commands-in-docs). | `git diff --check`. CI skips the platform matrix when nothing else changed. |
 | Desktop Rust | Focused tests below | `pwsh -NoProfile -File scripts/check.ps1 -Local` |
 | Desktop GUI | Focused tests and the affected [hands-on](#hands-on-checks) rows | The same, plus what you saw in the window |
 | Detector, gain, playback or export | Focused tests | The same, plus a [listening check](#listening-check) |
@@ -14,6 +14,12 @@ Pick checks by what the change can break. This page owns that choice, the synthe
 | Plugin | The plugin's own tests, with its `Cargo.toml` as `--manifest-path` | Desktop checks do not build plugins. Say which plugin build and host you ran. |
 
 `check.ps1 -Local` runs the script fixtures, formatting, strict Clippy and all tests that are not ignored. GitHub runs the same checks without `-Local` on Windows, Linux and both Mac architectures.
+
+### Commands in docs
+
+Documenting a command does not authorize running it. Run a changed command only when it is read-only, or when it writes only to disposable files you created for the check.
+
+Never run a command as a docs check if it deletes or overwrites other work, changes Git history or remote branches, merges, tags, pushes, dispatches a workflow, or creates or publishes a release. Compare its names, options and paths with the script, workflow or official reference, and report it as not run. Placeholders such as `VERSION` do not make it safe to try.
 
 ### Focused tests
 
