@@ -54,7 +54,7 @@ if ($result.tasks[1].reason -ne 'source-changed') { throw 'Restart ignored untra
 $plan.workspaces.desktop.commit=(& git -C $repository rev-parse HEAD).Trim()
 
 function Select-Scenario([string]$RunId, [string]$Operation, [switch]$Artifact) {
-    Remove-Item -Path (Join-Path $repository '.git/cleanslate-claims/*.json') -ErrorAction SilentlyContinue
+    foreach ($id in 2,4) { Remove-Item -LiteralPath (Join-Path $repository ".git/cleanslate-claims/offline-supervised-editor--000$id.json") -ErrorAction SilentlyContinue }
     "# Fixture 2`nStatus: open`nReadiness: ready-for-agent`nBlocked by: none`n" | Set-Content -LiteralPath (Join-Path $tracker '2-fixture.md')
     "# Fixture 4`nStatus: open`nReadiness: ready-for-agent`nBlocked by: none`n" | Set-Content -LiteralPath (Join-Path $tracker '4-fixture.md')
     $script:queue.tasks=@(@{id=2;ticket='2-fixture.md';lane='desktop';blocked_by=@()},@{id=4;ticket='4-fixture.md';lane='desktop';blocked_by=@()})

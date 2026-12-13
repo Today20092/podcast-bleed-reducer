@@ -6,6 +6,7 @@ $ticketScript = Join-Path $PSScriptRoot 'ticket.ps1'
 $worktreeScript = Join-Path $PSScriptRoot 'worktrees.ps1'
 $shell = (Get-Process -Id $PID).Path
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('cleanslate-coordination-' + [Guid]::NewGuid().ToString('N'))
+$owned = $temporary # The only directory this run may delete; never reassigned from Git output.
 $main = Join-Path $temporary 'main'
 $tracker = '.scratch/offline-supervised-editor/issues'
 $claims = Join-Path $main '.git/cleanslate-claims'
@@ -179,6 +180,24 @@ try {
     Assert-Throws { & $worktreeScript cleanup -Path $finished -Apply -RepositoryRoot $finished } 'current worktree'
     Assert-Throws { & $worktreeScript cleanup -Apply -RepositoryRoot $main } 'needs -Path'
     Assert-Throws { & $worktreeScript cleanup -Path $temporary -Apply -RepositoryRoot $main } 'Not a registered worktree'
+
+    # A merge or bisect can leave a clean, merged worktree, so its marker must be the only reason to keep it.
+    $merging = New-Worktree 'merging' 'work/finished'; Invoke-Git $merging merge -q --no-ff --no-commit -s ours work/lost | Out-Null
+    $bisecting = New-Worktree 'bisecting' 'work/finished'; Invoke-Git $bisecting bisect start | Out-Null
+    foreach ($path in $merging, $bisecting) {
+        Assert-Throws { & $worktreeScript cleanup -Path $path -Apply -RepositoryRoot $main } ': Git operation in progress$'
+        Assert (Test-Path -LiteralPath $path) 'Cleanup removed a worktree with an unfinished Git operation'
+    }
+
+    # A separate process holds the real coordinator lock, as an overnight run does.
+    $evidence = Join-Path $owned 'coordinator'
+    $process = Start-Process $shell -ArgumentList @('-NoProfile', '-File', "`"$PSScriptRoot/fixtures/overnight-command.ps1`"", '-Operation', 'hold-coordinator', '-EvidenceDirectory', "`"$evidence`"") -PassThru
+    try {
+        while (-not (Test-Path "$evidence/ready.txt")) { Assert (-not $process.HasExited) 'Coordinator fixture failed; is an overnight run active?'; Start-Sleep -Milliseconds 20 }
+        Assert-Throws { & $worktreeScript cleanup -Path $finished -Apply -RepositoryRoot $main } 'overnight run is active'
+        Assert (Test-Path -LiteralPath $finished) 'Cleanup removed a worktree during an overnight run'
+    } finally { if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() } }
+
     $count = @(& $worktreeScript status -RepositoryRoot $main).Count
     Assert ((& $worktreeScript cleanup -Path $finished -RepositoryRoot $main).State -eq 'finished' -and (Test-Path $finished)) 'Dry run removed or kept the wrong worktree'
     Assert ((& $worktreeScript cleanup -Path $finished -Apply -RepositoryRoot $main).State -eq 'removed' -and -not (Test-Path $finished)) 'Finished worktree was not removed'
@@ -186,5 +205,5 @@ try {
     Assert (@(& $worktreeScript status -RepositoryRoot $main).Count -eq $count - 1) 'Cleanup changed another worktree'
     'Ticket and worktree coordination checks passed.'
 } finally {
-    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
+    if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }
 }

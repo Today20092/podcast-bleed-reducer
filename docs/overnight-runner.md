@@ -145,8 +145,10 @@ The suite covers dry-run order/dependencies/ownership, branch/commit mismatch,
 stale claims, verified restart, tracked/untracked edits, failed-test stop/resume,
 timeout retry, maximum retry count, last-good backups, forbidden Cargo
 policy/override paths and competing coordinator exclusion. Evidence and
-failure receipts remain in the printed temporary directory. No real product is
-built or ticket claimed by these fixtures.
+failure receipts remain in the printed temporary directory. Tickets cite these
+directories, so delete only the exact path your own run printed, never a
+`cleanslate-runner-*` pattern. No real product is built or ticket claimed by
+these fixtures.
 
 `scripts/test-runner-source-identity.ps1` is the focused source-review regression:
 fixed temporary fixtures change tracked source, untracked source, branch or HEAD
