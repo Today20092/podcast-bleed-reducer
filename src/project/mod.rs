@@ -1,6 +1,7 @@
 //! The durable session aggregate: sources, human decisions and current-result identity.
 mod constraints;
 mod persistence;
+mod recovery;
 mod references;
 
 pub use constraints::{
@@ -13,9 +14,10 @@ use crate::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
 use crate::{AutomixParameters, SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimeRange};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
@@ -82,29 +84,37 @@ pub enum ResultState {
     Stale { identity: String },
 }
 
+const UNDO_LIMIT: usize = 100;
+
 /// Undo and redo snapshots of one kind of decision. Runtime only: projects never save it.
+/// Entries are shared, so a rollback or worker copy of the Project never copies their contents.
 #[derive(Clone, Debug)]
 struct UndoStack<T> {
-    undo: Vec<T>,
-    redo: Vec<T>,
+    undo: VecDeque<Arc<T>>,
+    redo: VecDeque<Arc<T>>,
 }
 impl<T> Default for UndoStack<T> {
     fn default() -> Self {
         Self {
-            undo: vec![],
-            redo: vec![],
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
         }
     }
 }
-impl<T> UndoStack<T> {
+impl<T: Clone> UndoStack<T> {
     /// Remember the value a new edit replaces; redo is no longer reachable.
     fn record(&mut self, previous: T) {
-        self.undo.push(previous);
+        if self.undo.len() == UNDO_LIMIT {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(Arc::new(previous));
         self.redo.clear();
     }
     /// The value an undo (or redo) would restore, so callers can refuse a stale one.
     fn next(&self, redo: bool) -> Option<&T> {
-        if redo { &self.redo } else { &self.undo }.last()
+        if redo { &self.redo } else { &self.undo }
+            .back()
+            .map(Arc::as_ref)
     }
     /// Take the value to restore and keep `current` reachable in the other direction.
     fn step(&mut self, redo: bool, current: T) -> Option<T> {
@@ -113,9 +123,9 @@ impl<T> UndoStack<T> {
         } else {
             (&mut self.undo, &mut self.redo)
         };
-        let restored = from.pop()?;
-        to.push(current);
-        Some(restored)
+        let restored = from.pop_back()?;
+        to.push_back(Arc::new(current));
+        Some(Arc::unwrap_or_clone(restored))
     }
 }
 
@@ -127,6 +137,9 @@ pub struct Project {
     path: PathBuf,
     #[serde(skip)]
     deferred_save: bool,
+    /// Present in the window's Project: edits reach the recovery file without blocking.
+    #[serde(skip)]
+    recovery: Option<Arc<recovery::RecoveryWriter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     named_destination: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +196,11 @@ fn invalid(message: impl Into<String>) -> io::Error {
 fn io_error(error: crate::RenderBlocker) -> io::Error {
     invalid(error.to_string())
 }
+fn all_current(current: &[(TrackId, &str)], bindings: &[SourceBinding]) -> bool {
+    bindings
+        .iter()
+        .all(|b| current.contains(&(b.track, b.fingerprint.as_str())))
+}
 fn valid_hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -214,6 +232,7 @@ impl Project {
             recovery_path: Some(path.clone()),
             path,
             deferred_save,
+            recovery: None,
             named_destination: None,
             named_snapshot: None,
             unsaved_changes: true,
@@ -257,7 +276,7 @@ impl Project {
         next.rebuild_runtime()?;
         next.unsaved_changes =
             next.named_snapshot.is_none() || Some(next.content_identity()?) != next.named_snapshot;
-        next.save()?;
+        next.save_validated()?;
         *self = next;
         Ok(())
     }
@@ -284,6 +303,16 @@ impl Project {
                 && !self.pending_rebind.contains(&s.track_id)
                 && s.stamp_is_current()
         })
+    }
+    /// Tracks `binding_current` would accept now, reading each source's stamp once.
+    fn current_tracks(&self) -> Vec<(TrackId, &str)> {
+        self.sources
+            .iter()
+            .filter(|s| {
+                s.available && !self.pending_rebind.contains(&s.track_id) && s.stamp_is_current()
+            })
+            .map(|s| (s.track_id, s.fingerprint.as_str()))
+            .collect()
     }
     fn validate_bindings(&self, bindings: &[SourceBinding], range: TimeRange) -> io::Result<()> {
         TimeRange::new(range.start, range.end).map_err(io_error)?;
@@ -380,7 +409,7 @@ impl Project {
         }
         self.parameters.validate().map_err(io_error)?;
         self.validate_references()?;
-        self.validate_constraints()?;
+        self.validate_constraints(&self.manual_edits, &self.bound_protections)?;
         if let Some(recipe) = &self.analysis_recipe
             && (recipe.decoder.is_empty()
                 || recipe.resampler.is_empty()
@@ -403,10 +432,11 @@ impl Project {
 
     fn rebuild_runtime(&mut self) -> io::Result<()> {
         self.runtime_order = self.sources.iter().map(|s| s.track_id).collect();
-        self.protections = self
+        let current = self.current_tracks();
+        let protections = self
             .bound_protections
             .iter()
-            .filter(|p| p.sources.iter().all(|b| self.binding_current(b)))
+            .filter(|p| all_current(&current, &p.sources))
             .flat_map(|p| {
                 let tracks: Vec<_> = if p.track.is_none() && p.sources.len() == self.sources.len() {
                     vec![None]
@@ -433,7 +463,7 @@ impl Project {
         if ready {
             for label in &self.references {
                 if label.sources.len() != self.sources.len()
-                    || !label.sources.iter().all(|b| self.binding_current(b))
+                    || !all_current(&current, &label.sources)
                 {
                     continue;
                 }
@@ -463,6 +493,7 @@ impl Project {
                 }
             }
         }
+        self.protections = protections;
         self.ownership = OwnershipSettings {
             enabled: self.ownership_enabled,
             examples,
@@ -663,7 +694,7 @@ impl Project {
             .iter()
             .map(|b| b.track)
             .eq(self.sources.iter().map(|s| s.track_id))
-            && self.render_sources.iter().all(|b| self.binding_current(b))
+            && all_current(&self.current_tracks(), &self.render_sources)
     }
 
     /// Strong validation at source loading, Analyze and final delivery boundaries;
@@ -750,12 +781,7 @@ impl Project {
         })
     }
     pub(crate) fn validate_interactive_sources(&self) -> io::Result<()> {
-        if self.sources.iter().any(|s| {
-            !self.binding_current(&SourceBinding {
-                track: s.track_id,
-                fingerprint: s.fingerprint.clone(),
-            })
-        }) {
+        if self.current_tracks().len() != self.sources.len() {
             return Err(invalid(
                 "Sources changed; relink and review before applying envelopes.",
             ));
@@ -1042,6 +1068,8 @@ impl SourceIdentity {
     }
 
     fn stamp_is_current(&self) -> bool {
+        #[cfg(test)]
+        tests::STAMP_CHECKS.with(|count| count.set(count.get() + 1));
         self.loaded_stamp.as_ref().is_some_and(|stamp| {
             SourceStamp::read_source(&self.audio_source()).is_ok_and(|current| current == *stamp)
         })
@@ -1090,7 +1118,149 @@ fn invalid_json(error: serde_json::Error) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::UndoStack;
+    use super::*;
+
+    thread_local! {
+        pub(super) static STAMP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn project(root: &Path) -> Project {
+        let sources = ["a.wav", "b.wav"].map(|name| {
+            let path = root.join(name);
+            let format = bwavfile::WaveFmt::new_pcm_mono(48_000, 16);
+            let mut frames = bwavfile::WaveWriter::create(&path, format)
+                .unwrap()
+                .audio_frame_writer()
+                .unwrap();
+            frames.write_frames(&[0.0_f32; 96_000]).unwrap();
+            frames.end().unwrap();
+            path
+        });
+        Project::create(root.join("session.cleanslate"), sources.to_vec()).unwrap()
+    }
+
+    fn edits(project: &Project, gain: f32, count: u64) -> Vec<ManualGainEdit> {
+        (0..count)
+            .map(|index| ManualGainEdit {
+                id: index + 1,
+                source: project.bindings()[0].clone(),
+                points: vec![
+                    EnvelopePoint {
+                        time: index * 100,
+                        gain,
+                    },
+                    EnvelopePoint {
+                        time: index * 100 + 50,
+                        gain: 0.1,
+                    },
+                ],
+                interpolation: ManualInterpolation::Linear,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn content_identity_keeps_the_digest_saved_by_earlier_versions() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let mut project = project(&root);
+        project
+            .replace_manual_gain_edits(edits(&project, 0.3, 3))
+            .unwrap();
+        project
+            .add_reference_label(
+                TimeRange::new(0, TICKS_PER_SECOND).unwrap(),
+                vec![project.sources[0].speaker_id],
+                &[],
+            )
+            .unwrap();
+        project
+            .set_review_state("Überprüfung \"1\"", ReviewState::Reviewed)
+            .unwrap();
+        project.save_as(&root.join("named.cleanslate")).unwrap();
+        let mut value = serde_json::to_value(&project).unwrap();
+        for key in ["named_destination", "recovery_path", "named_snapshot"] {
+            assert!(value.as_object_mut().unwrap().remove(key).is_some());
+        }
+        let before = crate::storage::sha256_hex(serde_json::to_vec(&value).unwrap());
+        assert_eq!(project.content_identity().unwrap(), before);
+        assert!(
+            !Project::open(root.join("named.cleanslate"))
+                .unwrap()
+                .has_unsaved_changes()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rebuilding_reads_each_source_stamp_once_however_many_records_are_bound() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let mut project = project(&root);
+        for start in 0..8 {
+            let start = start * TICKS_PER_SECOND / 8;
+            project
+                .protect_range(start, start + TICKS_PER_SECOND / 8)
+                .unwrap();
+            project
+                .add_reference_label(
+                    TimeRange::new(start, start + TICKS_PER_SECOND / 2).unwrap(),
+                    vec![],
+                    &[],
+                )
+                .unwrap();
+        }
+        STAMP_CHECKS.with(|count| count.set(0));
+        project.rebuild_runtime().unwrap();
+        assert_eq!(STAMP_CHECKS.with(std::cell::Cell::get), 2);
+        assert_eq!(project.protections.len(), 8);
+        assert!(!project.ownership.examples.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undo_is_capped_and_shared_with_copies_of_the_project() {
+        let mut history = UndoStack::default();
+        for value in 0..UNDO_LIMIT + 20 {
+            history.record(value);
+        }
+        let copy = history.clone();
+        assert!(Arc::ptr_eq(&history.undo[0], &copy.undo[0]));
+        for expected in (20..UNDO_LIMIT + 20).rev() {
+            assert_eq!(history.step(false, 0), Some(expected));
+        }
+        assert_eq!(history.step(false, 0), None);
+        assert_eq!(history.redo.len(), UNDO_LIMIT);
+    }
+
+    #[test]
+    fn background_edits_reach_the_recovery_file_on_flush_and_reject_invalid_ones() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let mut project = project(&root);
+        project.save_in_background();
+        for step in 0..20 {
+            let mut parameters = project.parameters();
+            parameters.attenuation_db = -10.0 - step as f32;
+            project.set_parameters(parameters).unwrap();
+        }
+        let mut broken = edits(&project, 0.5, 1);
+        broken[0].points.truncate(1);
+        assert!(project.replace_manual_gain_edits(broken).is_err());
+        assert!(project.manual_gain_edits().is_empty());
+        project.flush_recovery().unwrap();
+        let saved = Project::open(project.path()).unwrap();
+        assert_eq!(saved.parameters().attenuation_db, -29.0);
+
+        // Save As waits for queued recovery work, then saves the same state by name.
+        let mut parameters = project.parameters();
+        parameters.open_ms = 75.0;
+        project.set_parameters(parameters).unwrap();
+        let named = root.join("named.cleanslate");
+        project.save_as(&named).unwrap();
+        assert!(!project.recovery_needs_attention());
+        for path in [named.as_path(), project.path()] {
+            assert_eq!(Project::open(path).unwrap().parameters().open_ms, 75.0);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn undo_stack_restores_both_ways_and_a_new_edit_drops_redo() {

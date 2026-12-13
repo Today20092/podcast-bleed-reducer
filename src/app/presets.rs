@@ -10,8 +10,37 @@ pub(super) struct PresetDialog {
     error: Option<String>,
     path: Option<PathBuf>,
     writable: bool,
+    saving: Option<PresetSave>,
 }
+
+/// A running save, with the collection and selection to show once it is on disk.
+struct PresetSave {
+    worker: std::thread::JoinHandle<std::io::Result<()>>,
+    collection: Presets,
+    selected: String,
+}
+
 impl PresetDialog {
+    pub(super) fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+    pub(super) fn collect_save(&mut self, wait: bool) {
+        let Some(save) = self
+            .saving
+            .take_if(|save| wait || save.worker.is_finished())
+        else {
+            return;
+        };
+        match save.worker.join() {
+            Ok(Ok(())) => {
+                self.collection = save.collection;
+                self.selected = save.selected;
+                self.error = None;
+            }
+            Ok(Err(error)) => self.error = Some(error.to_string()),
+            Err(_) => self.error = Some("The preset save stopped.".into()),
+        }
+    }
     pub(super) fn select(&mut self, selected: &str) {
         if self.collection.get(selected).is_some() {
             self.selected = selected.into();
@@ -50,6 +79,7 @@ impl CleanSlateApp {
                 error,
                 path,
                 writable,
+                saving: None,
             });
             return Task::none();
         }
@@ -61,62 +91,83 @@ impl CleanSlateApp {
             return Task::none();
         };
         if command == ApplyPreset {
+            let Some(project) = self.project.as_mut() else {
+                dialog.error = Some("Open a project first.".into());
+                return Task::none();
+            };
             let result = dialog
                 .collection
                 .get(&dialog.selected)
                 .ok_or_else(|| "Choose a preset.".into())
-                .and_then(|sound| {
-                    self.project
-                        .as_mut()
-                        .ok_or_else(|| "Open a project first.".to_string())?
-                        .apply_sound(sound)
-                        .map_err(|e| e.to_string())
-                });
+                .and_then(|sound| project.apply_sound(sound).map_err(|e| e.to_string()));
             match result {
                 Ok(true) => {
-                    let project = self.project.as_ref().unwrap();
                     self.preview_parameters = project.parameters();
                     self.analysis.update_parameters(project);
                     self.export.invalidate();
                 }
                 Ok(false) => {}
-                Err(error) => self.preset_dialog.as_mut().unwrap().error = Some(error),
+                Err(error) => dialog.error = Some(error),
             }
             return Task::none();
         }
+        self.change_preset(command, false)
+    }
+
+    /// Store, rename or delete a custom preset, after asking before one is replaced or removed.
+    pub(super) fn change_preset(&mut self, command: Command, confirmed: bool) -> Task<Message> {
+        use Command::*;
+        if !self.preset_available(command) {
+            return Task::none();
+        }
+        let Some(dialog) = self.preset_dialog.as_mut() else {
+            return Task::none();
+        };
         let replaces = matches!(command, UpdatePreset | DeletePreset)
             || (matches!(command, SavePreset | RenamePreset)
                 && dialog.collection.contains_name(&dialog.name));
-        if replaces
-            && !confirm_preset(
-                "Replace or remove the stored custom preset? Current project values remain unchanged.",
-            )
-        {
-            return Task::none();
+        if replaces && !confirmed {
+            return self.open_dialog(move |window| {
+                let choice = rfd::AsyncMessageDialog::new()
+                    .set_parent(window)
+                    .set_title("Confirm preset change")
+                    .set_description("Replace or remove the stored custom preset? Current project values remain unchanged.")
+                    .set_buttons(rfd::MessageButtons::OkCancel)
+                    .show();
+                async move {
+                    (choice.await == rfd::MessageDialogResult::Ok)
+                        .then_some(DialogAnswer::Preset(command))
+                }
+            });
         }
-        let mut next = dialog.collection.clone();
+        let mut collection = dialog.collection.clone();
         let sound = crate::SoundSettings::from(self.preview_parameters);
         let result = match command {
-            SavePreset => next.store(&dialog.name, sound, replaces),
-            UpdatePreset => next.store(&dialog.selected, sound, true),
-            RenamePreset => next.rename(&dialog.selected, &dialog.name, replaces),
-            DeletePreset => next.delete(&dialog.selected).map(|()| "Default".into()),
+            SavePreset => collection.store(&dialog.name, sound, replaces),
+            UpdatePreset => collection.store(&dialog.selected, sound, true),
+            RenamePreset => collection.rename(&dialog.selected, &dialog.name, replaces),
+            DeletePreset => collection
+                .delete(&dialog.selected)
+                .map(|()| "Default".into()),
             _ => return Task::none(),
         }
         .and_then(|selected| {
             let path = dialog
                 .path
-                .as_ref()
+                .clone()
                 .ok_or_else(|| std::io::Error::other("No valid settings directory."))?;
-            next.save(path)?;
-            Ok(selected)
+            let stored = collection.clone();
+            let worker = crate::worker_lifetime::spawn("cleanslate-preferences", move || {
+                stored.save(&path)
+            })?;
+            Ok(PresetSave {
+                worker,
+                collection,
+                selected,
+            })
         });
         match result {
-            Ok(selected) => {
-                dialog.collection = next;
-                dialog.selected = selected;
-                dialog.error = None;
-            }
+            Ok(save) => dialog.saving = Some(save),
             Err(error) => dialog.error = Some(error.to_string()),
         }
         Task::none()
@@ -126,6 +177,9 @@ impl CleanSlateApp {
         let Some(dialog) = &self.preset_dialog else {
             return false;
         };
+        if dialog.is_saving() {
+            return false;
+        }
         match command {
             Command::ClosePresets => true,
             Command::ApplyPreset => {
@@ -142,7 +196,9 @@ impl CleanSlateApp {
     }
 
     pub(super) fn preset_view(&self) -> Element<'_, Message> {
-        let dialog = self.preset_dialog.as_ref().unwrap();
+        let Some(dialog) = &self.preset_dialog else {
+            return iced::widget::space().into();
+        };
         let current = crate::SoundSettings::from(self.preview_parameters);
         let modified = dialog
             .collection
@@ -181,13 +237,4 @@ impl CleanSlateApp {
             .style(editor_panel)
             .into()
     }
-}
-
-fn confirm_preset(description: &str) -> bool {
-    rfd::MessageDialog::new()
-        .set_title("Confirm preset change")
-        .set_description(description)
-        .set_buttons(rfd::MessageButtons::OkCancel)
-        .show()
-        == rfd::MessageDialogResult::Ok
 }

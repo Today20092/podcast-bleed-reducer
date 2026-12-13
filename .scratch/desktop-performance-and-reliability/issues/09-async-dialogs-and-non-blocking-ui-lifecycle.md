@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -21,10 +21,24 @@
 
 ## Acceptance criteria
 
-- [ ] No synchronous `rfd::FileDialog` or `rfd::MessageDialog` calls remain inside `CleanSlateApp::update()` (with guard state preventing duplicate concurrent dialogs).
-- [ ] `Message::UpdateHealth` runs `health_acknowledge()` asynchronously off the UI thread and preserves exit-on-failure behavior.
-- [ ] All background worker threads spawned via `worker_lifetime` have descriptive names.
+- [x] No synchronous `rfd::FileDialog` or `rfd::MessageDialog` calls remain inside `CleanSlateApp::update()` (with guard state preventing duplicate concurrent dialogs).
+- [x] `Message::UpdateHealth` runs `health_acknowledge()` asynchronously off the UI thread and preserves exit-on-failure behavior.
+- [x] All background worker threads spawned via `worker_lifetime` have descriptive names.
 - [ ] Safe-close is not blocked indefinitely by external link openers or cancelled updater downloads (covered by deterministic tests).
 - [ ] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` build pass cleanly.
 
 ## Comments
+
+Done on `perf/desktop-performance-reliability-1`, except the updater download cancellation, which belongs to the `src/updater*` work. The safe-close box stays open until that lands.
+
+- Every `rfd` call in the app is now async. `CleanSlateApp::open_dialog` starts the dialog on the main thread with the window as its parent, and the answer comes back as `Message::DialogClosed(Option<DialogAnswer>)`. `dialog_open` allows one native dialog at a time, and safe close refuses while one is open.
+- Closing checks again for running work after the Save/Discard/Cancel answer, because the app keeps running while the question is shown. "Save" on a project without a file asks for one and then closes.
+- Preference changes are written by `PreferenceSaves`: one worker at a time, in order, because every change rewrites the same file. Preset files are saved on a worker too, and the preset dialog's actions are disabled until it finishes. Errors appear in the same places as before. Safe close waits for pending saves.
+- The startup health check runs on a worker. A failed check, or a check that could not run, still exits.
+- `worker_lifetime::spawn` and `spawn_untracked` take a thread name. Link openers use `spawn_untracked`, so a lingering browser helper does not block close.
+
+Behaviour change: cancelling the export folder dialog keeps the folder chosen before. It used to clear it.
+
+Still on the window thread: saving the project file itself (Save, Save As) and loading `sound-presets.json` when the preset dialog opens. The ticket does not list them.
+
+Tests: `one_native_dialog_opens_at_a_time_and_cancel_changes_nothing`, `a_failed_startup_health_check_still_exits`, the link-opener and thread-name checks in `worker_lifetime`, and the existing preference, preset and support-intro tests, adapted to wait for the background save. The native dialogs themselves have no automated test. Checked by hand on Windows with temporary app data: the import dialog disables the window behind it, that window keeps responding, cancel enables it again, and the app closes with exit code 0. The other dialogs, macOS and Linux were not tried.

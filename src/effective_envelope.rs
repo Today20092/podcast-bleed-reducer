@@ -270,6 +270,16 @@ impl GainEnvelope {
             .map_or(1.0, |point| point.gain_at(sample))
     }
 
+    /// Whether both are the same prepared curve, without walking it. Tracks an edit leaves
+    /// alone keep their curve; one rebuilt with equal values counts as different.
+    pub fn shares_curve(&self, other: &Self) -> bool {
+        match (&self.effective, &other.effective) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.source_grid() == other.source_grid(),
+            (None, None) => self == other,
+            _ => false,
+        }
+    }
+
     /// Number of source frames; valid in-source sample indices are `0..sample_count`.
     pub fn sample_count(&self) -> usize {
         self.sample_count
@@ -1201,10 +1211,41 @@ impl EffectiveTrackEnvelope {
 pub struct EffectiveEnvelopes {
     pub cache_key: String,
     pub analysis_current: bool,
-    pub envelopes: Vec<crate::GainEnvelope>,
+    pub envelopes: Arc<[crate::GainEnvelope]>,
     pub automatic: Vec<Arc<AutomaticEnvelope>>,
     /// Tracks whose complete effective preparation was retained from the preceding result.
     pub reused_tracks: usize,
+}
+impl EffectiveEnvelopes {
+    /// Preview an uncommitted gain edit of one track; every other curve is shared unchanged.
+    /// The result is never export-current, and the commit rebuilds it with full validation.
+    pub(crate) fn with_track_draft(
+        &self,
+        index: usize,
+        source: &crate::SourceIdentity,
+        constraints: &crate::GainConstraints,
+    ) -> Result<Arc<Self>, RenderBlocker> {
+        let (Some(automatic), true) = (self.automatic.get(index), index < self.envelopes.len())
+        else {
+            return Err(RenderBlocker("Track is unavailable.".into()));
+        };
+        let track = EffectiveTrackEnvelope::prepare(
+            automatic.clone(),
+            source.track_id,
+            source.metadata.grid,
+            constraints,
+            None,
+        )?;
+        let mut envelopes = self.envelopes.to_vec();
+        envelopes[index] = crate::GainEnvelope::from_effective(source.metadata.grid, track)?;
+        Ok(Arc::new(Self {
+            cache_key: String::new(),
+            analysis_current: false,
+            envelopes: envelopes.into(),
+            automatic: self.automatic.clone(),
+            reused_tracks: self.envelopes.len() - 1,
+        }))
+    }
 }
 #[derive(Clone, Default)]
 pub struct EffectiveEnvelopeCache {
@@ -1368,7 +1409,7 @@ impl EffectiveEnvelopeCache {
         let result = Arc::new(EffectiveEnvelopes {
             cache_key: key,
             analysis_current,
-            envelopes,
+            envelopes: envelopes.into(),
             automatic,
             reused_tracks,
         });

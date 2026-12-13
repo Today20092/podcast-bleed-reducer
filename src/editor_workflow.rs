@@ -12,7 +12,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalysisPreview {
     pub stems: Vec<std::path::PathBuf>,
-    pub envelopes: Vec<crate::GainEnvelope>,
+    pub envelopes: Arc<[crate::GainEnvelope]>,
     pub protections: Vec<crate::Protection>,
     pub parameters: crate::AutomixParameters,
 }
@@ -49,7 +49,7 @@ pub fn editor_audition_envelopes(
     project: &Project,
     preview: Option<&crate::AnalysisPreview>,
     mode: crate::AuditionMode,
-) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
+) -> Result<Arc<[crate::GainEnvelope]>, RenderBlocker> {
     if let Some(preview) = preview {
         if preview.stems != project.source_paths()
             || preview.envelopes.len() != project.sources.len()
@@ -73,7 +73,7 @@ pub fn editor_audition_envelopes(
             "Analyze before Processed or Removed playback.".into(),
         ));
     }
-    original_envelopes(project)
+    original_envelopes(project).map(Into::into)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,7 +169,7 @@ impl EditorAnalysisWorker {
                 crate::ANALYSIS_SAMPLE_RATE,
                 Some(cancel),
                 &mut |rate, frames| {
-                    let seconds = frames / u64::from(rate);
+                    let seconds = frames / u64::from(rate.max(1));
                     if seconds > counted {
                         let added = seconds - counted;
                         counted = seconds;
@@ -298,7 +298,12 @@ impl EditorAnalysisWorker {
 }
 
 pub fn project_fade_settings(project: &Project) -> Result<crate::GainFadeSettings, RenderBlocker> {
-    let parameters = project.parameters();
+    fade_settings(project.parameters())
+}
+
+pub(crate) fn fade_settings(
+    parameters: crate::AutomixParameters,
+) -> Result<crate::GainFadeSettings, RenderBlocker> {
     let duration = |ms: f32| -> Result<u64, RenderBlocker> {
         if !ms.is_finite() || !(0.0..=60000.0).contains(&ms) {
             return Err(RenderBlocker(

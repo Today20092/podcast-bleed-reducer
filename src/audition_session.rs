@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -158,7 +159,7 @@ impl AuditionSession {
     fn play(
         &mut self,
         prepared: PreparedAudio,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: Arc<[GainEnvelope]>,
         range: TimeRange,
     ) -> Result<(), RenderBlocker> {
         let looped = self.reference.is_some();
@@ -250,7 +251,7 @@ impl AuditionSession {
         }
     }
 
-    pub(crate) fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    pub(crate) fn replace_envelopes(&self, envelopes: Arc<[GainEnvelope]>) {
         if let Some(active) = &self.active {
             active.replace_envelopes(envelopes);
         }

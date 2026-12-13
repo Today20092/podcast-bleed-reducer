@@ -31,3 +31,20 @@
 - [ ] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+### GUI, timeline, presets, import and project part
+
+Done on `perf/desktop-performance-reliability-1`. The vad, acoustics, legacy, delivery, `main.rs`, updater and `WaveformCache` items are separate work, so the status stays open.
+
+- `app.rs` and `app/presets.rs`: the listed `unwrap()`, `expect()` and index uses are guarded (`InsertGainPoint`, reference menu, `SaveTrackName`, export settings, speaker shortcuts, preset apply and view). A ninth speaker appears in the reference menu without a shortcut instead of causing a panic.
+- `timeline.rs`: `zoom_at` and `pan_by_pixels` ignore non-finite input. Every scroll limit goes through `last_start()`, which never drops below zero.
+- `sound.rs`: renaming a preset by case alone works for non-ASCII names, and its `unwrap()` calls are gone.
+- `gain_editor.rs`: `hit_gain_point` also searches points up to 9 px outside the view.
+- `import.rs`: an empty source list is an error. `editor_workflow.rs`: a zero sample rate no longer divides by zero.
+- `status_line` (`app.rs`) and `ignore_poison` (`editor_benchmark.rs`) document why those locks tolerate poisoning.
+
+Done earlier in ticket 07: `GainPointDrag::move_to` and the `project/constraints.rs` guards.
+
+Not changed: there is no `failed_labels` list any more; `reference_readiness` decides once per label, so a multi-speaker label cannot appear twice. The tutorial no longer exists. `u64 as usize` casts stay in my files, because every supported target is 64-bit and the cast loses nothing there.
+
+Tests: `non_finite_input_and_an_oversized_view_leave_a_usable_viewport`, the `Übung` to `übung` case in the preset test, `an_empty_selection_is_an_error_instead_of_a_panic`, `a_gain_point_just_outside_the_view_can_still_be_grabbed`.

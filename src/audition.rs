@@ -49,7 +49,7 @@ pub struct PreparedAudio {
 impl PreparedAudio {
     pub fn transport(
         &self,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -66,7 +66,7 @@ impl PreparedAudio {
     }
     pub fn playback(
         &self,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         start: TimePosition,
@@ -341,7 +341,7 @@ impl AuditionPreparation {
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, result) = mpsc::channel();
         let launch_error = sender.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
+        if let Err(error) = crate::worker_lifetime::spawn("cleanslate-audition", move || {
             // A cancelled warm request may still return its validated PCM to the cache.
             // Generation checks prevent that result from starting playback.
             let prepared = (|| {
@@ -454,10 +454,10 @@ struct Controls {
     envelope_count: AtomicUsize,
     /// Single-slot mailboxes: a newer value replaces one the device has not taken.
     transport: ArrayQueue<Transport>,
-    envelopes: ArrayQueue<Vec<GainEnvelope>>,
+    envelopes: ArrayQueue<Arc<[GainEnvelope]>>,
     ready: ArrayQueue<PlaybackBlock>,
     used: ArrayQueue<PlaybackBlock>,
-    used_envelopes: ArrayQueue<Vec<GainEnvelope>>,
+    used_envelopes: ArrayQueue<Arc<[GainEnvelope]>>,
     cancelled: AtomicBool,
     worker_stopped: AtomicBool,
     worker: OnceLock<std::thread::Thread>,
@@ -484,7 +484,7 @@ impl Controls {
         mode: AuditionMode,
         monitor: f32,
         position: usize,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
     ) -> Result<Self, RenderBlocker> {
         let controls = Self {
             position: AtomicUsize::new(position),
@@ -592,7 +592,8 @@ impl Controls {
     fn loop_start(&self) -> Option<usize> {
         Some(self.loop_start.load(Ordering::Relaxed)).filter(|start| *start != NONE)
     }
-    fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    fn replace_envelopes(&self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
+        let envelopes = envelopes.into();
         self.envelope_count
             .store(envelopes.len(), Ordering::Relaxed);
         // A snapshot the device never took is freed here.
@@ -702,7 +703,7 @@ struct AuditionSource {
     mode: AuditionMode,
     solo: u64,
     monitor: f32,
-    envelopes: Vec<GainEnvelope>,
+    envelopes: Arc<[GainEnvelope]>,
     /// One per prepared track.
     cursors: Vec<GainCursor>,
     /// Samples already mixed under the current settings, the first being frame `mixed_start`.
@@ -768,7 +769,7 @@ impl AuditionPlayback {
     pub fn set_monitor(&self, gain: f32) -> Result<(), RenderBlocker> {
         self.source.controls.set_monitor(gain)
     }
-    pub fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    pub fn replace_envelopes(&self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
         self.source.controls.replace_envelopes(envelopes);
     }
     pub fn error(&self) -> Option<&RenderBlocker> {
@@ -795,7 +796,7 @@ impl AuditionSource {
         controls.target_end.store(end, Ordering::Release);
         let tracks = prepared.stems.len();
         let worker_controls = Arc::clone(&controls);
-        let worker = crate::worker_lifetime::spawn_untracked(move || {
+        let worker = crate::worker_lifetime::spawn_untracked("cleanslate-playback", move || {
             /// Tells the device if the worker ever ends, even by a panic.
             struct Stopped<'a>(&'a Controls);
             impl Drop for Stopped<'_> {
@@ -1087,7 +1088,7 @@ impl LiveAudition {
     pub(crate) fn start_on_output(
         output: &mut Option<Rc<AuditionOutput>>,
         prepared: PreparedAudio,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -1160,7 +1161,7 @@ impl LiveAudition {
     pub(crate) fn restart(
         &self,
         prepared: &PreparedAudio,
-        envelopes: Vec<GainEnvelope>,
+        envelopes: impl Into<Arc<[GainEnvelope]>>,
         mode: AuditionMode,
         monitor: f32,
         range: TimeRange,
@@ -1206,7 +1207,8 @@ impl LiveAudition {
     pub(crate) fn set_solo(&self, solo: u64) {
         self.controls.set_solo(solo);
     }
-    pub(crate) fn replace_envelopes(&self, envelopes: Vec<GainEnvelope>) {
+    pub(crate) fn replace_envelopes(&self, envelopes: impl Into<Arc<[GainEnvelope]>>) {
+        let envelopes = envelopes.into();
         // Added recordings join on the next start; the active stream keeps its source snapshot.
         if self.controls.envelope_count.load(Ordering::Relaxed) == envelopes.len() {
             self.controls.replace_envelopes(envelopes);

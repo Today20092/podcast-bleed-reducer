@@ -1,5 +1,7 @@
 //! Manual gain edits and protections, and the drafts that change them.
-use super::{Project, RenderState, SourceBinding, SourceIdentity, TrackId, invalid, io_error};
+use super::{
+    Project, RenderState, SourceBinding, SourceIdentity, TrackId, all_current, invalid, io_error,
+};
 use crate::{RenderBlocker, TimePosition, TimeRange};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, io};
@@ -108,13 +110,18 @@ impl GainPointDrag {
         let lower = if self.point == 0 {
             0
         } else {
-            points[self.point - 1].time + 1
+            points[self.point - 1].time.saturating_add(1)
         };
         let upper = if self.point + 1 == points.len() {
             self.duration
         } else {
-            points[self.point + 1].time - 1
+            points[self.point + 1].time.saturating_sub(1)
         };
+        if lower > upper {
+            return Err(RenderBlocker(
+                "There is no room between the neighboring points.".into(),
+            ));
+        }
         points[self.point] = EnvelopePoint {
             time: time.clamp(lower, upper),
             gain,
@@ -123,6 +130,9 @@ impl GainPointDrag {
     }
     pub fn draft(&self) -> &GainEditDraft {
         &self.draft
+    }
+    pub(crate) fn track(&self) -> TrackId {
+        self.draft.constraints.manual_edits[self.edit].source.track
     }
     pub fn finish(self) -> GainEditDraft {
         self.draft
@@ -230,23 +240,21 @@ impl Project {
     }
 
     pub fn validate_gain_constraints(&self, constraints: &GainConstraints) -> io::Result<()> {
+        let current = self.current_tracks();
         if constraints
             .manual_edits
             .iter()
-            .any(|e| !self.binding_current(&e.source))
+            .any(|e| !all_current(&current, std::slice::from_ref(&e.source)))
             || constraints
                 .protections
                 .iter()
-                .any(|p| p.sources.iter().any(|b| !self.binding_current(b)))
+                .any(|p| !all_current(&current, &p.sources))
         {
             return Err(invalid(
                 "Gain constraints require current, reviewed source bindings.",
             ));
         }
-        let mut next = self.clone();
-        next.manual_edits = constraints.manual_edits.clone();
-        next.bound_protections = constraints.protections.clone();
-        next.validate_contract()
+        self.validate_constraints(&constraints.manual_edits, &constraints.protections)
     }
 
     pub fn commit_gain_edit(&mut self, draft: GainEditDraft) -> io::Result<()> {
@@ -385,8 +393,21 @@ impl Project {
         )
     }
 
-    pub(super) fn validate_constraints(&self) -> io::Result<()> {
-        for protection in &self.bound_protections {
+    /// Check a draft that is still being dragged. `GainPointDrag::begin` checked its sources and
+    /// base, and the commit checks them again.
+    pub(crate) fn validate_dragged_gain(&self, draft: &GainEditDraft) -> io::Result<()> {
+        self.validate_constraints(
+            &draft.constraints.manual_edits,
+            &draft.constraints.protections,
+        )
+    }
+
+    pub(super) fn validate_constraints(
+        &self,
+        manual_edits: &[ManualGainEdit],
+        protections: &[BoundProtection],
+    ) -> io::Result<()> {
+        for protection in protections {
             self.validate_bindings(&protection.sources, protection.range)?;
             if protection
                 .track
@@ -396,12 +417,15 @@ impl Project {
             }
         }
         let mut edits = HashSet::new();
-        for edit in &self.manual_edits {
-            if edit.id == 0 || !edits.insert(edit.id) || edit.points.len() < 2 {
+        let mut ranges: Vec<(TrackId, TimeRange)> = vec![];
+        for edit in manual_edits {
+            let [first, .., last] = edit.points.as_slice() else {
+                return Err(invalid("Manual edit IDs/points are invalid."));
+            };
+            if edit.id == 0 || !edits.insert(edit.id) {
                 return Err(invalid("Manual edit IDs/points are invalid."));
             }
-            let range = TimeRange::new(edit.points[0].time, edit.points.last().unwrap().time)
-                .map_err(io_error)?;
+            let range = TimeRange::new(first.time, last.time).map_err(io_error)?;
             self.validate_bindings(std::slice::from_ref(&edit.source), range)?;
             if edit
                 .points
@@ -413,7 +437,7 @@ impl Project {
                     "Manual envelope points must be ordered, finite and attenuation-only.",
                 ));
             }
-            for protection in &self.bound_protections {
+            for protection in protections {
                 if protection.track.is_none_or(|t| t == edit.source.track)
                     && protection
                         .sources
@@ -427,18 +451,16 @@ impl Project {
                     ));
                 }
             }
+            ranges.push((edit.source.track, range));
         }
-        for (index, edit) in self.manual_edits.iter().enumerate() {
-            for other in &self.manual_edits[index + 1..] {
-                if edit.source.track == other.source.track
-                    && edit.points[0].time < other.points.last().unwrap().time
-                    && other.points[0].time < edit.points.last().unwrap().time
-                {
-                    return Err(invalid(
-                        "Overlapping manual edits require explicit replacement.",
-                    ));
-                }
-            }
+        ranges.sort_unstable_by_key(|(track, range)| (*track, range.start));
+        if ranges
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[1].1.start < pair[0].1.end)
+        {
+            return Err(invalid(
+                "Overlapping manual edits require explicit replacement.",
+            ));
         }
         Ok(())
     }

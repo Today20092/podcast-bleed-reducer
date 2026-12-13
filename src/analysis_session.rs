@@ -4,9 +4,9 @@
 //! finished result may still be installed. The window reads the display fields and
 //! asks for transitions; it never decides which result is current.
 use crate::{
-    AnalysisPreview, EditorAnalysisIdentity, EditorAnalysisResult, EditorAnalysisWorker,
-    EffectiveEnvelopeCache, EffectiveEnvelopes, GainEditDraft, GainEnvelope, Project, SourceStamp,
-    SupervisedRenderSnapshot,
+    AnalysisPreview, AutomixParameters, EditorAnalysisIdentity, EditorAnalysisResult,
+    EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope, GainPointDrag,
+    Project, SourceStamp, SupervisedRenderSnapshot,
 };
 use std::{
     sync::{
@@ -18,7 +18,7 @@ use std::{
 };
 
 /// Sound edits arrive continuously while a control is dragged.
-const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
+pub(crate) const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
 
 pub(crate) type AnalysisTimings = [(&'static str, f64); 6];
 
@@ -85,6 +85,8 @@ pub(crate) struct AnalysisSession {
     pub(crate) error: Option<String>,
     /// Sources or examples changed since the installed analysis.
     pub(crate) stale: bool,
+    /// Sound shown while a dial is dragged, before the Project stores it.
+    draft: Option<AutomixParameters>,
     running: Option<AnalysisRun>,
     due: Option<Instant>,
     requested: bool,
@@ -104,12 +106,17 @@ impl AnalysisSession {
         self.running.is_some() || self.due.is_some()
     }
 
+    /// The next thing to happen is the end of an edit burst.
+    pub(crate) fn awaits_debounce(&self) -> bool {
+        self.running.is_none() && self.due.is_some()
+    }
+
     /// Changes whenever the accepted source set does.
     pub(crate) fn source_generation(&self) -> u64 {
         self.source_generation
     }
 
-    pub(crate) fn envelopes(&self) -> Option<Vec<GainEnvelope>> {
+    pub(crate) fn envelopes(&self) -> Option<Arc<[GainEnvelope]>> {
         self.effective.as_ref().map(|e| e.envelopes.clone())
     }
 
@@ -120,6 +127,7 @@ impl AnalysisSession {
                 || matches!(project.result(), crate::ResultState::Stale { .. })
         });
         self.requested = false;
+        self.draft = None;
         self.clear_results();
         self.cache = EffectiveEnvelopeCache::default();
         self.source_generation += 1;
@@ -177,12 +185,20 @@ impl AnalysisSession {
 
     /// Bring the preview up to date now, where an analysis exists or was requested.
     pub(crate) fn refresh(&mut self, project: &Project) -> Option<AnalysisUpdate> {
+        self.draft = None;
         self.queue(project, Duration::ZERO);
         self.launch(project)
     }
 
     /// Rebuild the preview once the current burst of sound edits settles.
     pub(crate) fn update_parameters(&mut self, project: &Project) {
+        self.draft = None;
+        self.queue(project, EDIT_DEBOUNCE);
+    }
+
+    /// Show sound that is still being dragged; the Project keeps its stored parameters.
+    pub(crate) fn preview_parameters(&mut self, project: &Project, parameters: AutomixParameters) {
+        self.draft = Some(parameters);
         self.queue(project, EDIT_DEBOUNCE);
     }
 
@@ -197,12 +213,15 @@ impl AnalysisSession {
             self.generation += 1;
         }
         let due = Instant::now() + delay;
+        let first = self.due.is_none();
         self.due = Some(self.due.map_or(due, |old| old.min(due)));
         self.error = None;
         if let Some(running) = &self.running {
             // Parameter edits must not cancel initial source inference. At 70,
             // analyze has retained its facts and cancellation can preserve them.
-            if replaces || project.source_stamps().as_ref().ok() != Some(&running.sources) {
+            // Source files are read once per burst of edits; `finish` checks them again.
+            if replaces || first && project.source_stamps().as_ref().ok() != Some(&running.sources)
+            {
                 running.cancel();
             }
         }
@@ -238,7 +257,7 @@ impl AnalysisSession {
         let feedback = Arc::new(Mutex::new("Starting analysis".into()));
         let worker_feedback = feedback.clone();
         let (sender, result) = mpsc::channel();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-analysis", move || {
             let completed = worker
                 .analyze_with_feedback(
                     &source_project,
@@ -343,7 +362,8 @@ impl AnalysisSession {
         let Some(analysis) = &self.result else {
             return false;
         };
-        let result = crate::project_fade_settings(project).and_then(|settings| {
+        let parameters = self.draft.unwrap_or(project.parameters());
+        let result = crate::editor_workflow::fade_settings(parameters).and_then(|settings| {
             self.cache
                 .update(project, &analysis.temporal, settings, None)
         });
@@ -361,15 +381,23 @@ impl AnalysisSession {
         }
     }
 
-    /// Show an uncommitted gain edit. Returns whether the envelopes changed.
-    pub(crate) fn preview_gain_edit(&mut self, project: &Project, draft: &GainEditDraft) -> bool {
-        let Some(analysis) = &self.result else {
+    /// Show an uncommitted gain drag. Returns whether the envelopes changed.
+    pub(crate) fn preview_gain_drag(&mut self, project: &Project, drag: &GainPointDrag) -> bool {
+        let (Some(analysis), Some(shown)) = (&self.result, &self.effective) else {
             return false;
         };
-        let result = crate::project_fade_settings(project).and_then(|settings| {
-            self.cache
-                .preview_edit(project, &analysis.temporal, settings, draft, None)
-        });
+        let Some((index, source)) = project
+            .sources
+            .iter()
+            .enumerate()
+            .find(|(_, source)| source.track_id == drag.track())
+        else {
+            return false;
+        };
+        let result = project
+            .validate_dragged_gain(drag.draft())
+            .map_err(crate::RenderBlocker::from)
+            .and_then(|()| shown.with_track_draft(index, source, &drag.draft().constraints));
         match result {
             Ok(effective) => {
                 if let Some(preview) = &mut self.preview {
@@ -385,6 +413,18 @@ impl AnalysisSession {
                 false
             }
         }
+    }
+
+    /// Whether the installed analysis and envelopes describe the project's current sources.
+    pub(crate) fn can_render(&self, project: &Project) -> bool {
+        !self.stale
+            && self
+                .result
+                .as_ref()
+                .zip(self.effective.as_ref())
+                .is_some_and(|(analysis, effective)| {
+                    SupervisedRenderSnapshot::capture(project, analysis, effective).is_ok()
+                })
     }
 
     /// Capture the analysis for a Final render, or say what must be finished first.
@@ -529,6 +569,56 @@ mod tests {
 
         session.sources_added();
         assert!(session.stale && session.preview.is_none() && session.envelopes().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dragging_gain_rebuilds_only_its_track_until_the_commit() {
+        let (root, mut project, _audio) = fixture::session();
+        let mut session = AnalysisSession::default();
+        session.request_analysis(&project);
+        settle(&mut session, &mut project);
+        let track = project.sources[0].track_id;
+        let range = TimeRange::new(TICKS_PER_SECOND, 2 * TICKS_PER_SECOND).unwrap();
+        let edit = project
+            .region_gain_edit(track, range, crate::GainRegionAction::Attenuate(0.5))
+            .unwrap();
+        project.commit_gain_edit(edit).unwrap();
+        assert!(session.rebuild(&project));
+        let installed = session.effective.clone().unwrap();
+        let saved = std::fs::read(project.path()).unwrap();
+
+        let mut drag = GainPointDrag::begin(&project, track, 1, 0).unwrap();
+        for step in 1..=50 {
+            drag.move_to(TICKS_PER_SECOND + step, 0.5 - step as f32 / 100.0)
+                .unwrap();
+            assert!(session.preview_gain_drag(&project, &drag));
+        }
+        let shown = session.effective.clone().unwrap();
+        assert_ne!(shown.envelopes[0], installed.envelopes[0]);
+        for (before, after) in installed
+            .envelopes
+            .iter()
+            .zip(shown.envelopes.iter())
+            .skip(1)
+        {
+            assert!(Arc::ptr_eq(
+                before.effective.as_ref().unwrap(),
+                after.effective.as_ref().unwrap()
+            ));
+        }
+        assert!(session.current_snapshot(&project, false).is_err());
+        assert_eq!(std::fs::read(project.path()).unwrap(), saved);
+
+        project.commit_gain_edit(drag.finish()).unwrap();
+        assert!(session.rebuild(&project));
+        assert_eq!(
+            session.effective.as_ref().unwrap().envelopes,
+            shown.envelopes
+        );
+        assert!(session.is_current(&project));
+        assert!(project.undo_gain_edit().unwrap());
+        assert_eq!(project.manual_gain_edits()[0].points[0].gain, 0.5);
         std::fs::remove_dir_all(root).unwrap();
     }
 
