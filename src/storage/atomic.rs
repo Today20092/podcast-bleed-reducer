@@ -29,7 +29,16 @@ pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&staging, path)
+        fs::rename(&staging, path)?;
+        // Best effort: the file is already published, and some filesystems refuse this sync.
+        #[cfg(unix)]
+        let _ = fs::File::open(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })
+        .and_then(|directory| directory.sync_all());
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(staging);
@@ -103,7 +112,8 @@ impl AtomicOutput {
     }
 
     pub(crate) fn commit(mut self) -> Result<(), RenderBlocker> {
-        if self.destination.exists() {
+        let replaced = self.destination.exists();
+        if replaced {
             // remove_dir is atomic and refuses a nonempty directory, including a
             // destination filled by another attempt after its initial check.
             fs::remove_dir(&self.destination).map_err(|e| {
@@ -114,8 +124,13 @@ impl AtomicOutput {
                 )
             })?;
         }
-        fs::rename(&self.staging, &self.destination)
-            .map_err(|e| context("publish completed output", &self.destination, e))?;
+        if let Err(error) = fs::rename(&self.staging, &self.destination) {
+            if replaced {
+                // Only an empty folder was removed, so this restores it.
+                let _ = fs::create_dir(&self.destination);
+            }
+            return Err(context("publish completed output", &self.destination, error).into());
+        }
         self.committed = true;
         Ok(())
     }
@@ -132,6 +147,36 @@ impl Drop for AtomicOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_publish_keeps_the_existing_destination() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let destination = root.join("delivery");
+        fs::create_dir(&destination).unwrap();
+        let output = AtomicOutput::new(&destination).unwrap();
+        fs::remove_dir(&output.staging).unwrap();
+        let error = output.commit().unwrap_err().to_string();
+        assert!(error.contains("publish completed output"), "{error}");
+        assert!(destination.is_dir());
+
+        fs::write(destination.join("accepted.wav"), b"keep").unwrap();
+        let output = AtomicOutput::new(&destination).unwrap();
+        assert!(output.commit().is_err());
+        assert_eq!(fs::read(destination.join("accepted.wav")).unwrap(), b"keep");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_save_removes_its_temporary_file() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let occupied = root.join("journal.json");
+        fs::create_dir(&occupied).unwrap();
+        fs::write(occupied.join("keep"), b"keep").unwrap();
+        assert!(atomic_save(&occupied, b"{}").is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert!(occupied.join("keep").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn disk_full_during_final_flush_never_publishes_or_replaces_previous_output() {

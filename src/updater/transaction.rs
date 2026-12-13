@@ -58,17 +58,8 @@ fn fresh(parent: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let temporary = path.with_extension(format!("{}.tmp", nonce()?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    fs::rename(&temporary, path).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    crate::storage::atomic_save(path, &bytes).map_err(|e| e.to_string())
 }
 fn save(tx: &Path, j: &mut Journal, state: State) -> Result<()> {
     j.state = state;
@@ -236,6 +227,12 @@ pub fn storage_check(_: &Path, _: u64) -> Result<()> {
 }
 
 pub fn eligible() -> Result<PathBuf> {
+    let root = installation_root()?;
+    eligible_package(&root)?;
+    Ok(root)
+}
+/// The running package folder, checked without reading its files.
+fn installation_root() -> Result<PathBuf> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
         return Err("This platform uses manual download.".into());
     }
@@ -253,20 +250,24 @@ pub fn eligible() -> Result<PathBuf> {
             "Extract into a clean CleanSlate package folder to enable installation.".into(),
         );
     }
-    let m = package::validate_tree(&root, None)?;
+    storage_check(&root, 64 * 1024 * 1024)?;
+    Ok(root)
+}
+/// Hashes the whole installation, so an update calls this once.
+fn eligible_package(root: &Path) -> Result<package::PackageManifest> {
+    let m = package::validate_tree(root, None)?;
     if m.version != env!("CARGO_PKG_VERSION") {
         return Err("Running executable/package version mismatch".into());
     }
-    storage_check(&root, 64 * 1024 * 1024)?;
-    if index(&root)?.exists() {
+    if index(root)?.exists() {
         let old: PathBuf =
-            serde_json::from_slice(&fs::read(index(&root)?).map_err(|e| e.to_string())?)
+            serde_json::from_slice(&fs::read(index(root)?).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         if read(&old)?.state != State::RolledBack {
             return Err("An earlier update is staged, needs recovery, or retains a previous package. Resolve it or acknowledge cleanup before another download.".into());
         }
     }
-    Ok(root)
+    Ok(m)
 }
 
 pub fn stage(
@@ -274,9 +275,9 @@ pub fn stage(
     cancel: &AtomicBool,
     progress: &mut impl FnMut(String),
 ) -> Result<Prepared> {
-    let root = eligible()?;
+    let root = installation_root()?;
     let _staging = staging_lock(&root)?;
-    eligible()?;
+    let installed = eligible_package(&root)?;
     let archive_name = format!("CleanSlate-{}-windows-x64.zip", offer.version);
     let metadata_name = format!("{archive_name}.update.json");
     let mut metadata = Vec::new();
@@ -309,8 +310,7 @@ pub fn stage(
     if offer.asset(&archive_name)?.size != d.bytes {
         return Err("Archive/API size mismatch".into());
     }
-    let old_manifest = package::validate_tree(&root, None)?;
-    let old_size: u64 = old_manifest.files.iter().map(|f| f.bytes).sum();
+    let old_size: u64 = installed.files.iter().map(|f| f.bytes).sum();
     storage_check(
         &root,
         d.bytes + d.expanded_bytes + old_size + 64 * 1024 * 1024,
@@ -340,7 +340,7 @@ pub fn stage(
         progress("Verifying and extracting complete package…".into());
         let extracted = package::extract(&tx.join("package.zip"), &tx.join("extract"), &d, cancel)?;
         fs::rename(extracted, tx.join("candidate")).map_err(|e| e.to_string())?;
-        prepare(&root, &tx, &d, cancel)
+        prepare(&root, &installed, &tx, &d, cancel)
     })();
     if result.is_err() {
         // This directory was created exclusively by this invocation; no live tree moved yet.
@@ -348,10 +348,15 @@ pub fn stage(
     }
     result
 }
-fn prepare(root: &Path, tx: &Path, d: &Descriptor, cancel: &AtomicBool) -> Result<Prepared> {
-    let old = package::validate_tree(root, None)?;
+fn prepare(
+    root: &Path,
+    installed: &package::PackageManifest,
+    tx: &Path,
+    d: &Descriptor,
+    cancel: &AtomicBool,
+) -> Result<Prepared> {
     fs::create_dir(tx.join("helper")).map_err(|e| e.to_string())?;
-    for file in old
+    for file in installed
         .files
         .iter()
         .map(|f| f.path.as_str())
@@ -364,7 +369,8 @@ fn prepare(root: &Path, tx: &Path, d: &Descriptor, cancel: &AtomicBool) -> Resul
         fs::copy(root.join(file), target).map_err(|e| e.to_string())?;
     }
     let old_hash = package::hash_file(&root.join("package-manifest.json"))?;
-    package::validate_tree(&tx.join("helper"), Some(&old_hash))?;
+    // Also refuses an installation that changed after `installed` was validated.
+    let old = package::validate_tree(&tx.join("helper"), Some(&old_hash))?;
     let mut j = Journal {
         schema: 1,
         nonce: tx
@@ -396,19 +402,16 @@ fn prepare(root: &Path, tx: &Path, d: &Descriptor, cancel: &AtomicBool) -> Resul
 }
 
 fn rename(from: &Path, to: &Path) -> Result<()> {
-    let mut last = None;
-    for _ in 0..20 {
-        match fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(e) => last = Some(e),
+    for _ in 0..19 {
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!(
-        "Cannot move {} to {}: {}. Check permissions, free space and antivirus/file locks; run the retained recovery helper.",
+    fs::rename(from, to).map_err(|e| format!(
+        "Cannot move {} to {}: {e}. Check permissions, free space and antivirus/file locks; run the retained recovery helper.",
         from.display(),
         to.display(),
-        last.unwrap()
     ))
 }
 fn matching(root: &Path, hash: &str) -> bool {
@@ -595,50 +598,58 @@ pub fn health_acknowledge() -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
+/// Canonical paths ignore casing, `\\?\` prefixes and drive aliases; an unreadable path never matches.
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
 #[cfg(windows)]
 fn wait_parent(pid: u32, root: &Path, ready: &mut impl FnMut() -> Result<()>) -> Result<()> {
-    use windows_sys::Win32::{
-        Foundation::CloseHandle,
-        System::Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            QueryFullProcessImageNameW, WaitForSingleObject,
-        },
+    use std::os::windows::{
+        ffi::OsStringExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        QueryFullProcessImageNameW, WaitForSingleObject,
     };
     // std::process cannot open an existing PID; a Win32 handle pins the verified parent
     // before readiness is acknowledged so PID reuse cannot change which process is awaited.
-    // SAFETY: OpenProcess returns an owned handle or null, which is rejected. Its access
-    // rights permit image queries and waiting. The initialized UTF-16 buffer and length
-    // stay live for the synchronous query; its input length is the capacity, and only a
-    // successful returned length (excluding the NUL) is used to read the buffer. No handle
-    // escapes, and it remains open until the wait ends. Exactly one CloseHandle follows
-    // every success or Result-error path after acquisition; a failed open needs no close.
-    unsafe {
-        let handle = OpenProcess(
+    // SAFETY: OpenProcess takes no pointers and returns a new handle or null.
+    let handle = unsafe {
+        OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
             0,
             pid,
-        );
-        if handle.is_null() {
-            return Err("Cannot acquire the actual parent process handle".into());
-        }
-        let result = (|| {
-            let mut buffer = [0u16; 32768];
-            let mut len = buffer.len() as u32;
-            if QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len) == 0
-                || Path::new(&String::from_utf16_lossy(&buffer[..len as usize]))
-                    != root.join("CleanSlate.exe")
-            {
-                return Err("Update parent identity mismatch".into());
-            }
-            ready()?;
-            if WaitForSingleObject(handle, 120_000) != 0 {
-                return Err("Parent did not exit; installation retained".into());
-            }
-            Ok(())
-        })();
-        CloseHandle(handle);
-        result
+        )
+    };
+    if handle.is_null() {
+        return Err("Cannot acquire the actual parent process handle".into());
     }
+    // SAFETY: the non-null handle was just opened here and nothing else owns or closes it.
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut buffer = [0u16; 32768];
+    let mut len = buffer.len() as u32;
+    // SAFETY: the owned handle has query access. The initialized UTF-16 buffer and length
+    // stay live for this synchronous call, and the input length is the buffer's capacity.
+    let queried = unsafe {
+        QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut len)
+    };
+    // A successful query returns a length within the buffer, excluding the NUL.
+    if queried == 0
+        || !same_file(
+            Path::new(&std::ffi::OsString::from_wide(&buffer[..len as usize])),
+            &root.join("CleanSlate.exe"),
+        )
+    {
+        return Err("Update parent identity mismatch".into());
+    }
+    ready()?;
+    // SAFETY: the owned handle has synchronize access and stays open until the wait returns.
+    if unsafe { WaitForSingleObject(handle.as_raw_handle(), 120_000) } != 0 {
+        return Err("Parent did not exit; installation retained".into());
+    }
+    Ok(())
 }
 #[cfg(not(windows))]
 fn wait_parent(_: u32, _: &Path, _: &mut impl FnMut() -> Result<()>) -> Result<()> {
@@ -769,14 +780,21 @@ pub fn cli() -> Option<i32> {
             if offer.asset(&d.archive)?.size != d.bytes {
                 return Err("Fixture release asset mismatch".into());
             }
+            let installed = package::validate_tree(&root, None)?;
             let tx = fresh(root.parent().ok_or("No fixture parent")?)?;
-            let extracted =
-                package::extract(&archive, &tx.join("extract"), &d, &AtomicBool::new(false))?;
-            fs::rename(extracted, tx.join("candidate")).map_err(|e| e.to_string())?;
-            fs::write(tx.join("descriptor.json"), metadata).map_err(|e| e.to_string())?;
-            fs::write(tx.join("descriptor.minisig"), signature).map_err(|e| e.to_string())?;
-            let prepared = prepare(&root, &tx, &d, &AtomicBool::new(false))?;
-            launch(&prepared)
+            let prepared = (|| {
+                let extracted =
+                    package::extract(&archive, &tx.join("extract"), &d, &AtomicBool::new(false))?;
+                fs::rename(extracted, tx.join("candidate")).map_err(|e| e.to_string())?;
+                fs::write(tx.join("descriptor.json"), metadata).map_err(|e| e.to_string())?;
+                fs::write(tx.join("descriptor.minisig"), signature).map_err(|e| e.to_string())?;
+                prepare(&root, &installed, &tx, &d, &AtomicBool::new(false))
+            })();
+            if prepared.is_err() {
+                // The index is published last, so nothing refers to this directory yet.
+                let _ = fs::remove_dir_all(&tx);
+            }
+            launch(&prepared?)
         })();
         if let Err(error) = &result {
             eprintln!("{error}");
@@ -1071,10 +1089,108 @@ mod tests {
             "../../tests/fixtures/updater-descriptor.json"
         ))
         .unwrap();
-        assert!(prepare(&root, &tx, &d, &AtomicBool::new(false)).is_err());
+        let installed = package::validate_tree(&root, None).unwrap();
+        assert!(prepare(&root, &installed, &tx, &d, &AtomicBool::new(false)).is_err());
         assert!(!index(&root).unwrap().exists());
         package::validate_tree(&root, None).unwrap();
         fs::remove_dir_all(parent).unwrap();
+    }
+    #[test]
+    fn preparation_refuses_an_installation_changed_after_its_only_validation() {
+        let parent = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("cleanslate-prepare-changed-{}", nonce().unwrap()));
+        fs::create_dir(&parent).unwrap();
+        let root = parent.join("CleanSlate-1.0.0-windows-x64");
+        fixture(&root, "1.0.0");
+        let installed = package::validate_tree(&root, None).unwrap();
+        let d: Descriptor = serde_json::from_slice(include_bytes!(
+            "../../tests/fixtures/updater-descriptor.json"
+        ))
+        .unwrap();
+        let library = root.join("vcruntime140.dll");
+        let original = fs::read(&library).unwrap();
+        fs::write(&library, b"changed during the download").unwrap();
+        let tx = fresh(&parent).unwrap();
+        let error = prepare(&root, &installed, &tx, &d, &AtomicBool::new(false)).unwrap_err();
+        assert!(error.contains("vcruntime140.dll"), "{error}");
+        assert!(!index(&root).unwrap().exists());
+
+        fs::write(&library, original).unwrap();
+        let tx = fresh(&parent).unwrap();
+        prepare(&root, &installed, &tx, &d, &AtomicBool::new(false)).unwrap();
+        assert!(index(&root).unwrap().exists());
+        assert_eq!(read(&tx).unwrap().old_version, "1.0.0");
+        fs::remove_dir_all(parent).unwrap();
+    }
+    #[test]
+    fn failed_journal_write_leaves_no_temporary_file() {
+        let dir = fresh(&std::env::temp_dir()).unwrap();
+        let path = dir.join("journal.json");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("keep"), b"keep").unwrap();
+        assert!(write_json(&path, &"value").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[cfg(windows)]
+    fn parent_wait_ignores_path_casing_and_closes_its_handle_on_unwind() {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let dir = fresh(&std::env::temp_dir()).unwrap();
+        let root = dir.join("CleanSlate-Parent");
+        fs::create_dir(&root).unwrap();
+        let shell = std::env::var_os("ComSpec").unwrap();
+        fs::copy(shell, root.join("CleanSlate.exe")).unwrap();
+        // The shell waits on its piped input until that input closes.
+        let mut parent = Command::new(root.join("CleanSlate.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = parent.id();
+
+        let error = wait_parent(pid, &dir, &mut || panic!("must not acknowledge")).unwrap_err();
+        assert!(error.contains("identity mismatch"), "{error}");
+        let unwound = std::panic::catch_unwind(|| {
+            wait_parent(pid, &root, &mut || panic!("injected readiness panic"))
+        });
+        assert!(unwound.is_err());
+        for alias in [
+            PathBuf::from(root.to_str().unwrap().to_lowercase()),
+            PathBuf::from(root.to_str().unwrap().to_uppercase()),
+            fs::canonicalize(&root).unwrap(),
+        ] {
+            let stop = wait_parent(pid, &alias, &mut || Err("acknowledged".into()));
+            assert_eq!(stop.unwrap_err(), "acknowledged", "{}", alias.display());
+        }
+        wait_parent(pid, &root, &mut || {
+            drop(parent.stdin.take());
+            Ok(())
+        })
+        .unwrap();
+        parent.wait().unwrap();
+        drop(parent);
+
+        // An exited process stays openable only while some handle to it is still open.
+        // The retries allow for antivirus and other observers that hold one briefly.
+        let released = (0..50).any(|_| {
+            // SAFETY: OpenProcess takes no pointers and returns a new handle or null.
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if handle.is_null() {
+                return true;
+            }
+            // SAFETY: the non-null handle was just opened here and nothing else owns it.
+            drop(unsafe { OwnedHandle::from_raw_handle(handle) });
+            std::thread::sleep(Duration::from_millis(100));
+            false
+        });
+        assert!(released, "a parent process handle leaked");
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn cleanup_preserves_unrelated_files_and_retries_an_interrupted_acknowledgment() {
