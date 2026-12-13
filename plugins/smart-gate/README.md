@@ -238,3 +238,4 @@ inspected; they do not establish native font/DPI, wake timing or performance. Re
 allocation/deadline, actual CLAP/VST3 gating, native arming/readiness, standalone
 runtime packaging and listening acceptance remain open. No installed path or old
 candidate was replaced. See the canonical tracker/report for current receipts.
+
