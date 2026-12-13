@@ -5309,6 +5309,20 @@ mod update_close_tests {
         assert!(app.update(Message::OpenProject).units() > 0);
     }
     #[test]
+    fn every_platforms_close_answer_is_understood() {
+        use rfd::MessageDialogResult::{Cancel, Custom, No, Yes};
+        for (answer, save) in [
+            (Yes, Some(true)),
+            (Custom("Save".into()), Some(true)),
+            (No, Some(false)),
+            (Custom("Discard".into()), Some(false)),
+            (Cancel, None),
+            (Custom("Cancel".into()), None),
+        ] {
+            assert_eq!(super::save_before_close(&answer), save);
+        }
+    }
+    #[test]
     fn a_failed_startup_health_check_still_exits() {
         let mut app = CleanSlateApp::default();
         assert_eq!(app.update(Message::UpdateHealthChecked(Ok(()))).units(), 0);
@@ -6057,6 +6071,18 @@ fn application_input_event(
         iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
             Some(Message::SoundModifiers(modifiers))
         }
+        _ => None,
+    }
+}
+
+/// Whether to save before closing; `None` keeps the session open.
+/// The plain Windows dialog shows and reports Yes and No instead of the custom labels.
+fn save_before_close(choice: &rfd::MessageDialogResult) -> Option<bool> {
+    match choice {
+        rfd::MessageDialogResult::Yes => Some(true),
+        rfd::MessageDialogResult::No => Some(false),
+        rfd::MessageDialogResult::Custom(label) if label == "Save" => Some(true),
+        rfd::MessageDialogResult::Custom(label) if label == "Discard" => Some(false),
         _ => None,
     }
 }
@@ -7579,15 +7605,10 @@ impl CleanSlateApp {
         if self.project.is_some() {
             return self.open_dialog(move |window| {
                 let choice = rfd::AsyncMessageDialog::new().set_parent(window).set_title("Close CleanSlate")
-                    .set_description("Save the editable project before closing? Discard closes without another save. Previously saved work is retained. Cancel keeps this session open.")
+                    .set_description("Save the editable project before closing? Work you already saved is kept either way. Cancel keeps this session open.")
                     .set_buttons(rfd::MessageButtons::YesNoCancelCustom("Save".into(), "Discard".into(), "Cancel".into())).show();
                 async move {
-                    let save = match choice.await {
-                        rfd::MessageDialogResult::Custom(label) if label == "Save" => true,
-                        rfd::MessageDialogResult::Custom(label) if label == "Discard" => false,
-                        _ => return None,
-                    };
-                    Some(DialogAnswer::Close { save, restart })
+                    save_before_close(&choice.await).map(|save| DialogAnswer::Close { save, restart })
                 }
             });
         }
