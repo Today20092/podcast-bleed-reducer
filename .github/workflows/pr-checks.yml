@@ -11,20 +11,26 @@ permissions:
   contents: read
   pull-requests: read
 
+# Each push to main gets its own group: a queued run replaced by a newer push
+# would drop its commits from that push's path filter.
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  group: pr-checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' }}
+      # Only an explicit 'false' skips a job; a missing filter result runs it.
+      code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code != 'false' }}
+      smart_gate: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.smart_gate != 'false' }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # Docs-only PRs skip the four-platform build.
+      # Docs-only PRs skip the four-platform build. The Smart Gate build runs only
+      # for what it compiles: the two Rust crates, the JUCE shell, the embedded
+      # model, the compiler pin and this workflow. 'every' needs one brace pattern.
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -35,6 +41,9 @@ jobs:
               - '!**/*.md'
               - '!docs/**'
               - '!.scratch/**'
+            smart_gate:
+              - '{plugins/{smart-gate,gate-detector,juce-gate}/**,assets/silero_vad.onnx,rust-toolchain.toml,.github/workflows/pr-checks.yml}'
+              - '!**/*.md'
 
   check:
     needs: changes
@@ -78,10 +87,61 @@ jobs:
       - name: Check and test
         run: ./scripts/check.ps1
 
+  # Build check only: the packaging workflow owns bundles and releases.
+  smart-gate:
+    needs: changes
+    if: needs.changes.outputs.smart_gate == 'true'
+    name: Build Smart Gate VST3
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler installation failed' }
+          rustup override set 1.99.0
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler selection failed' }
+      - name: Build the speech-gate library
+        run: cargo build --release --manifest-path plugins/smart-gate/Cargo.toml --locked
+      - name: Build the VST3
+        run: |
+          cmake -S plugins/juce-gate -B plugins/juce-gate/ci-build -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+          cmake --build plugins/juce-gate/ci-build --config Release --target CleanSlateSmartGate_VST3
+          if ($LASTEXITCODE -ne 0) { throw 'VST3 build failed' }
+      # JUCE finds the Rust functions by name at run time, so neither build catches a mismatch.
+      - name: Check the Rust and JUCE boundary
+        run: |
+          $vst3 = 'plugins/juce-gate/ci-build/CleanSlateSmartGate_artefacts/Release/VST3/CleanSlate Smart Gate.vst3/Contents/x86_64-win/CleanSlate Smart Gate.vst3'
+          if (-not (Test-Path -LiteralPath $vst3)) { throw 'VST3 binary is missing' }
+          $source = Get-Content -LiteralPath plugins/juce-gate/Source/PluginProcessor.cpp -Raw
+          $names = @([regex]::Matches($source, 'getFunction\("(\w+)"\)') | ForEach-Object { $_.Groups[1].Value })
+          if ($names.Count -eq 0) { throw 'No Rust functions found in the JUCE source' }
+          $library = [Runtime.InteropServices.NativeLibrary]::Load((Resolve-Path plugins/smart-gate/target/release/cleanslate_smart_gate.dll).Path)
+          foreach ($name in $names) { [void][Runtime.InteropServices.NativeLibrary]::GetExport($library, $name) }
+          Write-Output "Rust library exports: $($names -join ', ')"
+
+  # The only required check. A job may be skipped only when the filter said so.
   ci-ok:
     if: always()
-    needs: [changes, check]
+    needs: [changes, check, smart-gate]
     runs-on: ubuntu-latest
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Require every needed job
+        shell: pwsh
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          $needs = $env:NEEDS | ConvertFrom-Json
+          if ($needs.changes.result -ne 'success') { throw "changes: $($needs.changes.result)" }
+          foreach ($job in @(@('check', 'code'), @('smart-gate', 'smart_gate'))) {
+            $result = $needs.($job[0]).result
+            $expected = if ($needs.changes.outputs.($job[1]) -eq 'false') { 'skipped' } else { 'success' }
+            if ($result -ne $expected) { throw "$($job[0]): expected $expected, got $result" }
+          }

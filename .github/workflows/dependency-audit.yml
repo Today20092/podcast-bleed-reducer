@@ -1,0 +1,34 @@
+name: Dependency audit
+
+# Checks every lockfile against RustSec, which lists advisories that Dependabot
+# alerts can miss. Scheduled, not a PR check: a new advisory must not block
+# unrelated work.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Audit ${{ matrix.manifest }}
+    strategy:
+      fail-fast: false
+      matrix:
+        manifest:
+          - Cargo.toml
+          - plugins/smart-gate/Cargo.toml
+          - plugins/gate-detector/Cargo.toml
+          - plugins/fl-probe/Cargo.toml
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: ${{ matrix.manifest }}
+          command: check advisories

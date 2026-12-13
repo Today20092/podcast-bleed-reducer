@@ -18,6 +18,40 @@ if (-not $check.Contains('$cargoArguments = @(''--locked'')')) { throw 'Hosted c
 if (-not $check.Contains('resource-guard.ps1') -or -not $check.Contains('if ($LASTEXITCODE -ne 0)')) { throw 'The shared Cargo check must guard local work and propagate hosted failure' }
 Write-Output 'Native PR workflow regression checks: pass'
 
+# The Smart Gate check must build what the packaging workflow ships, from inputs that exist.
+$packaging = Get-Content -LiteralPath "$root/.github/workflows/smart-gate-vst3.yml" -Raw
+foreach ($command in @('cargo build --release --manifest-path plugins/smart-gate/Cargo.toml', 'cmake -S plugins/juce-gate -B plugins/juce-gate/ci-build -A x64', 'cmake --build plugins/juce-gate/ci-build --config Release --target CleanSlateSmartGate_VST3')) {
+    if (-not $pr.Contains($command) -or -not $packaging.Contains($command)) { throw "Smart Gate check and packaging must share: $command" }
+}
+$inputs = [regex]::Match($pr, "- '\{plugins/\{(?<plugins>[^}]+)\}/\*\*,(?<files>[^}]+)\}'")
+if (-not $inputs.Success) { throw 'Smart Gate path filter missing' }
+foreach ($path in @($inputs.Groups['plugins'].Value -split ',' | ForEach-Object { "plugins/$_" }) + ($inputs.Groups['files'].Value -split ',')) {
+    if (-not (Test-Path -LiteralPath "$root/$path")) { throw "Smart Gate path filter names a missing input: $path" }
+}
+
+# Run the actual required-check step against each job outcome.
+$gateMatch = [regex]::Match($pr, '(?s)- name: Require every needed job\n.*?\n\s+run: \|\n(?<code>.*)\z')
+if (-not $gateMatch.Success) { throw 'Required-check step missing' }
+$gateStep = [scriptblock]::Create($gateMatch.Groups['code'].Value)
+function Test-RequiredCheck([bool]$Pass, [string]$Changes, [string]$Code, [string]$Check, [string]$Plugin, [string]$SmartGate) {
+    $previousNeeds = $env:NEEDS
+    $caught = ''
+    try {
+        $env:NEEDS = @{ changes = @{ result = $Changes; outputs = @{ code = $Code; smart_gate = $Plugin } }; check = @{ result = $Check }; 'smart-gate' = @{ result = $SmartGate } } | ConvertTo-Json -Depth 4
+        & $gateStep
+    } catch { $caught = $_.Exception.Message } finally { $env:NEEDS = $previousNeeds }
+    if ($Pass -eq [bool]$caught) { throw "ci-ok is wrong for check=$Check ($Code), smart-gate=$SmartGate ($Plugin): '$caught'" }
+}
+Test-RequiredCheck $true success true success true success
+Test-RequiredCheck $true success true success false skipped
+Test-RequiredCheck $true success false skipped false skipped
+foreach ($result in @('failure', 'cancelled', 'skipped')) {
+    Test-RequiredCheck $false success true $result false skipped
+    Test-RequiredCheck $false success true success true $result
+    Test-RequiredCheck $false $result '' skipped '' skipped
+}
+Write-Output 'Smart Gate build and required-check fixtures: pass'
+
 $downloads = Get-Content -LiteralPath "$root/.github/workflows/release-downloads.yml" -Raw
 foreach ($required in @('pull-requests: write', 'actions: write', 'gh pr create', 'gh workflow run pr-checks.yml', 'HEAD:refs/heads/$branch')) {
     if (-not $downloads.Contains($required)) { throw "Missing protected-branch download automation: $required" }
