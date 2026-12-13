@@ -37,7 +37,10 @@ impl Project {
         }
         for source in &mut project.sources {
             source.loaded_stamp = SourceStamp::read_source(&source.audio_source()).ok();
-            source.available = source.matches_disk();
+        }
+        let fingerprints = crate::AudioSource::fingerprints(&project.audio_sources(), None);
+        for (source, fingerprint) in project.sources.iter_mut().zip(&fingerprints) {
+            source.available = source.matches_disk(fingerprint);
         }
         if project.sources.iter().any(|source| !source.available) {
             project.step = WorkflowStep::Import;

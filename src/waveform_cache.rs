@@ -404,11 +404,13 @@ fn load_source_waveforms_in(
         .iter()
         .map(SourceStamp::read_source)
         .collect::<Result<Vec<_>, _>>()?;
+    let fingerprints = crate::AudioSource::fingerprints(sources, None);
     let waveforms = sources
         .iter()
+        .zip(fingerprints)
         .enumerate()
-        .map(|(index, path)| {
-            let fingerprint = path.fingerprint(None)?;
+        .map(|(index, (path, fingerprint))| {
+            let fingerprint = fingerprint?;
             let source = path.metadata(None)?;
             if source.channels != 1 {
                 return Err(RenderBlocker("Waveforms require a mono source.".into()));

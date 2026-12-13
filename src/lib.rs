@@ -98,7 +98,7 @@ pub use editor_workflow::{
 };
 pub use effective_envelope::{
     AutomaticEnvelope, BoundedGainBounds, EFFECTIVE_ENVELOPE_RECIPE, EffectiveEnvelopeCache,
-    EffectiveEnvelopes, GainEnvelope, GainFadeSettings,
+    EffectiveEnvelopes, GainCursor, GainEnvelope, GainFadeSettings,
 };
 #[cfg(feature = "desktop-ui")]
 pub use gain_editor::{GainEditorEvent, GainPointer, hit_gain_point};

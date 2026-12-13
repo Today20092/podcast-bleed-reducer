@@ -199,13 +199,7 @@ impl Project {
         path: impl Into<PathBuf>,
         inputs: Vec<crate::AudioSource>,
     ) -> io::Result<Self> {
-        let sources = inputs
-            .into_iter()
-            .enumerate()
-            .map(|(index, path)| {
-                SourceIdentity::read(path, TrackId(index as u64 + 1), SpeakerId(index as u64 + 1))
-            })
-            .collect::<io::Result<Vec<_>>>()?;
+        let sources = SourceIdentity::read_all(inputs, 1)?;
         Self::create_identities(path.into(), sources, false)
     }
 
@@ -687,29 +681,25 @@ impl Project {
                 "Review and rebind changed sources before analysis or export.",
             ));
         }
-        let mut container_hashes = BTreeMap::new();
-        for source in &self.sources {
-            if !container_hashes.contains_key(&source.path) {
-                container_hashes.insert(
-                    source.path.clone(),
-                    crate::storage::fingerprint_cancellable(&source.path, cancelled)?,
-                );
-            }
-            if !source.available
-                || source
-                    .audio_source()
-                    .fingerprint_from_container(&container_hashes[&source.path])
-                    != source.fingerprint
-                || source
-                    .audio_source()
-                    .metadata(cancelled)
-                    .map_err(io_error)?
-                    != source.metadata
-            {
-                return Err(invalid(
-                    "Source audio changed; relink and review its bound decisions.",
-                ));
-            }
+        let inputs = self.audio_sources();
+        let mut current = true;
+        for (source, fingerprint) in self
+            .sources
+            .iter()
+            .zip(crate::AudioSource::fingerprints(&inputs, cancelled))
+        {
+            current &= source.available && fingerprint? == source.fingerprint;
+        }
+        // Metadata of compressed audio needs a full decode, so tracks run together.
+        if !current
+            || crate::parallel::try_map(&inputs, |source| source.metadata(cancelled))
+                .map_err(io_error)?
+                .iter()
+                .ne(self.sources.iter().map(|source| &source.metadata))
+        {
+            return Err(invalid(
+                "Source audio changed; relink and review its bound decisions.",
+            ));
         }
         Ok(())
     }
@@ -869,15 +859,16 @@ impl Project {
             .sources
             .get(index)
             .ok_or_else(|| invalid("Unknown source track."))?;
-        let replacement = SourceIdentity::read(
-            crate::AudioSource {
-                path,
-                channel: old.channel,
-                name: old.name.clone(),
-            },
-            old.track_id,
-            old.speaker_id,
-        )?;
+        let input = crate::AudioSource {
+            path,
+            channel: old.channel,
+            name: old.name.clone(),
+        };
+        let replacement = SourceIdentity {
+            track_id: old.track_id,
+            speaker_id: old.speaker_id,
+            ..SourceIdentity::read_all(vec![input], 1)?.remove(0)
+        };
         let changed =
             replacement.fingerprint != old.fingerprint || replacement.metadata != old.metadata;
         self.transaction(|next|{
@@ -890,7 +881,8 @@ impl Project {
     }
     pub fn review_and_rebind_source(&mut self, track: TrackId) -> io::Result<()> {
         let source = self.source(track)?;
-        if !source.available || !source.matches_disk() {
+        let mut current = crate::AudioSource::fingerprints(&[source.audio_source()], None);
+        if !source.available || !source.matches_disk(&current.remove(0)) {
             return Err(invalid("Relink current audio before source review."));
         }
         let fingerprint = source.fingerprint.clone();
@@ -948,16 +940,7 @@ impl Project {
             .unwrap_or(0)
             .checked_add(1)
             .ok_or_else(|| invalid("Track ID overflow."))?;
-        let sources = inputs
-            .into_iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let id = first
-                    .checked_add(index as u64)
-                    .ok_or_else(|| invalid("Track ID overflow."))?;
-                SourceIdentity::read(path, TrackId(id), SpeakerId(id))
-            })
-            .collect::<io::Result<Vec<_>>>()?;
+        let sources = SourceIdentity::read_all(inputs, first)?;
         self.transaction(|next| {
             next.sources.extend(sources);
             next.supplied_alignment = false;
@@ -1063,33 +1046,38 @@ impl SourceIdentity {
             SourceStamp::read_source(&self.audio_source()).is_ok_and(|current| current == *stamp)
         })
     }
-    fn read(
-        source: crate::AudioSource,
-        track_id: TrackId,
-        speaker_id: SpeakerId,
-    ) -> io::Result<Self> {
-        let stamp = SourceStamp::read_source(&source).map_err(io_error)?;
-        let metadata = source.metadata(None).map_err(io_error)?;
-        let fingerprint = source.fingerprint(None)?;
-        if SourceStamp::read_source(&source).map_err(io_error)? != stamp {
-            return Err(invalid("Source changed while recording its identity."));
-        }
-        Ok(Self {
-            track_id,
-            speaker_id,
-            path: source.path,
-            channel: source.channel,
-            name: source.name,
-            fingerprint,
-            metadata,
-            available: true,
-            loaded_stamp: Some(stamp),
-        })
+    /// Reads the current identity of each file, numbering tracks and speakers from `first`.
+    fn read_all(inputs: Vec<crate::AudioSource>, first: u64) -> io::Result<Vec<Self>> {
+        let stamps = inputs
+            .iter()
+            .map(|source| SourceStamp::read_source(source).map_err(io_error))
+            .collect::<io::Result<Vec<_>>>()?;
+        let fingerprints = crate::AudioSource::fingerprints(&inputs, None);
+        inputs
+            .into_iter()
+            .zip(stamps)
+            .zip(fingerprints)
+            .enumerate()
+            .map(|(index, ((source, stamp), fingerprint))| {
+                let id = first
+                    .checked_add(index as u64)
+                    .ok_or_else(|| invalid("Track ID overflow."))?;
+                let metadata = source.metadata(None).map_err(io_error)?;
+                if SourceStamp::read_source(&source).map_err(io_error)? != stamp {
+                    return Err(invalid("Source changed while recording its identity."));
+                }
+                Ok(Self {
+                    track_id: TrackId(id),
+                    speaker_id: SpeakerId(id),
+                    ..Self::prepared(source, metadata, fingerprint?, stamp)
+                })
+            })
+            .collect()
     }
-    fn matches_disk(&self) -> bool {
-        self.audio_source()
-            .fingerprint(None)
-            .is_ok_and(|h| h == self.fingerprint)
+    fn matches_disk(&self, fingerprint: &io::Result<String>) -> bool {
+        fingerprint
+            .as_ref()
+            .is_ok_and(|fingerprint| *fingerprint == self.fingerprint)
             && self
                 .audio_source()
                 .metadata(None)

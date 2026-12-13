@@ -1026,7 +1026,7 @@ fn manual_points_win_and_shared_evaluation_survives_reload_and_new_automatic_res
             envelope.gain_at(frame)
         );
     }
-    let mut cursor = 0;
+    let mut cursor = rust_app::GainCursor::default();
     for frame in (0..153600).step_by(77).chain(100..1000) {
         assert_eq!(
             envelope.gain_at_sequential(frame, &mut cursor),

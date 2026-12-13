@@ -724,7 +724,7 @@ fn load_sources(
             .ok_or("Unknown source track")?
             .audio_source();
         source.path = path.clone();
-        crate::validate_audio_sources(&[source])
+        crate::validate_audio_sources(&[source], None)
             .map_err(|error| format!("Import blocked: {error}"))?;
         project.as_ref().is_some_and(|project| {
             project
@@ -780,7 +780,7 @@ fn load_sources(
     } else {
         waveform_result.map_err(|error| format!("Import blocked: {error}"))?;
         let _ = sender.send(SourceEvent::Stage("Validating audio"));
-        warnings = crate::validate_audio_sources(&inputs)
+        warnings = crate::validate_audio_sources(&inputs, None)
             .map_err(|error| format!("Import blocked: {error}"))?
             .warnings;
     }

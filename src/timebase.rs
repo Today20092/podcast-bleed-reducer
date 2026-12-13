@@ -62,6 +62,16 @@ fn scale(
     u64::try_from(result).map_err(|_| RenderBlocker("time conversion overflow".into()))
 }
 
+/// The first frame starting at or after `time`, without a source end.
+pub(crate) fn first_frame_at(sample_rate: u32, time: TimePosition) -> Result<u64, RenderBlocker> {
+    scale(
+        time,
+        u64::from(sample_rate),
+        TICKS_PER_SECOND,
+        Rounding::Ceil,
+    )
+}
+
 impl SourceTimebase {
     /// Validate a nonzero frame rate and a duration representable in project ticks.
     /// An empty source (`frame_count == 0`) is permitted.

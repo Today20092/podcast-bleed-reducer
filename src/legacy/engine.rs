@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     },
 };
 
@@ -75,7 +75,7 @@ mod preview_tests {
             1.0,
             "session protection omitted another track"
         );
-        let mut cursor = 0;
+        let mut cursor = crate::GainCursor::default();
         for sample in 0..300 {
             assert_eq!(
                 envelope.gain_at_sequential(sample, &mut cursor),
@@ -564,8 +564,8 @@ pub fn run_with_ownership(
 
     let output = AtomicOutput::new(&request.output_dir)?;
     (|| {
-        let mut names = Vec::new();
-        for (track, path) in request.stems.iter().enumerate() {
+        let completed = AtomicUsize::new(0);
+        let names = crate::parallel::try_map(request.stems.iter().enumerate(), |(track, path)| {
             check_cancelled(&request)?;
             let envelope = gain_envelope(
                 track,
@@ -591,98 +591,87 @@ pub fn run_with_ownership(
                 &envelope,
                 request.cancelled.as_deref(),
             )?;
-            names.push(output_name);
+            let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
             if let Some(progress) = &progress {
-                progress.store(
-                    ((track + 1) * 100 / request.stems.len()) as u8,
-                    Ordering::Relaxed,
-                );
+                progress.fetch_max((done * 100 / request.stems.len()) as u8, Ordering::Relaxed);
             }
-        }
+            Ok(output_name)
+        })?;
         check_cancelled(&request)?;
-        let mut report = format!(
-            "{{\n  \"detector\": \"silero-vad-v5\",\n  \"model\": {{\"sha256\": \"1A153A22F4509E292A94E67D6F9B85E8DEB25B4988682B7E174C65279D8788E3\", \"license\": \"MIT\"}},\n  \"thresholds\": {{\"speech_probability\": {}, \"energy_margin_db\": {}, \"attenuation_db\": {}, \"speech_padding_ms\": {}, \"open_ms\": {}, \"close_ms\": {}}},\n  \"input\": {{\"sample_rate\": {sample_rate}, \"sample_count\": {sample_count}, \"channel_count\": 1, \"bext_time_reference\": {}, \"stems\": [{}]}},\n  \"output\": {{\"sample_rate\": {sample_rate}, \"sample_count\": {sample_count}, \"channel_count\": 1, \"stems\": [{}], \"invalid_samples\": 0, \"clipping_introduced\": false}},\n  \"regions\": [{}],\n  \"warnings\": [{}],\n  \"protections\": [{}]\n}}\n",
-            parameters.speech_sensitivity,
-            parameters.bleed_discrimination_db,
-            parameters.attenuation_db,
-            parameters.speech_padding_ms,
-            parameters.open_ms,
-            parameters.close_ms,
-            references[0].map_or("null".into(), |reference| reference.to_string()),
-            request
-                .stems
+        let report = serde_json::json!({
+            "timebase": {
+                "ticks_per_second": crate::TICKS_PER_SECOND,
+                "intervals": "half-open",
+            },
+            "ownership_settings": ownership,
+            "attenuation_values_are_targets": true,
+            "detector": if !ownership.enabled {
+                "silero-vad-v5"
+            } else if joint {
+                "joint-speech-band-copy-v1"
+            } else {
+                "provided-regions"
+            },
+            "model": {
+                "sha256": "1A153A22F4509E292A94E67D6F9B85E8DEB25B4988682B7E174C65279D8788E3",
+                "license": "MIT",
+            },
+            "thresholds": {
+                "speech_probability": decimal(parameters.speech_sensitivity),
+                "energy_margin_db": decimal(parameters.bleed_discrimination_db),
+                "attenuation_db": decimal(parameters.attenuation_db),
+                "speech_padding_ms": decimal(parameters.speech_padding_ms),
+                "open_ms": decimal(parameters.open_ms),
+                "close_ms": decimal(parameters.close_ms),
+            },
+            "input": {
+                "track_grids": source_metadata,
+                "sample_rate": sample_rate,
+                "sample_count": source_metadata[0].grid.frame_count,
+                "channel_count": 1,
+                "bext_time_reference": references[0],
+                "stems": request
+                    .stems
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>(),
+            },
+            "output": {
+                "track_grids": source_metadata,
+                "sample_rate": sample_rate,
+                "sample_count": source_metadata[0].grid.frame_count,
+                "channel_count": 1,
+                "stems": names,
+                "invalid_samples": 0,
+                "clipping_introduced": false,
+            },
+            "regions": regions
                 .iter()
-                .map(|path| format!("\"{}\"", json_escape(&path.display().to_string())))
-                .collect::<Vec<_>>()
-                .join(", "),
-            names
-                .iter()
-                .map(|name| format!("\"{}\"", json_escape(name)))
-                .collect::<Vec<_>>()
-                .join(", "),
-            regions
-                .iter()
-                .flat_map(|region| report_regions(
-                    region,
-                    request.stems.len(),
-                    parameters.attenuation_db,
-                    joint,
-                    &request.protections
-                ))
-                .collect::<Vec<_>>()
-                .join(", "),
-            warnings
-                .iter()
-                .map(|warning| format!("\"{}\"", json_escape(warning)))
-                .collect::<Vec<_>>()
-                .join(", "),
-            request
+                .flat_map(|region| {
+                    report_regions(
+                        region,
+                        request.stems.len(),
+                        parameters.attenuation_db,
+                        joint,
+                        &request.protections,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            "warnings": warnings,
+            "protections": request
                 .protections
                 .iter()
-                .map(|protection| format!(
-                    "{{\"track\": {}, \"start\": {}, \"end\": {}}}",
-                    protection
-                        .track
-                        .map_or("null".into(), |track| track.to_string()),
-                    protection.start,
-                    protection.end
-                ))
-                .collect::<Vec<_>>()
-                .join(", "),
-            sample_count = source_metadata[0].grid.frame_count,
-        );
-        let grids = serde_json::to_string(&source_metadata)
-            .map_err(|error| RenderBlocker(format!("native-grid report: {error}")))?;
-        report = report.replacen(
-            "\"input\": {",
-            &format!("\"input\": {{\"track_grids\": {grids}, "),
-            1,
-        );
-        report = report.replacen(
-            "\"output\": {",
-            &format!("\"output\": {{\"track_grids\": {grids}, "),
-            1,
-        );
-        // Preserve the established JSON formatting while adding source-bound settings.
-        if ownership.enabled {
-            report = report.replacen(
-                "silero-vad-v5",
-                if joint {
-                    "joint-speech-band-copy-v1"
-                } else {
-                    "provided-regions"
-                },
-                1,
-            );
-        }
-        report.insert_str(
-            2,
-            &format!(
-                "  \"timebase\": {{\"ticks_per_second\": {}, \"intervals\": \"half-open\"}},\n  \"ownership_settings\": {},\n  \"attenuation_values_are_targets\": true,\n",
-                crate::TICKS_PER_SECOND,
-                serde_json::to_string(ownership).map_err(|e| RenderBlocker(e.to_string()))?
-            ),
-        );
+                .map(|protection| {
+                    serde_json::json!({
+                        "track": protection.track,
+                        "start": protection.start,
+                        "end": protection.end,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        });
+        let report = serde_json::to_string_pretty(&report)
+            .map_err(|error| RenderBlocker(format!("render report: {error}")))?;
         output.write_report(&report)?;
         output.sync_all()?;
         if source_stamps(&request.stems)? != sources {
@@ -856,16 +845,12 @@ fn report_regions(
     attenuation_db: f32,
     joint: bool,
     protections: &[Protection],
-) -> Vec<String> {
-    let (decision, owners, reasons, affected): (&str, String, &str, Vec<Option<usize>>) =
+) -> Vec<serde_json::Value> {
+    let (decision, owners, reasons, affected): (&str, &[usize], &str, Vec<Option<usize>>) =
         match &region.decision {
             Decision::Owned(owners) => (
                 "Owned",
-                owners
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                owners,
                 if joint {
                     "joint speech-band ownership after leakage, residual and padding checks"
                 } else {
@@ -878,13 +863,13 @@ fn report_regions(
             ),
             Decision::Uncertain => (
                 "Uncertain",
-                String::new(),
+                &[],
                 "detector evidence is ambiguous; preserved at unity",
                 vec![None],
             ),
             Decision::NoSpeech => (
                 "NoSpeech",
-                String::new(),
+                &[],
                 if joint {
                     "no model speech and all speech-band levels below calibrated floors"
                 } else {
@@ -905,41 +890,32 @@ fn report_regions(
             edges.windows(2).map(|span| {
             let protected = protections.iter().any(|p| (p.track.is_none() || p.track == track) && p.start <= span[0] && p.end >= span[1]);
             let reasons = if protected { "protection forces unity gain" } else { reasons };
-            let warning = if region.end - region.start >= 10 * crate::TICKS_PER_SECOND
+            let warning = (region.end - region.start >= 10 * crate::TICKS_PER_SECOND
                 && region.decision != Decision::Uncertain
-                && !protected
-            {
-                "\"unusually broad attenuation\""
-            } else {
-                "null"
-            };
-            format!(
-                "{{\"start\": {}, \"end\": {}, \"decision\": \"{decision}\", \"owners\": [{owners}], \"affected_track\": {}, \"applied_attenuation_db\": {}, \"evidence_reasons\": [\"{reasons}\"], \"review_warning\": {warning}}}",
-                span[0],
-                span[1],
-                track.map_or("null".into(), |track| track.to_string()),
-                if protected || matches!(region.decision, Decision::Uncertain) { 0.0 } else { attenuation_db }
-            )
+                && !protected)
+                .then_some("unusually broad attenuation");
+            serde_json::json!({
+                "start": span[0],
+                "end": span[1],
+                "decision": decision,
+                "owners": owners,
+                "affected_track": track,
+                "applied_attenuation_db": if protected || region.decision == Decision::Uncertain {
+                    0.0
+                } else {
+                    decimal(attenuation_db)
+                },
+                "evidence_reasons": [reasons],
+                "review_warning": warning,
+            })
             }).collect::<Vec<_>>()
         })
         .collect()
 }
 
-fn json_escape(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|character| match character {
-            '"' => "\\\"".chars().collect::<Vec<_>>(),
-            '\\' => "\\\\".chars().collect(),
-            '\n' => "\\n".chars().collect(),
-            '\r' => "\\r".chars().collect(),
-            '\t' => "\\t".chars().collect(),
-            character if character.is_control() => {
-                format!("\\u{:04x}", character as u32).chars().collect()
-            }
-            character => vec![character],
-        })
-        .collect()
+/// The shortest decimal naming `value`, so a report reads 0.3 rather than 0.30000001192092896.
+fn decimal(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
 }
 
 fn check_cancelled(request: &RunRequest) -> Result<(), RenderBlocker> {

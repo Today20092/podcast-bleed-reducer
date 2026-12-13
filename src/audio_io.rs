@@ -1,6 +1,6 @@
 use crate::RenderBlocker;
 use crate::SourceTimebase;
-use bwavfile::{Bext, CommonFormat, WaveFmt, WaveReader, WaveWriter};
+use bwavfile::{AudioFrameWriter, Bext, CommonFormat, WaveFmt, WaveReader, WaveWriter};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn open_wave(
@@ -70,12 +70,30 @@ impl AudioSource {
         Ok(metadata)
     }
 
-    pub(crate) fn fingerprint(
-        &self,
+    /// The identity of each source in order, reading every distinct file once.
+    pub(crate) fn fingerprints(
+        sources: &[Self],
         cancelled: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Result<String, std::io::Error> {
-        let fingerprint = crate::storage::fingerprint_cancellable(&self.path, cancelled)?;
-        Ok(self.fingerprint_from_container(&fingerprint))
+    ) -> Vec<std::io::Result<String>> {
+        let mut paths: Vec<_> = sources.iter().map(|source| &source.path).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let containers = crate::parallel::try_map(paths.iter(), |path| {
+            Ok(crate::storage::fingerprint_cancellable(path, cancelled))
+        })
+        .expect("read failures are kept per file");
+        sources
+            .iter()
+            .map(|source| {
+                let index = paths
+                    .binary_search(&&source.path)
+                    .expect("every path is listed");
+                match &containers[index] {
+                    Ok(fingerprint) => Ok(source.fingerprint_from_container(fingerprint)),
+                    Err(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn fingerprint_from_container(&self, fingerprint: &str) -> String {
@@ -305,63 +323,85 @@ pub(crate) fn render_source_encoded(
     encoding: crate::ExportEncoding,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<SourceMetadata, RenderBlocker> {
-    // Validation is bounded; it never retains a native PCM session.
-    let decoded = decode_source_chunks(source, cancelled, |_, _| Ok(()))?;
-    let mut format = decoded.format;
-    if format.common_format() == CommonFormat::IeeeFloatPCM && format.bits_per_sample == 64 {
-        format = WaveFmt::new_pcm_mono(format.sample_rate, 32);
-        format.tag = 3;
-    }
-    format = encoding.format(format);
+    // One pass: a source that proves invalid part way fails here, and callers stage their output.
+    let mut writer = None;
+    let mut cursor = crate::GainCursor::default();
+    let mut frame = 0_u64;
+    let mut output = Vec::with_capacity(65_536);
+    let decoded = decode_recording(
+        std::slice::from_ref(source),
+        cancelled,
+        |format, bext, channels| {
+            if writer.is_none() {
+                writer = Some(processed_writer(
+                    destination,
+                    encoding.format(processed_format(format)),
+                    bext,
+                )?);
+            }
+            output.clear();
+            output.extend_from_slice(&channels[0]);
+            envelope.apply(format.sample_rate, frame, &mut output, &mut cursor)?;
+            if output.iter().any(|sample| !sample.is_finite()) {
+                return Err(RenderBlocker("render produced invalid samples".into()));
+            }
+            frame += output.len() as u64;
+            writer
+                .as_mut()
+                .expect("opened above")
+                .write_frames(&output)
+                .map_err(|e| wav_error("write processed WAV", destination, e))
+        },
+    )?;
+    let Some(writer) = writer.filter(|_| frame == decoded.metadata.grid.frame_count) else {
+        return Err(RenderBlocker(
+            "source changed during native rendering".into(),
+        ));
+    };
     // Private float intermediates may use the writer's automatic RF64 promotion;
     // the selected final delivery, not its larger intermediate, must fit RIFF.
     if encoding != crate::ExportEncoding::Float32 {
         crate::delivery::check_riff_size(
-            decoded.metadata.grid.frame_count,
-            format,
+            frame,
+            encoding.format(processed_format(&decoded.format)),
             decoded.bext.as_ref(),
         )?;
-    }
-    let mut writer = WaveWriter::create(destination, format)
-        .map_err(|e| wav_error("create processed WAV", destination, e))?;
-    if let Some(bext) = &decoded.bext {
-        writer
-            .write_broadcast_metadata(bext)
-            .map_err(|e| wav_error("write WAV timing metadata", destination, e))?;
-    }
-    let mut writer = writer
-        .audio_frame_writer()
-        .map_err(|e| wav_error("prepare WAV output", destination, e))?;
-    let mut frame = 0_u64;
-    let mut output = Vec::with_capacity(65_536);
-    let actual = decode_source_chunks(source, cancelled, |_, samples| {
-        output.clear();
-        for &sample in samples {
-            let time = decoded
-                .metadata
-                .grid
-                .time_at_frame(frame, crate::Rounding::Floor)?;
-            let sample = sample * envelope.gain_at_time(time);
-            if !sample.is_finite() {
-                return Err(RenderBlocker("render produced invalid samples".into()));
-            }
-            output.push(sample);
-            frame += 1;
-        }
-        writer
-            .write_frames(&output)
-            .map_err(|e| wav_error("write processed WAV", destination, e))?;
-        Ok(())
-    })?;
-    if actual.metadata != decoded.metadata || frame != decoded.metadata.grid.frame_count {
-        return Err(RenderBlocker(
-            "source changed during native rendering".into(),
-        ));
     }
     writer
         .end()
         .map_err(|e| wav_error("finish processed WAV", destination, e))?;
     Ok(decoded.metadata)
+}
+
+/// Processed samples are float32 at most; other source encodings are kept.
+fn processed_format(source: &WaveFmt) -> WaveFmt {
+    if source.common_format() == CommonFormat::IeeeFloatPCM && source.bits_per_sample == 64 {
+        return float32_format(source.sample_rate);
+    }
+    *source
+}
+
+fn float32_format(sample_rate: u32) -> WaveFmt {
+    let mut format = WaveFmt::new_pcm_mono(sample_rate, 32);
+    format.tag = 3;
+    format
+}
+
+fn processed_writer(
+    destination: &Path,
+    format: WaveFmt,
+    bext: Option<&Bext>,
+) -> Result<AudioFrameWriter<std::io::BufWriter<std::fs::File>>, RenderBlocker> {
+    let mut writer = WaveWriter::create(destination, format)
+        .map_err(|e| wav_error("create processed WAV", destination, e))?;
+    if let Some(bext) = bext {
+        writer
+            .write_broadcast_metadata(bext)
+            .map_err(|e| wav_error("write WAV timing metadata", destination, e))?;
+    }
+    writer
+        .audio_frame_writer()
+        .map_err(|e| wav_error("prepare WAV output", destination, e))
 }
 
 pub(crate) fn decode_chunks(
@@ -388,6 +428,17 @@ pub(crate) fn decode_recording_chunks(
     cancelled: Option<&std::sync::atomic::AtomicBool>,
     mut consume: impl FnMut(u32, &[Vec<f32>]) -> Result<(), RenderBlocker>,
 ) -> Result<DecodedMetadata, RenderBlocker> {
+    decode_recording(sources, cancelled, |format, _, channels| {
+        consume(format.sample_rate, channels)
+    })
+}
+
+/// Decodes once, giving `consume` the output format and timing metadata with every block.
+fn decode_recording(
+    sources: &[AudioSource],
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+    mut consume: impl FnMut(&WaveFmt, Option<&Bext>, &[Vec<f32>]) -> Result<(), RenderBlocker>,
+) -> Result<DecodedMetadata, RenderBlocker> {
     let source = sources
         .first()
         .ok_or_else(|| RenderBlocker("No channels selected".into()))?;
@@ -402,19 +453,21 @@ pub(crate) fn decode_recording_chunks(
         Ok(reader) => reader,
         Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
         Err(_) => {
-            if source.channel.is_some() {
+            if sources.iter().any(|source| source.channel.is_some()) {
                 return Err(RenderBlocker(
                     "Channel selection requires a WAV source.".into(),
                 ));
             }
-            let metadata = crate::media::decode(path, cancelled, |rate, samples| {
-                consume(rate, &[samples.to_vec()])
-            })?;
-            let mut format = WaveFmt::new_pcm_mono(metadata.grid.sample_rate, 32);
-            format.tag = 3; // Decoded non-WAV sources export IEEE-float32 without clipping/quantization.
+            // Decoded non-WAV sources export IEEE-float32 without clipping/quantization.
+            let metadata = crate::media::decode_channels(
+                path,
+                &vec![None; sources.len()],
+                cancelled,
+                |rate, channels| consume(&float32_format(rate), None, channels),
+            )?;
             return Ok(DecodedMetadata {
                 metadata,
-                format,
+                format: float32_format(metadata.grid.sample_rate),
                 bext: None,
             });
         }
@@ -423,14 +476,12 @@ pub(crate) fn decode_recording_chunks(
         .format()
         .map_err(|e| wav_error("read WAV format", path, e))?;
     let channels = usize::from(native_format.channel_count);
-    let channel = usize::from(source.channel.unwrap_or(0));
     let mut format = native_format;
     if channels == 0
-        || sources
-            .iter()
-            .any(|s| usize::from(s.channel.unwrap_or(0)) >= channels)
-        || channel >= channels
-        || (source.channel.is_none() && channels != 1)
+        || sources.iter().any(|source| {
+            usize::from(source.channel.unwrap_or(0)) >= channels
+                || (source.channel.is_none() && channels != 1)
+        })
         || format.sample_rate == 0
         || !matches!(
             (format.common_format(), format.bits_per_sample),
@@ -473,7 +524,7 @@ pub(crate) fn decode_recording_chunks(
             path,
             &sources.iter().map(|s| s.channel).collect::<Vec<_>>(),
             cancelled,
-            consume,
+            |_, channels| consume(&format, bext.as_ref(), channels),
         )?;
         if decoded.grid != metadata.grid {
             return Err(RenderBlocker(
@@ -555,7 +606,7 @@ pub(crate) fn decode_recording_chunks(
                 path.display()
             )));
         }
-        consume(format.sample_rate, &selected)?;
+        consume(&format, bext.as_ref(), &selected)?;
         count += read as u64;
     }
     if frame_count == 0 {
@@ -569,18 +620,23 @@ pub(crate) fn decode_recording_chunks(
 }
 
 pub(crate) fn waveform(path: &Path, bins: usize) -> Result<Vec<(f32, f32)>, RenderBlocker> {
-    let samples = Stem::read(path)?.samples;
-    let chunk = samples.len().div_ceil(bins).max(1);
-    Ok(samples
-        .chunks(chunk)
-        .map(|samples| {
-            samples
-                .iter()
-                .fold((0.0_f32, 0.0_f32), |(min, max), sample| {
-                    (min.min(*sample), max.max(*sample))
-                })
-        })
-        .collect())
+    let frames = SourceMetadata::read(path)?.grid.frame_count;
+    let chunk = frames.div_ceil(bins as u64).max(1);
+    let mut peaks = Vec::with_capacity(bins);
+    let mut frame = 0_u64;
+    decode_chunks(path, None, |_, samples| {
+        for &sample in samples {
+            if frame.is_multiple_of(chunk) {
+                peaks.push((0.0_f32, 0.0_f32));
+            }
+            if let Some((min, max)) = peaks.last_mut() {
+                (*min, *max) = (min.min(sample), max.max(sample));
+            }
+            frame += 1;
+        }
+        Ok(())
+    })?;
+    Ok(peaks)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -611,10 +667,9 @@ pub fn validate_cancellable(
             "session requires one to eight mono tracks".into(),
         ));
     }
-    let metadata = stems
-        .iter()
-        .map(|path| decode_chunks(path, cancelled, |_, _| Ok(())).map(|decoded| decoded.metadata))
-        .collect::<Result<Vec<_>, _>>()?;
+    let metadata = crate::parallel::try_map(stems, |path| {
+        decode_chunks(path, cancelled, |_, _| Ok(())).map(|decoded| decoded.metadata)
+    })?;
     validate_source_metadata(&metadata)
 }
 
@@ -666,18 +721,33 @@ pub(crate) fn validate_source_metadata(
     })
 }
 
-pub fn validate_audio_sources(sources: &[crate::AudioSource]) -> Result<Validation, RenderBlocker> {
+pub fn validate_audio_sources(
+    sources: &[crate::AudioSource],
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Validation, RenderBlocker> {
     if sources.is_empty() || sources.len() > 8 {
         return Err(RenderBlocker(
             "session requires one to eight speaker tracks".into(),
         ));
     }
+    // Channels of one recording share a single read of it.
+    let mut recordings: Vec<Vec<AudioSource>> = Vec::new();
+    for source in sources {
+        match recordings.iter_mut().find(|r| r[0].path == source.path) {
+            Some(recording) => recording.push(source.clone()),
+            None => recordings.push(vec![source.clone()]),
+        }
+    }
+    let decoded = crate::parallel::try_map(&recordings, |recording| {
+        decode_recording_chunks(recording, cancelled, |_, _| Ok(()))
+            .map(|decoded| (&recording[0].path, decoded.metadata))
+    })?
+    .into_iter()
+    .collect::<std::collections::HashMap<_, _>>();
     let metadata = sources
         .iter()
-        .map(|source| {
-            decode_source_chunks(source, None, |_, _| Ok(())).map(|decoded| decoded.metadata)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|source| decoded[&source.path])
+        .collect::<Vec<_>>();
     let mut validation = validate_source_metadata(&metadata)?;
     if sources
         .iter()
@@ -695,6 +765,29 @@ pub fn validate_audio_sources(sources: &[crate::AudioSource]) -> Result<Validati
 mod output_failure_tests {
     use super::*;
     use std::fs;
+    #[test]
+    fn waveform_streams_the_peaks_of_equal_chunks_and_validation_can_be_cancelled() {
+        let root = super::multichannel_tests::root();
+        let path = root.join("mono.wav");
+        let samples: Vec<f32> = (0..150_001).map(|i| (i as f32 * 0.013).sin()).collect();
+        let mut writer = processed_writer(&path, float32_format(48_000), None).unwrap();
+        writer.write_frames(&samples).unwrap();
+        writer.end().unwrap();
+        let expected: Vec<_> = samples
+            .chunks(samples.len().div_ceil(600))
+            .map(|chunk| {
+                chunk.iter().fold((0.0_f32, 0.0_f32), |(min, max), s| {
+                    (min.min(*s), max.max(*s))
+                })
+            })
+            .collect();
+        assert_eq!(waveform(&path, 600).unwrap(), expected);
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        assert!(validate_cancellable(std::slice::from_ref(&path), Some(&cancelled)).is_err());
+        assert!(validate_audio_sources(&[AudioSource::mono(path)], Some(&cancelled)).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn native_pcm_reads_remain_buffered_with_reconnect_support() {
         let root = super::multichannel_tests::root();

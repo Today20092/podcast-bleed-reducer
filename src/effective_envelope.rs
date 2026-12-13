@@ -31,6 +31,9 @@ pub(crate) struct GainPoint {
 
 impl GainPoint {
     fn gain_at(self, sample: usize) -> f32 {
+        if self.gain == self.target {
+            return self.target;
+        }
         let elapsed = sample.saturating_sub(self.sample) as f32;
         self.target + (self.gain - self.target) * (1.0 - self.alpha).powf(elapsed)
     }
@@ -143,11 +146,70 @@ impl GainEnvelope {
         .ok()?;
         self.gain_bounds(start, end)
     }
-    /// Query the same source-frame coordinate as [`Self::gain_at`], retaining an opaque
-    /// segment cursor for playback. Start the cursor at zero for an envelope and retain it
-    /// across calls; backward seeks and out-of-range cursors are handled internally.
+    /// Multiply consecutive frames of a source at `sample_rate` Hz by [`Self::gain_at_time`],
+    /// the first being source frame `frame`. Constant spans need one lookup, not one per frame.
+    pub(crate) fn apply(
+        &self,
+        sample_rate: u32,
+        mut frame: u64,
+        mut samples: &mut [f32],
+        cursor: &mut GainCursor,
+    ) -> Result<(), RenderBlocker> {
+        // Frames are the caller's, so only their conversion to ticks is bounded here.
+        let clock = SourceTimebase {
+            sample_rate,
+            frame_count: u64::MAX,
+        };
+        let Some(effective) = &self.effective else {
+            for sample in samples {
+                let time = clock.time_at_frame(frame, Rounding::Floor)?;
+                // Past its own grid the envelope is unity, as in `gain_at_time`.
+                if let Ok(index) = self.source_grid().frame_at_time(time, Rounding::Floor)
+                    && index < self.sample_count as u64
+                {
+                    *sample *= self.gain_at_sequential(index as usize, cursor);
+                }
+                frame += 1;
+            }
+            return Ok(());
+        };
+        // Whole ticks per frame at every common rate; other rates round each frame.
+        let step = crate::TICKS_PER_SECOND
+            .is_multiple_of(u64::from(sample_rate.max(1)))
+            .then(|| crate::TICKS_PER_SECOND / u64::from(sample_rate.max(1)));
+        while !samples.is_empty() {
+            let mut time = clock.time_at_frame(frame, Rounding::Floor)?;
+            let span = *cursor.seek(effective, time);
+            // The first frame at or after a tick is also the first whose floored tick reaches it.
+            let count = if cursor.end == u64::MAX {
+                samples.len()
+            } else {
+                let next = crate::timebase::first_frame_at(sample_rate, cursor.end)?;
+                usize::try_from(next - frame).map_or(samples.len(), |n| n.min(samples.len()))
+            };
+            let (current, rest) = samples.split_at_mut(count);
+            if let GainSpan::Constant(gain) = span {
+                for sample in current {
+                    *sample *= gain;
+                }
+            } else {
+                for (index, sample) in current.iter_mut().enumerate() {
+                    *sample *= span.gain(time);
+                    time = match step {
+                        Some(step) => time + step,
+                        None => clock.time_at_frame(frame + index as u64 + 1, Rounding::Floor)?,
+                    };
+                }
+            }
+            frame += count as u64;
+            samples = rest;
+        }
+        Ok(())
+    }
+    /// Query the same source-frame coordinate as [`Self::gain_at`], retaining the gain span
+    /// between calls for playback.
     /// Effective envelopes return unity after the source; legacy points extrapolate.
-    pub fn gain_at_sequential(&self, sample: usize, cursor: &mut usize) -> f32 {
+    pub fn gain_at_sequential(&self, sample: usize, cursor: &mut GainCursor) -> f32 {
         if let Some(effective) = &self.effective {
             if sample >= self.sample_count {
                 return 1.0;
@@ -155,11 +217,12 @@ impl GainEnvelope {
             return self
                 .source_grid()
                 .time_at_frame(sample as u64, crate::Rounding::Floor)
-                .map_or(1.0, |time| effective.gain_sequential(time, cursor));
+                .map_or(1.0, |time| cursor.seek(effective, time).gain(time));
         }
         if self.points.is_empty() {
             return 1.0;
         }
+        let cursor = &mut cursor.point;
         if *cursor >= self.points.len() || sample < self.points[*cursor].sample {
             *cursor = self
                 .points
@@ -201,11 +264,10 @@ impl GainEnvelope {
                 .time_at_frame(sample as u64, crate::Rounding::Floor)
                 .map_or(1.0, |time| effective.gain_at_time(time));
         }
-        let point = self.points[self
-            .points
-            .partition_point(|point| point.sample <= sample)
-            .saturating_sub(1)];
-        point.gain_at(sample)
+        let next = self.points.partition_point(|point| point.sample <= sample);
+        self.points
+            .get(next.saturating_sub(1))
+            .map_or(1.0, |point| point.gain_at(sample))
     }
 
     /// Number of source frames; valid in-source sample indices are `0..sample_count`.
@@ -302,7 +364,7 @@ mod envelope_tests {
                 },
             ],
         };
-        let mut cursor = 0;
+        let mut cursor = GainCursor::default();
         for sample in (0..6000).chain(1990..3200).chain(0..20) {
             assert_eq!(
                 envelope.gain_at_sequential(sample, &mut cursor),
@@ -359,6 +421,208 @@ mod envelope_tests {
                 envelope.gain_bounds_bounded(start, end, 0),
                 BoundedGainBounds::Empty
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    /// The plain definition, one search per layer and frame: manual, then protection, then curve.
+    fn reference(envelope: &EffectiveTrackEnvelope, time: u64) -> f32 {
+        if time >= envelope.automatic.duration {
+            return 1.0;
+        }
+        for edit in &envelope.manual {
+            for pair in edit.points.windows(2) {
+                if pair[0].time <= time && time < pair[1].time {
+                    let (left, right) = (f64::from(pair[0].gain), f64::from(pair[1].gain));
+                    let u = (time - pair[0].time) as f64 / (pair[1].time - pair[0].time) as f64;
+                    return (left + (right - left) * u) as f32;
+                }
+            }
+        }
+        if envelope
+            .protections
+            .iter()
+            .any(|range| range.0 <= time && time < range.1)
+        {
+            return 1.0;
+        }
+        envelope
+            .automatic
+            .segments
+            .iter()
+            .find(|segment| time < segment.end)
+            .map_or(1.0, |segment| segment.gain(time))
+    }
+
+    fn envelope(grid: SourceTimebase, seed: u64) -> GainEnvelope {
+        // Irregular ticks, so edges fall between frames at every rate.
+        let mut state = seed;
+        let mut random = move |limit: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % limit
+        };
+        let duration = grid.duration().unwrap();
+        let mut segments = vec![];
+        let (mut start, mut level) = (0, 1.0);
+        while start < duration {
+            let end = duration.min(start + 1 + random(duration / 12));
+            let to = [level, 0.1, 1.0, 0.0][random(4) as usize];
+            segments.push(FadeSegment {
+                start,
+                end,
+                from: level,
+                to,
+            });
+            (start, level) = (end, to);
+        }
+        let source = crate::SourceBinding {
+            track: TrackId(1),
+            fingerprint: String::new(),
+        };
+        let point = |part: u64, gain| crate::EnvelopePoint {
+            time: duration * part / 97,
+            gain,
+        };
+        let constraints = crate::GainConstraints {
+            manual_edits: vec![crate::ManualGainEdit {
+                id: 1,
+                source: source.clone(),
+                points: vec![
+                    point(31, 0.9),
+                    point(35, 0.2),
+                    point(38, 0.2),
+                    point(47, 0.7),
+                ],
+                interpolation: Default::default(),
+            }],
+            protections: [(5, 9), (28, 33), (60, 71)]
+                .map(|(start, end)| crate::BoundProtection {
+                    track: Some(TrackId(1)),
+                    sources: vec![source.clone()],
+                    range: crate::TimeRange::new(duration * start / 97, duration * end / 97)
+                        .unwrap(),
+                })
+                .to_vec(),
+        };
+        let automatic = Arc::new(AutomaticEnvelope {
+            duration,
+            segments,
+            preserved: vec![],
+        });
+        let effective =
+            EffectiveTrackEnvelope::prepare(automatic, TrackId(1), grid, &constraints, None)
+                .unwrap();
+        GainEnvelope::from_effective(grid, effective).unwrap()
+    }
+
+    #[test]
+    fn applied_spans_match_the_layered_definition_at_every_frame_and_rate() {
+        for (seed, rate) in [44_100, 48_000, 96_000, 7_919, 44_099, 11_025]
+            .into_iter()
+            .enumerate()
+        {
+            let grid = SourceTimebase::new(rate, 20_011).unwrap();
+            let envelope = envelope(grid, seed as u64 * 7_919 + 11);
+            let effective = envelope.effective.as_ref().unwrap();
+            let expected: Vec<f32> = (0..grid.frame_count)
+                .map(|frame| {
+                    let time = grid.time_at_frame(frame, Rounding::Floor).unwrap();
+                    let gain = effective.gain_at_time(time);
+                    assert_eq!(gain.to_bits(), reference(effective, time).to_bits());
+                    gain
+                })
+                .collect();
+            for block in [1, 333, 20_011] {
+                let mut samples = vec![1.0; expected.len()];
+                let mut cursor = GainCursor::default();
+                for (index, samples) in samples.chunks_mut(block).enumerate() {
+                    envelope
+                        .apply(rate, (index * block) as u64, samples, &mut cursor)
+                        .unwrap();
+                }
+                assert!(samples == expected, "rate {rate}, blocks of {block}");
+            }
+            let mut cursor = GainCursor::default();
+            for frame in (0..20_011).step_by(7).chain((0..20_020).rev().step_by(11)) {
+                assert_eq!(
+                    envelope.gain_at_sequential(frame, &mut cursor),
+                    envelope.gain_at(frame)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn empty_envelopes_are_unity_everywhere() {
+        let legacy = GainEnvelope {
+            effective: None,
+            sample_count: 0,
+            sample_rate: 48_000,
+            points: vec![],
+        };
+        let grid = SourceTimebase::new(48_000, 10).unwrap();
+        let automatic = Arc::new(AutomaticEnvelope {
+            duration: grid.duration().unwrap(),
+            segments: vec![],
+            preserved: vec![],
+        });
+        assert_eq!(automatic.gain_at_time(0), 1.0);
+        let constraints = crate::GainConstraints {
+            manual_edits: vec![],
+            protections: vec![],
+        };
+        let effective =
+            EffectiveTrackEnvelope::prepare(automatic, TrackId(1), grid, &constraints, None)
+                .unwrap();
+        let effective = GainEnvelope::from_effective(grid, effective).unwrap();
+        for envelope in [legacy, effective] {
+            let mut samples = [0.5; 20];
+            let mut cursor = GainCursor::default();
+            envelope
+                .apply(48_000, 0, &mut samples, &mut cursor)
+                .unwrap();
+            assert_eq!(samples, [0.5; 20]);
+            assert_eq!(envelope.gain_at(3), 1.0);
+            assert_eq!(envelope.gain_at_sequential(3, &mut cursor), 1.0);
+            assert_eq!(envelope.gain_at_time(3), 1.0);
+        }
+    }
+
+    #[test]
+    fn legacy_points_apply_on_their_own_grid() {
+        let envelope = GainEnvelope {
+            effective: None,
+            sample_count: 900,
+            sample_rate: 16_000,
+            points: vec![
+                GainPoint {
+                    sample: 0,
+                    gain: 1.0,
+                    alpha: 0.0,
+                    target: 1.0,
+                },
+                GainPoint {
+                    sample: 400,
+                    gain: 0.9,
+                    alpha: 0.01,
+                    target: 0.1,
+                },
+            ],
+        };
+        let grid = SourceTimebase::new(44_100, 3_000).unwrap();
+        let mut samples = vec![1.0; 3_000];
+        envelope
+            .apply(44_100, 0, &mut samples, &mut GainCursor::default())
+            .unwrap();
+        for (frame, sample) in samples.into_iter().enumerate() {
+            let time = grid.time_at_frame(frame as u64, Rounding::Floor).unwrap();
+            assert_eq!(sample, envelope.gain_at_time(time));
         }
     }
 }
@@ -457,7 +721,58 @@ impl Default for GainFadeSettings {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq)]
+/// Gain over part of an effective envelope, free of any further lookup.
+#[derive(Clone, Copy, Debug)]
+enum GainSpan {
+    Constant(f32),
+    Fade(FadeSegment),
+    Line(FadeSegment),
+}
+impl GainSpan {
+    fn gain(&self, time: u64) -> f32 {
+        match self {
+            Self::Constant(gain) => *gain,
+            Self::Fade(fade) => fade.gain(time),
+            Self::Line(line) if time == line.start => line.from,
+            Self::Line(line) => {
+                let u = (time - line.start) as f64 / (line.end - line.start) as f64;
+                (f64::from(line.from) + (f64::from(line.to) - f64::from(line.from)) * u) as f32
+            }
+        }
+    }
+}
+
+/// Remembers the gain span last used, so consecutive queries do not search for it again.
+/// Keep one cursor per envelope; seeks in either direction are handled.
+#[derive(Clone, Debug)]
+pub struct GainCursor {
+    /// Retarget in force for legacy point envelopes.
+    point: usize,
+    span: GainSpan,
+    start: u64,
+    end: u64,
+}
+impl Default for GainCursor {
+    fn default() -> Self {
+        Self {
+            point: 0,
+            span: GainSpan::Constant(1.0),
+            start: 0,
+            end: 0,
+        }
+    }
+}
+impl GainCursor {
+    fn seek(&mut self, envelope: &EffectiveTrackEnvelope, time: u64) -> &GainSpan {
+        if !(self.start..self.end).contains(&time) {
+            (self.span, self.end) = envelope.span_at(time);
+            self.start = time;
+        }
+        &self.span
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct FadeSegment {
     start: u64,
     end: u64,
@@ -677,7 +992,9 @@ impl AutomaticEnvelope {
         if time >= self.duration {
             return 1.0;
         }
-        self.segments[self.segments.partition_point(|s| s.end <= time)].gain(time)
+        self.segments
+            .get(self.segments.partition_point(|s| s.end <= time))
+            .map_or(1.0, |segment| segment.gain(time))
     }
     pub fn segment_count(&self) -> usize {
         self.segments.len()
@@ -780,62 +1097,59 @@ impl EffectiveTrackEnvelope {
             edges,
         }))
     }
-    fn manual_gain(&self, time: u64) -> Option<f32> {
-        let index = self
+    /// The gain in force at `time` and the first later tick at which another span takes over.
+    /// Manual edits override protections, which override the automatic curve.
+    fn span_at(&self, time: u64) -> (GainSpan, u64) {
+        if time >= self.automatic.duration {
+            return (GainSpan::Constant(1.0), u64::MAX);
+        }
+        let mut end = self.automatic.duration;
+        let next = self
             .manual
             .partition_point(|edit| edit.points.last().unwrap().time <= time);
-        let edit = self
-            .manual
-            .get(index)
-            .filter(|edit| edit.points[0].time <= time)?;
-        let next = edit.points.partition_point(|point| point.time <= time);
-        let (left, right) = (&edit.points[next - 1], &edit.points[next]);
-        if time == left.time {
-            return Some(left.gain);
+        if let Some(edit) = self.manual.get(next) {
+            let right = edit.points.partition_point(|point| point.time <= time);
+            if right > 0 {
+                let (left, right) = (&edit.points[right - 1], &edit.points[right]);
+                let line = FadeSegment {
+                    start: left.time,
+                    end: right.time,
+                    from: left.gain,
+                    to: right.gain,
+                };
+                return (
+                    if left.gain == right.gain {
+                        GainSpan::Constant(left.gain)
+                    } else {
+                        GainSpan::Line(line)
+                    },
+                    right.time.min(end),
+                );
+            }
+            end = end.min(edit.points[0].time);
         }
-        let u = (time - left.time) as f64 / (right.time - left.time) as f64;
-        Some((f64::from(left.gain) + (f64::from(right.gain) - f64::from(left.gain)) * u) as f32)
-    }
-    pub(crate) fn gain_at_time(&self, time: u64) -> f32 {
-        if time >= self.automatic.duration {
-            return 1.0;
-        }
-        if let Some(gain) = self.manual_gain(time) {
-            return gain;
-        }
-        let index = self.protections.partition_point(|range| range.1 <= time);
-        if self
-            .protections
-            .get(index)
-            .is_some_and(|range| range.0 <= time)
-        {
-            return 1.0;
-        }
-        self.automatic.gain_at_time(time)
-    }
-    pub(crate) fn gain_sequential(&self, time: u64, cursor: &mut usize) -> f32 {
-        if time >= self.automatic.duration {
-            return 1.0;
+        let next = self.protections.partition_point(|range| range.1 <= time);
+        if let Some(range) = self.protections.get(next) {
+            if range.0 <= time {
+                return (GainSpan::Constant(1.0), range.1.min(end));
+            }
+            end = end.min(range.0);
         }
         let segments = &self.automatic.segments;
-        if *cursor >= segments.len() || time < segments[*cursor].start {
-            *cursor = segments.partition_point(|segment| segment.end <= time);
-        }
-        while *cursor + 1 < segments.len() && segments[*cursor].end <= time {
-            *cursor += 1;
-        }
-        if let Some(gain) = self.manual_gain(time) {
-            return gain;
-        }
-        let index = self.protections.partition_point(|range| range.1 <= time);
-        if self
-            .protections
-            .get(index)
-            .is_some_and(|range| range.0 <= time)
-        {
-            return 1.0;
-        }
-        segments[*cursor].gain(time)
+        let Some(segment) = segments.get(segments.partition_point(|s| s.end <= time)) else {
+            return (GainSpan::Constant(1.0), end);
+        };
+        (
+            if segment.from == segment.to {
+                GainSpan::Constant(segment.from)
+            } else {
+                GainSpan::Fade(*segment)
+            },
+            segment.end.min(end),
+        )
+    }
+    pub(crate) fn gain_at_time(&self, time: u64) -> f32 {
+        self.span_at(time).0.gain(time)
     }
     pub(crate) fn bounds_edge_count(
         &self,
@@ -860,10 +1174,10 @@ impl EffectiveTrackEnvelope {
             return None;
         }
         let time = |frame| grid.time_at_frame(frame as u64, Rounding::Floor).ok();
-        let mut values = vec![
-            self.gain_at_time(time(start)?),
-            self.gain_at_time(time(end - 1)?),
-        ];
+        let mut bounds = (1.0_f32, 0.0_f32);
+        let mut include = |gain: f32| bounds = (bounds.0.min(gain), bounds.1.max(gain));
+        include(self.gain_at_time(time(start)?));
+        include(self.gain_at_time(time(end - 1)?));
         let start_time = time(start)?;
         let end_time = grid.time_at_frame(end as u64, Rounding::Ceil).ok()?;
         let first = self.edges.partition_point(|edge| *edge < start_time);
@@ -875,18 +1189,12 @@ impl EffectiveTrackEnvelope {
                 let frame = usize::try_from(grid.frame_at_time(edge, rounding).ok()?).ok()?;
                 for candidate in [frame.saturating_sub(1), frame, frame.saturating_add(1)] {
                     if candidate >= start && candidate < end {
-                        values.push(self.gain_at_time(time(candidate)?));
+                        include(self.gain_at_time(time(candidate)?));
                     }
                 }
             }
         }
-        Some(
-            values
-                .into_iter()
-                .fold((1.0_f32, 0.0_f32), |(min, max), gain| {
-                    (min.min(gain), max.max(gain))
-                }),
-        )
+        Some(bounds)
     }
 }
 #[derive(Clone, Debug)]

@@ -16,12 +16,17 @@ pub use settings::{ExportEncoding, ExportLayout, ExportSettings};
 use settings::{fits_riff, source_format};
 use wav_encoder::encode_delivery;
 
-use crate::{Project, RenderBlocker, RenderState, storage::AtomicOutput, validate};
+use crate::{
+    Project, RenderBlocker, RenderState, SourceStamp, parallel::try_map, storage::AtomicOutput,
+    validate_cancellable,
+};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
-    path::Path,
+    io::{Read, Write},
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, atomic::AtomicBool},
 };
 
@@ -57,9 +62,23 @@ pub struct PreparedExport {
     output: AtomicOutput,
     project: std::path::PathBuf,
     identity: String,
-    files: Vec<(String, String, crate::SourceMetadata)>,
-    inputs: Vec<(std::path::PathBuf, String)>,
-    layout: ExportLayout,
+    /// The accepted render, stamped before its verification.
+    inputs: Vec<SourceStamp>,
+    /// The verified copies, stamped once every one of them was complete.
+    files: Vec<SourceStamp>,
+}
+
+/// One accepted rendered track and the name it is delivered under.
+struct PlannedFile {
+    name: String,
+    rendered: PathBuf,
+    sha256: String,
+}
+
+struct DeliveryPlan {
+    files: Vec<PlannedFile>,
+    /// The report and rendered audio, stamped before they were verified.
+    inputs: Vec<SourceStamp>,
 }
 
 pub fn prepare_export(
@@ -71,66 +90,81 @@ pub fn prepare_export(
     let plan = delivery_plan(project, cancelled, ExportLayout::SeparateMono)?;
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
-    let mut files = Vec::new();
-    let mut inputs = Vec::new();
-    for (name, rendered) in plan {
+    let names = try_map(&plan.files, |file| {
         crate::storage::check_cancelled(cancelled)?;
-        if fs::metadata(&rendered)?
+        if fs::metadata(&file.rendered)?
             .len()
             .checked_sub(8)
             .is_none_or(|payload| !fits_riff(payload))
         {
             return Err(RenderBlocker("The private float intermediate exceeds RIFF. Export with 24-bit PCM settings or use a shorter recording.".into()));
         }
-        let hash = crate::storage::fingerprint_cancellable(&rendered, cancelled)?;
-        let metadata = crate::SourceMetadata::read_cancellable(&rendered, cancelled)?;
-        {
-            use std::io::{Read, Write};
-            let mut input = crate::storage::SourceReader::open(&rendered)?;
-            let mut destination = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(output.path(&name))
-                .map_err(|e| {
-                    crate::storage::context("create exported WAV", &output.path(&name), e)
-                })?;
-            let mut block = [0; 65_536];
-            loop {
-                crate::storage::check_cancelled(cancelled)?;
-                let count = input.read(&mut block)?;
-                if count == 0 {
-                    break;
-                }
-                destination.write_all(&block[..count]).map_err(|e| {
-                    crate::storage::context("write exported WAV", &output.path(&name), e)
-                })?;
-            }
-            destination.sync_all().map_err(|e| {
-                crate::storage::context("flush exported WAV", &output.path(&name), e)
-            })?;
-        }
-        if crate::storage::fingerprint_cancellable(&output.path(&name), cancelled)? != hash
-            || crate::SourceMetadata::read_cancellable(&output.path(&name), cancelled)? != metadata
-        {
+        let path = output.path(&file.name);
+        if copy_hashed(&file.rendered, &path, cancelled)? != file.sha256 {
             return Err(RenderBlocker(
                 "Rendered audio changed during the delivery copy.".into(),
             ));
         }
-        inputs.push((rendered, hash.clone()));
-        files.push((name, hash, metadata));
+        Ok(file.name.clone())
+    })?;
+    PreparedExport::complete(output, project, plan.inputs, &names, cancelled)
+}
+
+/// Copies and syncs one file, returning the digest of the bytes written.
+fn copy_hashed(
+    from: &Path,
+    to: &Path,
+    cancelled: Option<&AtomicBool>,
+) -> Result<String, RenderBlocker> {
+    let mut input = crate::storage::SourceReader::open(from)?;
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(|e| crate::storage::context("create exported WAV", to, e))?;
+    let mut hash = Sha256::new();
+    let mut block = [0; 65_536];
+    loop {
+        crate::storage::check_cancelled(cancelled)?;
+        let count = input.read(&mut block)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&block[..count]);
+        output
+            .write_all(&block[..count])
+            .map_err(|e| crate::storage::context("write exported WAV", to, e))?;
     }
-    crate::storage::check_cancelled(cancelled)?;
-    Ok(PreparedExport {
-        output,
-        project: project.path().into(),
-        identity: project.delivery_identity()?,
-        files,
-        inputs,
-        layout: ExportLayout::SeparateMono,
-    })
+    output
+        .sync_all()
+        .map_err(|e| crate::storage::context("flush exported WAV", to, e))?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 impl PreparedExport {
+    fn complete(
+        output: AtomicOutput,
+        project: &Project,
+        inputs: Vec<SourceStamp>,
+        names: &[String],
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Self, RenderBlocker> {
+        crate::storage::check_cancelled(cancelled)?;
+        let files = names
+            .iter()
+            .map(|name| SourceStamp::read(&output.path(name)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            output,
+            project: project.path().into(),
+            identity: project.delivery_identity()?,
+            inputs,
+            files,
+        })
+    }
+
+    /// Everything was hashed while preparing. Unchanged stamps on the sources, the accepted
+    /// render and the copies show that those checks still hold.
     pub fn publish(
         self,
         project: &Project,
@@ -138,25 +172,6 @@ impl PreparedExport {
         expected: u64,
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), RenderBlocker> {
-        project.validate_sources_cancellable(cancelled)?;
-        delivery_plan(project, cancelled, self.layout)?;
-        for (rendered, hash) in &self.inputs {
-            if crate::storage::fingerprint_cancellable(rendered, cancelled)? != *hash {
-                return Err(RenderBlocker(
-                    "Accepted rendered audio changed during delivery.".into(),
-                ));
-            }
-        }
-        for (name, hash, metadata) in &self.files {
-            if crate::storage::fingerprint_cancellable(&self.output.path(name), cancelled)? != *hash
-                || crate::SourceMetadata::read_cancellable(&self.output.path(name), cancelled)?
-                    != *metadata
-            {
-                return Err(RenderBlocker(
-                    "Delivery copies no longer match the accepted render.".into(),
-                ));
-            }
-        }
         self.output.sync_all()?;
         let guard = generation.hold();
         if *guard != expected
@@ -168,7 +183,17 @@ impl PreparedExport {
                 "Delivery became obsolete before publication; previous outputs retained.".into(),
             ));
         }
-        project.validate_interactive_sources()?;
+        check_sources(project)?;
+        if !self.inputs.iter().all(SourceStamp::is_current) {
+            return Err(RenderBlocker(
+                "Accepted rendered audio changed during delivery.".into(),
+            ));
+        }
+        if !self.files.iter().all(SourceStamp::is_current) {
+            return Err(RenderBlocker(
+                "Delivery copies no longer match the accepted render.".into(),
+            ));
+        }
         crate::storage::check_cancelled(cancelled)?;
         self.output.commit()
     }
@@ -209,35 +234,23 @@ pub fn prepare_export_in_order(
     project.validate_sources_cancellable(cancelled)?;
     settings.validate_layout(project)?;
     let plan = delivery_plan(project, cancelled, settings.layout)?;
-    let plan: Vec<_> = source_order
-        .iter()
-        .map(|index| plan[*index].clone())
-        .collect();
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
-    let inputs = plan
+    let ordered = source_order
         .iter()
-        .map(|(_, path)| {
-            Ok((
-                path.clone(),
-                crate::storage::fingerprint_cancellable(path, cancelled)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, RenderBlocker>>()?;
-    let mut files = Vec::new();
+        .map(|&index| (index, &plan.files[index]));
     let groups: Vec<_> = if settings.layout == ExportLayout::Multichannel {
         vec![(
             "session-clean.wav".to_owned(),
-            plan.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+            ordered.map(|(_, file)| file.rendered.clone()).collect(),
             source_order[0],
         )]
     } else {
-        plan.iter()
-            .enumerate()
-            .map(|(i, (name, path))| (name.clone(), vec![path.clone()], source_order[i]))
+        ordered
+            .map(|(index, file)| (file.name.clone(), vec![file.rendered.clone()], index))
             .collect()
     };
-    for (name, paths, index) in groups {
+    let names = try_map(groups, |(name, paths, index)| {
         crate::storage::check_cancelled(cancelled)?;
         let source = &project.sources[index];
         let (format, bext) = source_format(source)?;
@@ -262,21 +275,18 @@ pub fn prepare_export_in_order(
             .open(&path)
             .and_then(|f| f.sync_all())
             .map_err(|e| crate::storage::context("flush exported WAV", &path, e))?;
-        files.push((
-            name,
-            crate::storage::fingerprint_cancellable(&path, cancelled)?,
-            metadata,
-        ));
+        Ok(name)
+    })?;
+    PreparedExport::complete(output, project, plan.inputs, &names, cancelled)
+}
+
+/// Confirms at publication that no source changed since it was hashed. Opening each one first
+/// tells a disconnected drive apart from a changed recording.
+fn check_sources(project: &Project) -> Result<(), RenderBlocker> {
+    for source in &project.sources {
+        crate::storage::SourceReader::open(&source.path)?;
     }
-    crate::storage::check_cancelled(cancelled)?;
-    Ok(PreparedExport {
-        output,
-        project: project.path().into(),
-        identity: project.delivery_identity()?,
-        files,
-        inputs,
-        layout: settings.layout,
-    })
+    Ok(project.validate_interactive_sources()?)
 }
 
 fn check_destination(destination: &Path) -> Result<(), RenderBlocker> {
@@ -318,13 +328,14 @@ fn delivery_plan(
     project: &Project,
     cancelled: Option<&AtomicBool>,
     layout: ExportLayout,
-) -> Result<Vec<(String, std::path::PathBuf)>, RenderBlocker> {
+) -> Result<DeliveryPlan, RenderBlocker> {
     project.require_alignment()?;
     let RenderState::Current { identity } = project.render() else {
         return Err(RenderBlocker(
             "only a current render can be exported".into(),
         ));
     };
+    let mut inputs = vec![SourceStamp::read(identity)?];
     let report: Report = serde_json::from_slice(&fs::read(identity)?)
         .map_err(|error| RenderBlocker(error.to_string()))?;
     let record = project.render_record().ok_or_else(|| RenderBlocker("A report path is not an accepted supervised render; Analyze and render before exporting.".into()))?;
@@ -344,6 +355,9 @@ fn delivery_plan(
         }
         let directory = identity.parent().unwrap_or(Path::new("."));
         for file in &record.files {
+            inputs.push(SourceStamp::read(&directory.join(&file.name))?);
+        }
+        try_map(&record.files, |file| {
             let path = directory.join(&file.name);
             if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
                 || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
@@ -352,7 +366,8 @@ fn delivery_plan(
                     "Accepted rendered audio changed; final export is blocked.".into(),
                 ));
             }
-        }
+            Ok(())
+        })?;
     }
     if report.output.stems.len() != project.sources.len() {
         return Err(RenderBlocker(
@@ -404,6 +419,16 @@ fn delivery_plan(
             Ok(identity.parent().unwrap_or(Path::new(".")).join(rendered))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    validate(&rendered)?;
-    Ok(names.into_iter().zip(rendered).collect())
+    validate_cancellable(&rendered, cancelled)?;
+    let files = names
+        .into_iter()
+        .zip(rendered)
+        .zip(&record.files)
+        .map(|((name, rendered), file)| PlannedFile {
+            name,
+            rendered,
+            sha256: file.sha256.clone(),
+        })
+        .collect();
+    Ok(DeliveryPlan { files, inputs })
 }

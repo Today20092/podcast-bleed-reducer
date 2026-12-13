@@ -431,7 +431,9 @@ mod tests {
             if let Event::Ready(identities, waveforms) = &events[ready] {
                 assert_eq!(identities.len(), 3);
                 for (source, identity) in sources.iter().zip(identities) {
-                    assert_eq!(source.fingerprint(None).unwrap(), identity.fingerprint);
+                    let fingerprint =
+                        crate::AudioSource::fingerprints(std::slice::from_ref(source), None);
+                    assert_eq!(fingerprint[0].as_ref().unwrap(), &identity.fingerprint);
                     assert_eq!(identity.metadata, source.metadata(None).unwrap());
                 }
                 assert!(waveforms.iter().all(|w| w.sample_count == 30_001));

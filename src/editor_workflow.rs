@@ -140,6 +140,7 @@ impl EditorAnalysisWorker {
         let mut timings = EditorAnalysisTimings::default();
         let stage = std::time::Instant::now();
         let snapshot = EditorAnalysisIdentity::capture(project)?;
+        let stamps = project.source_stamps()?;
         project
             .validate_sources_cancellable(Some(cancel))
             .map_err(|e| RenderBlocker(e.to_string()))?;
@@ -158,10 +159,12 @@ impl EditorAnalysisWorker {
             .map(|grid| grid.frame_count / u64::from(grid.sample_rate.max(1)))
             .max()
             .unwrap_or(0);
-        let audio = crate::parallel::try_map(project.audio_sources(), |source| {
+        let sources: Vec<_> = project.sources.iter().zip(&stamps).collect();
+        let audio = crate::parallel::try_map(sources, |(source, stamp)| {
             let mut counted = 0;
-            crate::analysis_audio::prepare_source_at_rate_with_feedback_in(
-                &source,
+            crate::analysis_audio::prepare_fingerprinted_source_in(
+                &source.audio_source(),
+                (&source.fingerprint, stamp),
                 &cache.join("audio"),
                 crate::ANALYSIS_SAMPLE_RATE,
                 Some(cancel),

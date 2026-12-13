@@ -169,11 +169,24 @@ pub(crate) fn prepare_source_at_rate_in(
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
-    prepare_source_at_rate_with_feedback_in(source, cache, output_rate, cancelled, &mut |_, _| {})
+    let stamp = crate::SourceStamp::read_source(source)?;
+    let fingerprint =
+        crate::AudioSource::fingerprints(std::slice::from_ref(source), cancelled).remove(0)?;
+    prepare_fingerprinted_source_in(
+        source,
+        (&fingerprint, &stamp),
+        cache,
+        output_rate,
+        cancelled,
+        &mut |_, _| {},
+    )
 }
 
-pub(crate) fn prepare_source_at_rate_with_feedback_in(
+/// `identity` is the source's fingerprint and a stamp read before the bytes were hashed, so an
+/// unchanged stamp after decoding means the decoded audio has that fingerprint.
+pub(crate) fn prepare_fingerprinted_source_in(
     source: &crate::AudioSource,
+    (fingerprint, source_stamp): (&str, &crate::SourceStamp),
     cache: &Path,
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
@@ -183,7 +196,6 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
         return Err(RenderBlocker("playback rate must be nonzero".into()));
     }
     check_cancelled(cancelled)?;
-    let fingerprint = source.fingerprint(cancelled)?;
     let key = crate::storage::sha256_hex(
         format!(
             "{fingerprint}/{AUDIO_DECODER_RECIPE}/{ANALYSIS_RESAMPLER_RECIPE}{}",
@@ -196,7 +208,7 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
         .as_bytes(),
     );
     let destination = cache.join(key);
-    if let Some(audio) = read_cached(&destination, &fingerprint, output_rate, cancelled)? {
+    if let Some(audio) = read_cached(&destination, fingerprint, output_rate, cancelled)? {
         return Ok(audio);
     }
     check_cancelled(cancelled)?;
@@ -232,7 +244,7 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
         ));
     }
     let identity = AnalysisAudioIdentity {
-        source_fingerprint: fingerprint.clone(),
+        source_fingerprint: fingerprint.into(),
         source: decoded.metadata,
         source_time_reference: decoded
             .bext
@@ -250,24 +262,24 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
     let audio_sha256 = format!("{:x}", converter.hash.finalize());
     drop(converter.writer);
     check_cancelled(cancelled)?;
-    if source.fingerprint(cancelled)? != fingerprint {
+    if crate::SourceStamp::read_source(source)? != *source_stamp {
         return Err(RenderBlocker(
             "source changed during analysis audio preparation".into(),
         ));
     }
-    let manifest = serde_json::to_vec(&Manifest {
+    let manifest = Manifest {
         identity,
         audio_sha256,
-    })
-    .map_err(|error| RenderBlocker(error.to_string()))?;
+    };
+    let bytes = serde_json::to_vec(&manifest).map_err(|error| RenderBlocker(error.to_string()))?;
     let mut metadata = File::create(staging.0.join("identity.json"))?;
-    metadata.write_all(&manifest)?;
+    metadata.write_all(&bytes)?;
     metadata.sync_all()?;
     drop(metadata);
     check_cancelled(cancelled)?;
     // Install only a complete directory. A cancelled/failed job never replaces accepted evidence.
     if destination.exists() {
-        if let Some(audio) = read_cached(&destination, &fingerprint, output_rate, cancelled)? {
+        if let Some(audio) = read_cached(&destination, fingerprint, output_rate, cancelled)? {
             return Ok(audio);
         }
         check_cancelled(cancelled)?;
@@ -276,31 +288,32 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
         let invalid = cache.join(format!(".invalid-{}-{stamp}-{nonce}", std::process::id()));
         fs::rename(&destination, invalid)?;
     }
-    publish_staging(
-        &staging.0,
-        &destination,
-        &fingerprint,
-        output_rate,
-        cancelled,
-    )
+    publish_staging(&staging.0, &destination, manifest, cancelled)
 }
 
+/// The staged samples were hashed as they were written and synced, so they are not read back.
 fn publish_staging(
     staging: &Path,
     destination: &Path,
-    fingerprint: &str,
-    output_rate: u32,
+    manifest: Manifest,
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
     if let Err(error) = fs::rename(staging, destination) {
         // Another publisher may have installed the same complete artifact after our check.
-        if let Some(audio) = read_cached(destination, fingerprint, output_rate, cancelled)? {
-            return Ok(audio);
-        }
-        return Err(error.into());
+        let Manifest { identity, .. } = &manifest;
+        return read_cached(
+            destination,
+            &identity.source_fingerprint,
+            identity.sample_rate,
+            cancelled,
+        )?
+        .ok_or_else(|| error.into());
     }
-    read_cached(destination, fingerprint, output_rate, cancelled)?
-        .ok_or_else(|| RenderBlocker("new analysis artifact failed integrity verification".into()))
+    Ok(PreparedAnalysisAudio {
+        identity: manifest.identity,
+        path: destination.join("audio.f32"),
+        audio_sha256: manifest.audio_sha256,
+    })
 }
 
 struct Staging(PathBuf);
@@ -593,28 +606,16 @@ mod publication_tests {
         let staging = Staging(root.join("losing-staging"));
         fs::create_dir(&staging.0).unwrap();
         // A publisher won after our existence check; its populated directory blocks rename.
-        let accepted = publish_staging(
-            &staging.0,
-            destination,
-            &winner.identity.source_fingerprint,
-            16_000,
-            None,
-        )
-        .unwrap();
+        let manifest = || Manifest {
+            identity: winner.identity.clone(),
+            audio_sha256: winner.audio_sha256.clone(),
+        };
+        let accepted = publish_staging(&staging.0, destination, manifest(), None).unwrap();
         assert_eq!(accepted.identity, winner.identity);
         assert_eq!(accepted.audio_sha256, winner.audio_sha256);
         assert!(staging.0.exists());
         fs::write(winner.path(), b"corrupt").unwrap();
-        assert!(
-            publish_staging(
-                &staging.0,
-                destination,
-                &winner.identity.source_fingerprint,
-                16_000,
-                None,
-            )
-            .is_err()
-        );
+        assert!(publish_staging(&staging.0, destination, manifest(), None).is_err());
         drop(staging);
         fs::remove_dir_all(root).unwrap();
     }

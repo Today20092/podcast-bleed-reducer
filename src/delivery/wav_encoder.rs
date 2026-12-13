@@ -40,6 +40,12 @@ pub(super) fn encode_delivery(
     frames: u64,
     cancelled: Option<&AtomicBool>,
 ) -> Result<(), RenderBlocker> {
+    if !matches!(format.bits_per_sample, 1..=32) {
+        return Err(RenderBlocker(format!(
+            "Unsupported {}-bit delivery encoding.",
+            format.bits_per_sample
+        )));
+    }
     format.channel_count =
         u16::try_from(inputs.len()).map_err(|_| RenderBlocker("Too many channels.".into()))?;
     format.block_alignment = format
@@ -137,4 +143,22 @@ pub(super) fn encode_delivery(
         .end()
         .map_err(|e| wav_error("finish exported WAV", destination, e))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impossible_bit_depths_are_refused_before_any_output() {
+        for bits in [0, 33, 64, u16::MAX] {
+            let mut format = WaveFmt::new_pcm_mono(48_000, 24);
+            format.bits_per_sample = bits;
+            let output = Path::new("never-created.wav");
+            let error = encode_delivery(&["missing.wav".into()], output, format, None, 1, None)
+                .unwrap_err();
+            assert!(error.0.contains("delivery encoding"), "{error}");
+            assert!(!output.exists());
+        }
+    }
 }

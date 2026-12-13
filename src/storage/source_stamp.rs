@@ -39,6 +39,11 @@ impl SourceStamp {
         })
     }
 
+    /// Whether the stamped file is still as it was, for a stamp of a whole file.
+    pub(crate) fn is_current(&self) -> bool {
+        Self::read(&self.path).is_ok_and(|now| now == *self)
+    }
+
     pub(crate) fn read_source(source: &crate::AudioSource) -> Result<Self, RenderBlocker> {
         let mut stamp = Self::read(&source.path)?;
         stamp.channel = source.channel;

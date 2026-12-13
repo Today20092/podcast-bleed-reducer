@@ -179,18 +179,26 @@ impl PreparedAudio {
         }
         #[cfg(test)]
         count_playback_work(0);
-        let stems = inputs
-            .iter()
-            .map(|path| {
+        let cache = crate::storage::root()?.join("playback-audio-v1");
+        let fingerprints = crate::AudioSource::fingerprints(inputs, Some(cancelled));
+        let stems = crate::parallel::try_map(
+            inputs
+                .iter()
+                .zip(&stamps)
+                .zip(fingerprints)
+                .collect::<Vec<_>>(),
+            |((source, stamp), fingerprint)| {
                 check_cancelled()?;
-                crate::analysis_audio::prepare_source_at_rate_in(
-                    path,
-                    &crate::storage::root()?.join("playback-audio-v1"),
+                crate::analysis_audio::prepare_fingerprinted_source_in(
+                    source,
+                    (&fingerprint?, stamp),
+                    &cache,
                     rate,
                     Some(cancelled),
+                    &mut |_, _| {},
                 )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            },
+        )?;
         check_cancelled()?;
         crate::audio_io::validate_source_metadata(
             &stems
