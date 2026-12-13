@@ -118,7 +118,7 @@ fn chain(path: &Path) -> Vec<(PathBuf, Wave)> {
         };
         let end = last
             .time_reference
-            .map(|start| start + last.data_len / block_align(&last.fmt));
+            .and_then(|start| start.checked_add(last.data_len / block_align(&last.fmt)));
         if wave.fmt != last.fmt || end.is_none() || end != wave.time_reference {
             break;
         }
@@ -256,6 +256,33 @@ pub(crate) mod tests {
                 .ok()
         );
         assert_eq!(samples(&root.join("261207-T001_0003.WAV")), [0.9]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn overflowing_timecode_ends_the_take() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let first = root.join("take_0001.wav");
+        write_part(&first, u64::MAX, &[0.1, 0.2]);
+        // Where a wrapped sum would place the second file.
+        write_part(&root.join("take_0002.wav"), 1, &[0.3]);
+        assert_eq!(parts(&first), [first]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_numbered_wav_names_are_candidates() {
+        let root = crate::audio_io::multichannel_tests::root();
+        for (name, next) in [
+            ("take_0001.wav", "take_0002.wav"),
+            ("interview.wav", "interview_0002.wav"),
+            ("take_001.wav", "take_002.wav"),
+            ("take_0001.flac", "take_0002.flac"),
+        ] {
+            std::fs::write(root.join(next), b"").unwrap();
+            let expected = (name == "take_0001.wav").then(|| root.join(next));
+            assert_eq!(next_part(&root.join(name)), expected, "{name}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
