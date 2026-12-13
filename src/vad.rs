@@ -76,6 +76,17 @@ pub(crate) fn prepare_analysis_tracks(
     })
 }
 
+#[cfg(test)]
+#[test]
+fn no_tracks_or_no_audio_yield_empty_facts() {
+    let facts = prepare_analysis_tracks(&[], 0, &AtomicU8::new(0), None, &|_| {}).unwrap();
+    assert!(facts.probabilities.is_empty());
+    assert!(noise_floors(&[]).is_empty());
+    assert_eq!(noise_floors(&[vec![]]), [f32::INFINITY]);
+    let silent = silero_frames(0, |_, _| unreachable!("no frame to read")).unwrap();
+    assert!(silent.is_empty());
+}
+
 /// The energy a fifth of each track stays below; an empty track has no floor to exceed.
 pub(crate) fn noise_floors(energies: &[Vec<f32>]) -> Vec<f32> {
     energies

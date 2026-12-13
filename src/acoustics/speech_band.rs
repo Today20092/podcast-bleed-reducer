@@ -25,15 +25,13 @@ impl SpeechBandFacts {
     pub(crate) fn levels(&self, track: usize) -> &[f32] {
         &self.levels[track]
     }
-    pub(crate) fn explained_correlation(&self, a: usize, b: usize) -> Option<&[f32]> {
+    /// Per-frame correlation of two different tracks, in either order.
+    pub(crate) fn explained_correlation(&self, a: usize, b: usize) -> &[f32] {
         let (a, b) = (a.min(b), a.max(b));
-        if a == b || b >= self.levels.len() {
-            return None;
-        }
         // Pairs are stored by ascending `a`, then ascending `b`.
         let pair = &self.pairs[a * self.levels.len() - a * (a + 1) / 2 + b - a - 1];
         debug_assert_eq!((pair.a, pair.b), (a, b));
-        Some(&pair.explained)
+        &pair.explained
     }
     #[cfg(test)]
     pub(crate) fn prepare(
@@ -42,7 +40,7 @@ impl SpeechBandFacts {
     ) -> Result<Self, RenderBlocker> {
         Self::prepare_blocks(
             tracks.to_vec(),
-            tracks[0].len(),
+            tracks.first().map_or(0, |track| track.len()),
             48_000,
             cancelled,
             |track, range, use_samples| {

@@ -73,7 +73,8 @@ pub(crate) fn prepare(
     cancelled: Option<&AtomicBool>,
     preprocessing: Preprocessing,
 ) -> Result<DetectorFacts, RenderBlocker> {
-    let frame_count = tracks[0].len().div_ceil(SOURCE_FRAME);
+    let sample_count = tracks.first().map_or(0, |track| track.len());
+    let frame_count = sample_count.div_ceil(SOURCE_FRAME);
     let mut probabilities = Vec::with_capacity(tracks.len());
     let mut energies = Vec::with_capacity(tracks.len());
     for (track, samples) in tracks.iter().enumerate() {
@@ -98,7 +99,7 @@ pub(crate) fn prepare(
         );
     }
     Ok(DetectorFacts {
-        sample_count: tracks[0].len(),
+        sample_count,
         probabilities,
         noise_floors: noise_floors(&energies),
         energies,

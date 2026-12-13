@@ -183,12 +183,12 @@ impl WaveformCache {
 
     fn time_at_frame(&self, frame: usize) -> TimePosition {
         self.grid()
-            .time_at_frame(frame as u64, Rounding::Ceil)
+            .time_at_frame(frame.min(self.sample_count) as u64, Rounding::Ceil)
             .expect("validated waveform time")
     }
 
     fn grid(&self) -> SourceTimebase {
-        SourceTimebase::new(self.sample_rate, self.sample_count as u64)
+        SourceTimebase::new(self.sample_rate.max(1), self.sample_count as u64)
             .expect("validated waveform grid")
     }
 
@@ -455,6 +455,19 @@ fn load_source_waveforms_in(
 mod tests {
     use super::*;
     use bwavfile::{WaveFmt, WaveWriter};
+
+    #[test]
+    fn empty_and_zero_rate_recordings_have_no_peaks_to_draw() {
+        for rate in [0, 48_000] {
+            let cache = WaveformCache::from_samples(&[], rate);
+            assert_eq!(cache.duration(), 0);
+            assert!(
+                cache
+                    .visible_peaks(&TimelineViewport::new(0), 800.0)
+                    .is_empty()
+            );
+        }
+    }
 
     #[test]
     fn channel_peaks_and_persisted_cache_do_not_alias_shared_file_paths() {

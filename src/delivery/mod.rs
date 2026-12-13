@@ -27,7 +27,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, atomic::AtomicBool},
+    sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
 };
 
 /// Counts sound-changing edits; a render or export publishes only for the count it started from.
@@ -36,16 +36,38 @@ pub struct RenderGeneration(Mutex<u64>);
 
 impl RenderGeneration {
     pub fn current(&self) -> u64 {
-        *self.hold()
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    /// Counting on past a poisoned lock is safe: it stays poisoned, so nothing can publish.
     pub fn invalidate(&self) {
-        let mut value = self.hold();
+        let mut value = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         *value = value.wrapping_add(1);
     }
     /// Publication keeps this guard through its final commit, so no edit can slip between.
-    fn hold(&self) -> MutexGuard<'_, u64> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    /// Fails for good once a commit panicked, because its outputs may be inconsistent.
+    fn hold(&self) -> Result<MutexGuard<'_, u64>, RenderBlocker> {
+        self.0.lock().map_err(|_| {
+            RenderBlocker(
+                "An earlier publication stopped unexpectedly. Restart CleanSlate, then try again."
+                    .into(),
+            )
+        })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_panicked_publication_refuses_every_later_one() {
+    let generation = RenderGeneration::default();
+    let commit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = generation.hold().unwrap();
+        panic!("commit stopped halfway");
+    }));
+    assert!(commit.is_err());
+    assert!(generation.hold().is_err());
+    generation.invalidate();
+    assert_eq!(generation.current(), 1);
+    assert!(generation.hold().is_err(), "counting does not clear it");
 }
 
 #[derive(Deserialize)]
@@ -173,7 +195,7 @@ impl PreparedExport {
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), RenderBlocker> {
         self.output.sync_all()?;
-        let guard = generation.hold();
+        let guard = generation.hold()?;
         if *guard != expected
             || project.path() != self.project
             || project.delivery_identity()? != self.identity

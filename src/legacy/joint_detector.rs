@@ -114,7 +114,12 @@ impl JointFacts {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Vec<Region>, RenderBlocker> {
         check_cancelled(cancelled)?;
-        let frames = self.band.levels[0].len();
+        // Sources may differ by one sample, so either side can hold one frame more.
+        let frames = self.band.levels.first().map_or(0, Vec::len);
+        let frames = facts
+            .probabilities
+            .iter()
+            .fold(frames, |frames, track| frames.min(track.len()));
         let tracks = self.band.levels.len();
         let mut floors = self.floors.clone();
         let mut leakage = self.leakage.clone();
@@ -302,13 +307,47 @@ fn quantile(mut values: Vec<f32>, fraction: f32) -> f32 {
     if values.is_empty() {
         return -200.0;
     }
-    let index = ((values.len() - 1) as f32 * fraction) as usize;
+    let last = values.len() - 1;
+    let index = ((last as f64 * f64::from(fraction)) as usize).min(last);
     *values.select_nth_unstable_by(index, f32::total_cmp).1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_or_shorter_evidence_is_never_indexed() {
+        let regions = |tracks: &[&[f32]], facts: &DetectorFacts| {
+            JointFacts::prepare(tracks, None)
+                .unwrap()
+                .regions(
+                    facts,
+                    AutomixParameters::default(),
+                    &OwnershipSettings::default(),
+                    None,
+                )
+                .unwrap()
+        };
+        let empty = |tracks| DetectorFacts {
+            sample_count: 0,
+            probabilities: vec![vec![]; tracks],
+            energies: vec![vec![]; tracks],
+            noise_floors: vec![f32::INFINITY; tracks],
+        };
+        assert!(regions(&[], &empty(0)).is_empty());
+        assert!(regions(&[&[], &[]], &empty(2)).is_empty());
+
+        // Speech evidence for one frame, sound for one sample more.
+        let sound = vec![0.1; FRAME + 1];
+        let mut short = facts(&[&sound[..FRAME], &sound[..FRAME]]);
+        short.sample_count = FRAME;
+        let found = regions(&[&sound, &sound], &short);
+        assert_eq!(
+            found.last().unwrap().end,
+            crate::timebase::detector_time(FRAME)
+        );
+    }
 
     fn signal(count: usize, phase: f32) -> Vec<f32> {
         (0..count)

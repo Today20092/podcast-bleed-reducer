@@ -164,8 +164,7 @@ impl SessionAcoustics {
         sources
             .filter(move |(source, _)| *source != target)
             .map(move |(source, &id)| {
-                let explained =
-                    band.explained_correlation(source, target).unwrap()[frame].clamp(0.0, 1.0);
+                let explained = band.explained_correlation(source, target)[frame].clamp(0.0, 1.0);
                 let direction = direction(source, target, self.fixed.tracks.len());
                 let fit = &self.transfers[direction];
                 let residual =
@@ -290,9 +289,10 @@ impl AcousticEvidenceCache {
         }
         let mut rooms = vec![vec![]; audio.len()];
         let mut solos = BTreeMap::<TrackId, Vec<usize>>::new();
+        let frame_count = fixed.band.levels.first().map_or(0, Vec::len);
         for label in project.reference_labels() {
-            let frames =
-                label.range.start.div_ceil(STEP) as usize..(label.range.end / STEP) as usize;
+            let frames = label.range.start.div_ceil(STEP) as usize
+                ..((label.range.end / STEP) as usize).min(frame_count);
             if label.active_speakers.is_empty() {
                 for (track, source) in project.sources.iter().enumerate() {
                     if label.reference_track.is_none_or(|id| id == source.track_id) {
@@ -300,12 +300,12 @@ impl AcousticEvidenceCache {
                             .extend(frames.clone().map(|frame| fixed.band.levels(track)[frame]));
                     }
                 }
-            } else if label.active_speakers.len() == 1 {
-                let source = project
+            } else if let [speaker] = label.active_speakers[..]
+                && let Some(source) = project
                     .sources
                     .iter()
-                    .find(|source| source.speaker_id == label.active_speakers[0])
-                    .unwrap();
+                    .find(|source| source.speaker_id == speaker)
+            {
                 solos.entry(source.track_id).or_default().extend(frames);
             }
         }
@@ -351,21 +351,18 @@ impl AcousticEvidenceCache {
                     status: TransferStatus::Unreliable,
                     reason: Some("Insufficient reliable solo acoustic evidence.".into()),
                 };
-                if selected.len() >= 3 {
-                    let levels: Vec<_> = selected
-                        .iter()
-                        .map(|&frame| {
-                            fixed.band.levels(target)[frame] - fixed.band.levels(source)[frame]
-                        })
-                        .collect();
-                    let explanations: Vec<_> = selected
-                        .iter()
-                        .map(|&frame| {
-                            fixed.band.explained_correlation(source, target).unwrap()[frame]
-                        })
-                        .collect();
-                    let explained = median(explanations).unwrap();
-                    let level = median(levels.clone()).unwrap();
+                let explanation = fixed.band.explained_correlation(source, target);
+                let levels: Vec<_> = selected
+                    .iter()
+                    .map(|&frame| {
+                        fixed.band.levels(target)[frame] - fixed.band.levels(source)[frame]
+                    })
+                    .collect();
+                if selected.len() >= 3
+                    && let Some(level) = median(levels.clone())
+                    && let Some(explained) =
+                        median(selected.iter().map(|&frame| explanation[frame]).collect())
+                {
                     let spread = levels
                         .iter()
                         .map(|value| (value - level).abs())
@@ -388,11 +385,7 @@ impl AcousticEvidenceCache {
                                 .map(|&frame| {
                                     fixed.band.levels(target)[frame]
                                         - fixed.band.levels(source)[frame]
-                                        + db(1.0
-                                            - fixed
-                                                .band
-                                                .explained_correlation(source, target)
-                                                .unwrap()[frame])
+                                        + db(1.0 - explanation[frame])
                                 })
                                 .collect(),
                         )
@@ -413,15 +406,7 @@ impl AcousticEvidenceCache {
                         fit.reason = None;
                         fit.reliability = candidate.comparison.worst_reference_explained;
                         if fit.level_db.is_none() {
-                            let differences = selected
-                                .iter()
-                                .map(|&frame| {
-                                    fixed.band.levels(target)[frame]
-                                        - fixed.band.levels(source)[frame]
-                                })
-                                .collect();
-                            fit.level_db =
-                                median(differences).map(|value| value.clamp(-120.0, 120.0));
+                            fit.level_db = median(levels).map(|value| value.clamp(-120.0, 120.0));
                         }
                         comparisons.push(candidate.comparison.clone());
                         candidates.push((source, target, candidate));

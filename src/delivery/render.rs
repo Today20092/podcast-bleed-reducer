@@ -229,7 +229,7 @@ impl PreparedSupervisedRender {
         cancelled: Option<&AtomicBool>,
     ) -> Result<PublishedSupervisedRender, RenderBlocker> {
         self.output.sync_all()?;
-        let guard = generation.hold();
+        let guard = generation.hold()?;
         crate::storage::check_cancelled(cancelled)?;
         if *guard != expected_generation
             || !self.record.snapshot.matches(project)

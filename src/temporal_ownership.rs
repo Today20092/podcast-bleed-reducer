@@ -89,11 +89,11 @@ impl TemporalEvidenceGrid {
                 "Evidence query is outside the native recording.".into(),
             ));
         }
-        Ok(self
-            .rows
+        self.rows
             .iter()
-            .map(|rows| rows[(time / OWNERSHIP_FRAME_TICKS) as usize].clone())
-            .collect())
+            .map(|rows| rows.get((time / OWNERSHIP_FRAME_TICKS) as usize).cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(|| RenderBlocker("Ownership evidence does not cover the recording.".into()))
     }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

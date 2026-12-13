@@ -11,6 +11,9 @@ pub type TimePosition = u64;
 pub const TICKS_PER_SECOND: u64 = 28_224_000;
 pub(crate) const DETECTOR_SAMPLE_RATE: u32 = 48_000;
 
+// Every supported target is 64-bit, so `u64 as usize` on frame counts and indexes is lossless.
+const _: () = assert!(usize::BITS == u64::BITS);
+
 /// Direction used when a physical time is not exactly representable on the target grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rounding {
