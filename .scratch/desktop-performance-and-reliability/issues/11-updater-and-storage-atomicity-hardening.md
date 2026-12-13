@@ -30,7 +30,7 @@
 - [x] Unit/platform tests verify Windows path-casing normalization in parent identity matching and RAII handle drop safety.
 - [x] `write_json` removes its `.tmp` file on write/rename error, and `package_check` preserves the primary error even if temp-directory cleanup fails (covered by tests).
 - [x] `AtomicOutput::commit` does not lose destination state on failed rename, and Unix atomic saves sync the parent directory.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
 
@@ -54,3 +54,7 @@ Skipped:
 Tests added: `preparation_refuses_an_installation_changed_after_its_only_validation`, `failed_journal_write_leaves_no_temporary_file`, `parent_wait_ignores_path_casing_and_closes_its_handle_on_unwind` (fails when the handle is leaked deliberately), `temporary_dir_is_removed_and_cleanup_never_hides_a_failed_check`, `failed_publish_keeps_the_existing_destination`, `failed_save_removes_its_temporary_file`.
 
 Checks on Windows: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings` (also with `--all-features`) and `cargo test --locked` pass. `scripts/check.ps1 -Local` was not run, because this work used a private target directory. The Unix-only directory sync was not compiled here. `scripts/test-updater-package.ps1` was not run.
+
+`scripts/test-updater-package.ps1` passed all nine cases on Windows with a throwaway signing key and test builds of this branch (1.1.0 to 1.1.1): success, self-check, gui-crash, gui-timeout, interrupted-swap, mixed, corrupt, locked and permissions.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

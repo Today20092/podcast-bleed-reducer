@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -26,9 +26,9 @@
 
 ## Acceptance criteria
 
-- [ ] Regression tests pass for: bad CLI `--report` usage (non-zero exit, no panic), empty-track/0-frame VAD & joint-detector inputs, `TimelineViewport` NaN inputs and `visible > total_samples`, `GainPointDrag::move_to` boundary collisions, Unicode case-only `Presets::rename` (e.g. `"Übung"` -> `"übung"`), multi-speaker `failed_labels` deduplication, and poisoned `RenderGeneration` refusing publish.
-- [ ] No unchecked `.unwrap()` / slice indexing remains in the listed production UI/CLI/analysis/project paths.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] Regression tests pass for: bad CLI `--report` usage (non-zero exit, no panic), empty-track/0-frame VAD & joint-detector inputs, `TimelineViewport` NaN inputs and `visible > total_samples`, `GainPointDrag::move_to` boundary collisions, Unicode case-only `Presets::rename` (e.g. `"Übung"` -> `"übung"`), multi-speaker `failed_labels` deduplication, and poisoned `RenderGeneration` refusing publish.
+- [x] No unchecked `.unwrap()` / slice indexing remains in the listed production UI/CLI/analysis/project paths.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
 
@@ -48,3 +48,15 @@ Done earlier in ticket 07: `GainPointDrag::move_to` and the `project/constraints
 Not changed: there is no `failed_labels` list any more; `reference_readiness` decides once per label, so a multi-speaker label cannot appear twice. The tutorial no longer exists. `u64 as usize` casts stay in my files, because every supported target is 64-bit and the cast loses nothing there.
 
 Tests: `non_finite_input_and_an_oversized_view_leave_a_usable_viewport`, the `Übung` to `übung` case in the preset test, `an_empty_selection_is_an_error_instead_of_a_panic`, `a_gain_point_just_outside_the_view_can_still_be_grabbed`.
+
+### Analysis, delivery and command line part
+
+- Speech detection, both detectors, acoustics, temporal evidence and the waveform cache accept empty or shorter input without indexing past the end.
+- `quantile` computes its index in `f64` and clamps it.
+- A publication that panicked leaves its lock poisoned, and every later render or export in that session is refused with a message to restart. Counting edits still works.
+- `u64 as usize` casts stay. `timebase.rs` stops the build on any target that is not 64-bit, so they cannot lose anything.
+- `--report` without a path, or with one that cannot be written, prints an error and exits with code 2.
+
+Tests: `missing_or_shorter_evidence_is_never_indexed`, `no_tracks_or_no_audio_yield_empty_facts`, `empty_and_zero_rate_recordings_have_no_peaks_to_draw`, `a_panicked_publication_refuses_every_later_one`, and the `--report` tests in `tests/package.rs`.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

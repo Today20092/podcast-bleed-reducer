@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Persistent analysis reader, binary waveform cache, and per-user cache storage; 05: Cursor-based effective envelope evaluation and parallel per-track render & export
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -29,11 +29,21 @@
 
 ## Acceptance criteria
 
-- [ ] Regression test verifies starting audition in `Processed` or `Removed` mode with `solo != 0` and `monitor < 1.0` never emits `Original` / unity samples on the initial buffer even under concurrent UI polling.
-- [ ] `AuditionSource::next()` performs zero mutex/RwLock operations, zero heap allocations, skips envelope evaluation in `Original` mode, and uses cursor-based evaluation in `Processed`/`Removed` modes.
-- [ ] Playback worker reuses open file handles and recycles `PlaybackBlock` buffers across blocks; idle playback performs zero periodic wakeups.
-- [ ] Zero `RwLock` `.unwrap()` calls remain in `audition.rs`; unit tests verify `track >= 64` solo handling, non-finite/`>1.0` monitor rejection in `LiveAudition`, and malformed BEXT `time_reference` overflow safety in `split_take.rs`.
-- [ ] `split_take::chain` does not open non-split WAV files during stamp checks.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] Regression test verifies starting audition in `Processed` or `Removed` mode with `solo != 0` and `monitor < 1.0` never emits `Original` / unity samples on the initial buffer even under concurrent UI polling.
+- [x] `AuditionSource::next()` performs zero mutex/RwLock operations, zero heap allocations, skips envelope evaluation in `Original` mode, and uses cursor-based evaluation in `Processed`/`Removed` modes.
+- [x] Playback worker reuses open file handles and recycles `PlaybackBlock` buffers across blocks; idle playback performs zero periodic wakeups.
+- [x] Zero `RwLock` `.unwrap()` calls remain in `audition.rs`; unit tests verify `track >= 64` solo handling, non-finite/`>1.0` monitor rejection in `LiveAudition`, and malformed BEXT `time_reference` overflow safety in `split_take.rs`.
+- [x] `split_take::chain` does not open non-split WAV files during stamp checks.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+Done. The device thread takes no lock and allocates nothing: settings are atomics, and blocks and envelopes pass through `crossbeam-queue` queues. Six blocks are recycled. Decoder files stay open. An idle worker sleeps until it is woken; before, it polled every millisecond.
+
+- `playback_reclamation` counts 0 allocations, reallocations and frees on the device side during steady play, edits and seeks.
+- The ignored tests `native_playback` and `native_restart` passed on a real output device. How it sounds was not judged by ear.
+- `split_take` overflow and file-name checks are done and tested.
+
+New dependency: `crossbeam-queue` 0.3.14, for a bounded queue that does not lock.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Persistent analysis reader, binary waveform cache, and per-user cache storage
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -27,12 +27,36 @@
 
 ## Acceptance criteria
 
-- [ ] Polyphonic multichannel WAVs are hashed once per unique container path across open, import, waveform load, and analysis prep.
-- [ ] Native render decodes each source track once (no discarded pre-pass) and writes through buffered I/O while preserving identical finiteness checks and atomic failure rollback.
-- [ ] Export preparation + publication computes output hashes inline, avoids duplicate `delivery_plan` / `validate_sources_cancellable` passes, and honors cancellation during rendered WAV validation (verified by a cancellation test).
-- [ ] `audio_io::waveform` streams chunks in O(bins) memory instead of loading the entire stem into RAM.
-- [ ] `report.json` generation uses structured serialization; regression test confirms a stem filename containing `"output": {` produces valid JSON.
-- [ ] Rendered WAV outputs are bit-identical to the prior implementation on existing test fixtures.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] Polyphonic multichannel WAVs are hashed once per unique container path across open, import, waveform load, and analysis prep.
+- [x] Native render decodes each source track once (no discarded pre-pass) and writes through buffered I/O while preserving identical finiteness checks and atomic failure rollback.
+- [x] Export preparation + publication computes output hashes inline, avoids duplicate `delivery_plan` / `validate_sources_cancellable` passes, and honors cancellation during rendered WAV validation (verified by a cancellation test).
+- [x] `audio_io::waveform` streams chunks in O(bins) memory instead of loading the entire stem into RAM.
+- [x] `report.json` generation uses structured serialization; regression test confirms a stem filename containing `"output": {` produces valid JSON.
+- [x] Rendered WAV outputs are bit-identical to the prior implementation on existing test fixtures.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+Done. A recording is hashed once per file, however many channels it supplies, and decoded once per render. Export hashes its copies while writing them. Publishing checks file stamps instead of reading everything again.
+
+Differences from the ticket:
+
+- A rendered WAV is still read once after it is written. Its header is completed last, so a hash taken while writing would not match the file.
+- `WaveWriter::create` already buffers its writes.
+- Publishing trusts the size, time and file identity of files hashed moments earlier. A change that keeps all of them would not be seen. Opening a project and Analyze still hash the sources.
+
+Synthetic session: 4 tracks, 600 s, 48 kHz PCM24, release builds, old and new run in turn three times on a machine about half busy. Median seconds:
+
+| Step | Before (`5a74e78`) | After |
+| --- | --- | --- |
+| Analyze, empty cache | 24.16 | 8.91 |
+| Analyze, decoded audio cached | 16.26 | 5.04 |
+| Final render | 8.00 | 1.44 |
+| PCM24 export | 8.11 | 2.20 |
+| Waveforms, cached | 0.354 | 0.079 |
+| Waveforms, first load | 1.50 | 1.59 (unchanged within noise) |
+| Create project | 0.268 | 0.083 |
+
+The four rendered files, the effective envelope key and the temporal evidence key are identical in all runs. Peak working set over the whole session: 154 MB before, 158 MB after.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

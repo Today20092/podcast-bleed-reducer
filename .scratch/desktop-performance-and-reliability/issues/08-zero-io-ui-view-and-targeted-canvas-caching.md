@@ -35,7 +35,7 @@
 - [x] `TimelineCanvas::draw` does not evaluate `gain_bounds_time` when displaying `Original` only, and playhead overlay redraws perform zero label string allocations.
 - [x] Paused reference audition does not subscribe to `window::frames()`.
 - [x] Before/after `editor_benchmark` / `preview_benchmark` measurements are recorded in Comments.
-- [ ] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` build pass cleanly.
+- [x] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` build pass cleanly.
 
 ## Comments
 
@@ -63,3 +63,5 @@ Measurements: unoptimized dev build, synthetic session of 3 tracks, 10 minutes, 
 The probe has no direct "unrelated message" mode for the old code; the before value is its full-rebuild time, which is what the old revision bump caused. Moving the viewport still rebuilds everything, so panning does not improve and locked follow is 3 to 4 % slower. Both exceed the 16.7 ms budget in this unoptimized build, before and after.
 
 `preview_benchmark --project 10`: gain edit median 3.88 to 3.30 ms (p95 5.00 to 3.60), warm analysis 27.4 to 27.8 s, project load 5.47 to 5.18 s. One run each, so treat the small differences as noise. This ticket does not change analysis. Cold analysis was not compared, because the second run reused the first run's cache.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch. In the real app, a 10-minute 4-track project opened, analyzed and redrew correctly, and an idle window used no measurable processor time over 5 seconds.

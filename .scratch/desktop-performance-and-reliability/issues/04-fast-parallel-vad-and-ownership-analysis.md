@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Persistent analysis reader, binary waveform cache, and per-user cache storage
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -27,11 +27,31 @@
 
 ## Acceptance criteria
 
-- [ ] Silero speech detection runs in parallel across tracks with reused per-frame buffers and produces identical probabilities/noise floors (within floating-point determinism) and honors cancellation.
-- [ ] Ownership inference uses `OwnershipModel::predictor()` and indexed feature evaluation with zero per-frame `Vec` allocations, producing identical probabilities and regions on existing fixtures.
-- [ ] `TemporalEvidenceGrid` identity hashing uses streaming binary bytes (no JSON serialization buffer), and `optimize_evidence` / `optimize_project_evidence` avoid full-grid clones and dense `BTreeSet` construction.
-- [ ] `prepared_analysis` and `joint_detector` parallelize independent track/pair work deterministically with cancellation support.
-- [ ] Before/after multi-track Analyze wall-clock time and peak memory are recorded in Comments.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] Silero speech detection runs in parallel across tracks with reused per-frame buffers and produces identical probabilities/noise floors (within floating-point determinism) and honors cancellation.
+- [x] Ownership inference uses `OwnershipModel::predictor()` and indexed feature evaluation with zero per-frame `Vec` allocations, producing identical probabilities and regions on existing fixtures.
+- [x] `TemporalEvidenceGrid` identity hashing uses streaming binary bytes (no JSON serialization buffer), and `optimize_evidence` / `optimize_project_evidence` avoid full-grid clones and dense `BTreeSet` construction.
+- [x] `prepared_analysis` and `joint_detector` parallelize independent track/pair work deterministically with cancellation support.
+- [x] Before/after multi-track Analyze wall-clock time and peak memory are recorded in Comments.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+Done. Speech detection, acoustic features and ownership run per track in parallel through `src/parallel.rs`, with cancellation and a fixed result order.
+
+Difference from the ticket: the evidence identity is still the digest of the same JSON text, now hashed while it is written instead of being built in memory. Hashing binary values would change the digest and mark every saved analysis as stale.
+
+Synthetic session: 4 tracks, 600 s, 48 kHz PCM24, release builds, old and new run in turn three times on a machine about half busy. Median seconds:
+
+| Step | Before (`5a74e78`) | After |
+| --- | --- | --- |
+| Analyze, empty cache | 24.16 | 8.91 |
+| Analyze, decoded audio cached | 16.26 | 5.04 |
+| Final render | 8.00 | 1.44 |
+| PCM24 export | 8.11 | 2.20 |
+| Waveforms, cached | 0.354 | 0.079 |
+| Waveforms, first load | 1.50 | 1.59 (unchanged within noise) |
+| Create project | 0.268 | 0.083 |
+
+The four rendered files, the effective envelope key and the temporal evidence key are identical in all runs. Peak working set over the whole session: 154 MB before, 158 MB after.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

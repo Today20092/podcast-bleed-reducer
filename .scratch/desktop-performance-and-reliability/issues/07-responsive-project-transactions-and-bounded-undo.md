@@ -31,7 +31,7 @@
 - [x] `rebuild_runtime()` queries each source's filesystem metadata at most once per pass regardless of reference/protection count.
 - [x] Undo stacks enforce their cap (evicting oldest entries) and are not duplicated into background worker snapshots.
 - [x] Explicit `Save`, `Save As`, and safe-close flush pending recovery writes synchronously before completing.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
 
@@ -47,3 +47,9 @@ Done on `perf/desktop-performance-reliability-1`.
 Not done as written: `content_identity` streams into SHA-256 without the intermediate `Vec<u8>` and without `unwrap()`, but still builds a `serde_json::Value`. Saved projects store a digest of the `Value` form, which sorts keys at every nested level and widens `f32` to `f64`. Writing the project directly changes that digest and would mark every saved project as modified. Removing the `Value` needs a custom sorting serializer; a drag now computes the digest once, not per tick, so the gain did not justify it. A test compares the digest with the old computation.
 
 Tests: `content_identity_keeps_the_digest_saved_by_earlier_versions`, stamp-count, undo-cap, background save/flush/Save As and rollback tests in `src/project`; `dragging_a_dial_previews_and_saves_one_undoable_edit_on_release`; `dragging_gain_rebuilds_only_its_track_until_the_commit`; `queued_snapshots_coalesce_and_flush_publishes_the_newest`. The full root suite and clippy passed (library: 246 passed, 11 ignored; 239 passed before).
+
+The `content_identity` box stays open on purpose: it still builds a `serde_json::Value`, because the saved digest depends on that key order. It no longer calls `unwrap()`, and a test pins the digest to the old one.
+
+Checked in the real app: dragging the attenuation dial from -18 to -9 dB moved the curves and left one undo step, which restored -18 dB in the recovery file.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

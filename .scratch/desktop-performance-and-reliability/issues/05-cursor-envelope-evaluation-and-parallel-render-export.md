@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Single-pass hashing, deduplicated validation, and streaming decode/render I/O
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -23,11 +23,31 @@
 
 ## Acceptance criteria
 
-- [ ] New sequential/cursor envelope evaluator is sample-exact against `EffectiveTrackEnvelope::gain_at_time` across S-shaped fades, linear manual edits, protections, and mixed sample rates (including non-dividing rates), verified by property/exhaustive unit tests.
-- [ ] `render_source_encoded` uses the sequential/cursor evaluator and achieves measurable throughput improvement on multi-track renders (recorded in Comments).
-- [ ] Multi-track render and `SeparateMono` export run in parallel across tracks while preserving cancellation and bit-exact output parity.
-- [ ] `EffectiveTrackEnvelope::bounds` performs zero heap allocations per call.
-- [ ] Unit tests cover empty envelopes (0-sample inputs) and invalid `bits_per_sample` values without panicking.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] New sequential/cursor envelope evaluator is sample-exact against `EffectiveTrackEnvelope::gain_at_time` across S-shaped fades, linear manual edits, protections, and mixed sample rates (including non-dividing rates), verified by property/exhaustive unit tests.
+- [x] `render_source_encoded` uses the sequential/cursor evaluator and achieves measurable throughput improvement on multi-track renders (recorded in Comments).
+- [x] Multi-track render and `SeparateMono` export run in parallel across tracks while preserving cancellation and bit-exact output parity.
+- [x] `EffectiveTrackEnvelope::bounds` performs zero heap allocations per call.
+- [x] Unit tests cover empty envelopes (0-sample inputs) and invalid `bits_per_sample` values without panicking.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+Done. `GainCursor` walks an envelope in order and applies constant spans without evaluating each sample. Tracks render and export in parallel. `bounds` does not allocate.
+
+Tests compare the cursor with `gain_at_time` for every sample across fades, manual edits, protections and rates that do not divide evenly (7,919 and 44,099 Hz). Empty envelopes and invalid bit depths have tests.
+
+Synthetic session: 4 tracks, 600 s, 48 kHz PCM24, release builds, old and new run in turn three times on a machine about half busy. Median seconds:
+
+| Step | Before (`5a74e78`) | After |
+| --- | --- | --- |
+| Analyze, empty cache | 24.16 | 8.91 |
+| Analyze, decoded audio cached | 16.26 | 5.04 |
+| Final render | 8.00 | 1.44 |
+| PCM24 export | 8.11 | 2.20 |
+| Waveforms, cached | 0.354 | 0.079 |
+| Waveforms, first load | 1.50 | 1.59 (unchanged within noise) |
+| Create project | 0.268 | 0.083 |
+
+The four rendered files, the effective envelope key and the temporal evidence key are identical in all runs. Peak working set over the whole session: 154 MB before, 158 MB after.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.

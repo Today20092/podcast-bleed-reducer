@@ -24,8 +24,8 @@
 - [x] No synchronous `rfd::FileDialog` or `rfd::MessageDialog` calls remain inside `CleanSlateApp::update()` (with guard state preventing duplicate concurrent dialogs).
 - [x] `Message::UpdateHealth` runs `health_acknowledge()` asynchronously off the UI thread and preserves exit-on-failure behavior.
 - [x] All background worker threads spawned via `worker_lifetime` have descriptive names.
-- [ ] Safe-close is not blocked indefinitely by external link openers or cancelled updater downloads (covered by deterministic tests).
-- [ ] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` build pass cleanly.
+- [x] Safe-close is not blocked indefinitely by external link openers or cancelled updater downloads (covered by deterministic tests).
+- [x] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` build pass cleanly.
 
 ## Comments
 
@@ -42,3 +42,9 @@ Behaviour change: cancelling the export folder dialog keeps the folder chosen be
 Still on the window thread: saving the project file itself (Save, Save As) and loading `sound-presets.json` when the preset dialog opens. The ticket does not list them.
 
 Tests: `one_native_dialog_opens_at_a_time_and_cancel_changes_nothing`, `a_failed_startup_health_check_still_exits`, the link-opener and thread-name checks in `worker_lifetime`, and the existing preference, preset and support-intro tests, adapted to wait for the background save. The native dialogs themselves have no automated test. Checked by hand on Windows with temporary app data: the import dialog disables the window behind it, that window keeps responding, cancel enables it again, and the app closes with exit code 0. The other dialogs, macOS and Linux were not tried.
+
+Found while closing the real app: the plain Windows dialog shows and returns Yes and No, not the custom labels, so the app ignored every answer and the window could not be closed with a project open. This was already so on `main`. `save_before_close` now accepts both forms. Cancel, No and Yes were each checked in the real app.
+
+Cancelling an updater download is done and tested with the updater work.
+
+`scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.
