@@ -83,6 +83,8 @@ untrusted-code sandbox.
 One machine-wide coordinator mutex covers canonical claims and all steps. A new
 claim is written atomically as `Status: claimed` with `Assignee: overnight/<run_id>`
 only after dependencies, workspace and all selected commands pass validation.
+The claim also takes the ticket's [shared reservation](agents/issue-tracker.md#coordination-across-worktrees),
+so tickets held in another worktree are skipped as `claimed-other`.
 Other owners and stale claims are never stolen automatically. Preparing a
 checkpoint before the claim keeps interrupted claim acquisition reviewable.
 
@@ -143,8 +145,10 @@ The suite covers dry-run order/dependencies/ownership, branch/commit mismatch,
 stale claims, verified restart, tracked/untracked edits, failed-test stop/resume,
 timeout retry, maximum retry count, last-good backups, forbidden Cargo
 policy/override paths and competing coordinator exclusion. Evidence and
-failure receipts remain in the printed temporary directory. No real product is
-built or ticket claimed by these fixtures.
+failure receipts remain in the printed temporary directory. Tickets cite these
+directories, so delete only the exact path your own run printed, never a
+`cleanslate-runner-*` pattern. No real product is built or ticket claimed by
+these fixtures.
 
 `scripts/test-runner-source-identity.ps1` is the focused source-review regression:
 fixed temporary fixtures change tracked source, untracked source, branch or HEAD

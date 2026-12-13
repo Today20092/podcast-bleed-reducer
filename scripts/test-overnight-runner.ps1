@@ -33,6 +33,7 @@ if ($result.tasks[1].status -ne 'checks-passed') { $result.tasks | ConvertTo-Jso
 $checkpoint=Get-Content -LiteralPath (Join-Path $temporary 'runs/fixture/ticket-2.json') -Raw | ConvertFrom-Json
 if (($checkpoint.commands[0].execution.policy.PSObject.Properties.Name -join ',') -ne 'TimeoutSeconds') { throw 'Runner command policy must retain only its timeout, without memory limits.' }
 if ((Get-Content -LiteralPath (Join-Path $tracker '2-fixture.md') -Raw) -notmatch 'Status: claimed') { throw 'Command success improperly closed the ticket.' }
+if ((& (Join-Path $PSScriptRoot 'ticket.ps1') status 2 -RepositoryRoot $repository).Owner -ne 'overnight/fixture') { throw 'The overnight claim must reserve its ticket for every worktree.' }
 $calls = Join-Path $temporary 'output/calls.txt'
 if (@(Get-Content -LiteralPath $calls).Count -ne 1) { throw 'Selected command did not run exactly once.' }
 $result = & $runner -RepositoryRoot $repository -QueuePath $queuePath -PlanPath $planPath -StateRoot (Join-Path $temporary 'runs') -Start
@@ -53,6 +54,7 @@ if ($result.tasks[1].reason -ne 'source-changed') { throw 'Restart ignored untra
 $plan.workspaces.desktop.commit=(& git -C $repository rev-parse HEAD).Trim()
 
 function Select-Scenario([string]$RunId, [string]$Operation, [switch]$Artifact) {
+    foreach ($id in 2,4) { Remove-Item -LiteralPath (Join-Path $repository ".git/cleanslate-claims/offline-supervised-editor--000$id.json") -ErrorAction SilentlyContinue }
     "# Fixture 2`nStatus: open`nReadiness: ready-for-agent`nBlocked by: none`n" | Set-Content -LiteralPath (Join-Path $tracker '2-fixture.md')
     "# Fixture 4`nStatus: open`nReadiness: ready-for-agent`nBlocked by: none`n" | Set-Content -LiteralPath (Join-Path $tracker '4-fixture.md')
     $script:queue.tasks=@(@{id=2;ticket='2-fixture.md';lane='desktop';blocked_by=@()},@{id=4;ticket='4-fixture.md';lane='desktop';blocked_by=@()})
