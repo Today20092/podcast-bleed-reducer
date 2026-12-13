@@ -156,6 +156,14 @@ fn dialog_start_directory() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Lock a status line whose only value is one replaceable string. A writer that panicked left
+/// a complete older or newer line, so a poisoned lock is safe to read and overwrite.
+fn status_line(status: &Mutex<String>) -> std::sync::MutexGuard<'_, String> {
+    status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 const AUDIO_EXTENSIONS: &[&str] = &[
     "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
 ];
@@ -6460,10 +6468,13 @@ impl CleanSlateApp {
         if !self.can_prepare_export() {
             return;
         }
+        let Some(project) = &self.project else {
+            return;
+        };
         self.export.dialog = Some(ExportDialog {
             settings: crate::ExportSettings {
                 layout: crate::ExportLayout::SeparateMono,
-                encoding: self.project.as_ref().unwrap().export_encoding(),
+                encoding: project.export_encoding(),
             },
             destination: None,
         });
@@ -6533,7 +6544,9 @@ impl CleanSlateApp {
             return;
         };
         let settings = dialog.settings;
-        let project = self.project.as_mut().unwrap();
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
         if let Err(error) = settings.validate_layout(project) {
             self.messages = vec![error.to_string()];
             return;
@@ -6980,12 +6993,11 @@ impl CleanSlateApp {
             }
             Speaker1 | Speaker2 | Speaker3 | Speaker4 | Speaker5 | Speaker6 | Speaker7
             | Speaker8 => {
-                let index = (0..8)
-                    .find(|&index| Command::speaker(index) == Some(command))
-                    .unwrap();
+                let index = (0..8).find(|&index| Command::speaker(index) == Some(command));
                 self.project
                     .as_ref()
-                    .and_then(|p| p.sources.get(index))
+                    .zip(index)
+                    .and_then(|(project, index)| project.sources.get(index))
                     .map(|source| {
                         Message::ReferenceSpeaker(
                             source.speaker_id,
@@ -7527,7 +7539,7 @@ impl CleanSlateApp {
     fn update_status(&mut self, status: String) {
         self.app_feedback = Some(status.clone());
         if let Some(dialog) = &self.update_dialog {
-            *dialog.status.lock().unwrap_or_else(|p| p.into_inner()) = status.clone();
+            *status_line(&dialog.status) = status.clone();
         }
         self.messages.push(status);
     }
@@ -7653,7 +7665,7 @@ impl CleanSlateApp {
             && dialog.prepared.is_none()
             && let Ok(Some(prepared)) = crate::updater::pending()
         {
-            *dialog.status.lock().unwrap_or_else(|p|p.into_inner())="A verified update is already staged. Restart to install it, or resume recovery to retain the current version.".into();
+            *status_line(&dialog.status)="A verified update is already staged. Restart to install it, or resume recovery to retain the current version.".into();
             dialog.prepared = Some(prepared);
             return Task::none();
         }
@@ -7697,12 +7709,11 @@ impl CleanSlateApp {
                     .map(|()| UpdateOutcome::Cleaned(crate::updater::eligible()))
             } else if command == DownloadUpdate {
                 crate::updater::download(&offer.unwrap(), &cancel, &mut |message| {
-                    *status.lock().unwrap_or_else(|p| p.into_inner()) = message;
+                    *status_line(&status) = message;
                 })
                 .map(UpdateOutcome::Downloaded)
             } else {
-                *status.lock().unwrap_or_else(|p| p.into_inner()) =
-                    "Checking GitHub releases…".into();
+                *status_line(&status) = "Checking GitHub releases…".into();
                 let eligibility = crate::updater::eligible();
                 crate::updater::check(env!("CARGO_PKG_VERSION"), prereleases, &cancel)
                     .map(|offer| UpdateOutcome::Checked(offer, eligibility))
@@ -7800,7 +7811,7 @@ impl CleanSlateApp {
                     }
                     Err(error) => error,
                 };
-                *dialog.status.lock().unwrap_or_else(|p| p.into_inner()) = status;
+                *status_line(&dialog.status) = status;
             }
             return Task::none();
         }
@@ -8421,8 +8432,10 @@ impl CleanSlateApp {
                 }
             }
             Message::SaveTrackName => {
-                if let Some((index, name)) = self.track_name_draft.clone() {
-                    match self.project.as_mut().unwrap().rename_track(index, name) {
+                if let Some((index, name)) = self.track_name_draft.clone()
+                    && let Some(project) = self.project.as_mut()
+                {
+                    match project.rename_track(index, name) {
                         Ok(()) => {
                             self.track_name_draft = None;
                             self.messages.clear();
@@ -8543,16 +8556,16 @@ impl CleanSlateApp {
                 self.gain_menu = None;
                 self.reference_menu = None;
                 if self.selection_track == Some(track)
-                    && self
+                    && let Some(speaker) = self
                         .project
                         .as_ref()
-                        .is_some_and(|p| track < p.sources.len())
+                        .and_then(|project| project.sources.get(track))
+                        .map(|source| source.speaker_id)
                     && let Some((start, end)) = self.timeline.selection()
                     && start < end
                 {
                     self.capture_calibration_range(start, end);
-                    self.reference_speakers =
-                        vec![self.project.as_ref().unwrap().sources[track].speaker_id];
+                    self.reference_speakers = vec![speaker];
                     self.calibration_error = None;
                     self.reference_menu = Some((track, point));
                     self.begin_reference_audition();
@@ -8997,13 +9010,11 @@ impl CleanSlateApp {
                         .manual_edits
                         .iter_mut()
                         .find(|edit| edit.id == id)
-                        && time > edit.points[0].time
-                        && time < edit.points.last().unwrap().time
-                        && !edit.points.iter().any(|point| point.time == time)
+                        && let after = edit.points.partition_point(|point| point.time < time)
+                        && let Some(&left) = after.checked_sub(1).and_then(|i| edit.points.get(i))
+                        && let Some(&right) = edit.points.get(after)
+                        && right.time != time
                     {
-                        let after = edit.points.partition_point(|point| point.time < time);
-                        let left = edit.points[after - 1];
-                        let right = edit.points[after];
                         let gain = left.gain
                             + (right.gain - left.gain) * (time - left.time) as f32
                                 / (right.time - left.time) as f32;
@@ -9626,11 +9637,7 @@ impl CleanSlateApp {
             .into();
         }
         if let Some(dialog) = &self.update_dialog {
-            let status = dialog
-                .status
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone();
+            let status = status_line(&dialog.status).clone();
             let mut body = column![
                 text("CleanSlate updates").size(24),
                 text(format!("Installed: {}", env!("CARGO_PKG_VERSION"))),
@@ -10467,7 +10474,9 @@ impl CleanSlateApp {
     }
 
     fn export_settings_view<'a>(&'a self, dialog: &'a ExportDialog) -> Element<'a, Message> {
-        let project = self.project.as_ref().unwrap();
+        let Some(project) = &self.project else {
+            return iced::widget::space().into();
+        };
         let mut content = column![
             text("Export WAV files").size(24),
             text(format!(
@@ -10828,9 +10837,12 @@ impl CleanSlateApp {
                     );
                     continue;
                 }
-                let project = self.project.as_ref().unwrap();
-                let index = accepted.unwrap();
-                let source = &project.sources[index];
+                let (Some(project), Some(index)) = (&self.project, accepted) else {
+                    continue;
+                };
+                let Some(source) = project.sources.get(index) else {
+                    continue;
+                };
                 let filename = source.display_name();
                 let mut short_name = filename.chars().take(24).collect::<String>();
                 if filename.chars().count() > 24 {
@@ -11601,28 +11613,23 @@ impl CleanSlateApp {
             if let Some(project) = &self.project {
                 for (index, source) in project.sources.iter().enumerate() {
                     let speaker = source.speaker_id;
-                    menu = menu.push(
-                        row![
-                            container(
-                                text(self.shortcuts.hint(
-                                    Command::speaker(index).expect("at most eight speakers")
-                                ))
-                                .size(13)
-                            )
-                            .padding(4)
-                            .style(editor_panel),
-                            self.shortcut_control(
-                                Command::speaker(index).expect("at most eight speakers"),
-                                iced::widget::checkbox(self.reference_speakers.contains(&speaker))
-                                    .label(format!("Speaker {}", speaker.0))
-                                    .on_toggle(move |active| Message::ReferenceSpeaker(
-                                        speaker, active
-                                    ))
-                            )
+                    let choice = iced::widget::checkbox(self.reference_speakers.contains(&speaker))
+                        .label(format!("Speaker {}", speaker.0))
+                        .on_toggle(move |active| Message::ReferenceSpeaker(speaker, active));
+                    // Only the first eight speakers have a shortcut.
+                    let choice: Element<'_, Message> = match Command::speaker(index) {
+                        Some(command) => row![
+                            container(text(self.shortcuts.hint(command)).size(13))
+                                .padding(4)
+                                .style(editor_panel),
+                            self.shortcut_control(command, choice)
                         ]
                         .spacing(8)
-                        .align_y(iced::Center),
-                    );
+                        .align_y(iced::Center)
+                        .into(),
+                        None => choice.into(),
+                    };
+                    menu = menu.push(choice);
                 }
                 menu = menu.push(
                     row![

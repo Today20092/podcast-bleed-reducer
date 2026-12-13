@@ -783,3 +783,33 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
     );
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_gain_point_just_outside_the_view_can_still_be_grabbed() {
+    let mut viewport = rust_app::timeline::TimelineViewport::new(100 * rust_app::TICKS_PER_SECOND);
+    viewport.zoom_at(500.0, 1000.0, 1.0);
+    let time = (viewport.start() - viewport.visible_samples() * 0.004) as u64;
+    let constraints = rust_app::GainConstraints {
+        manual_edits: vec![rust_app::ManualGainEdit {
+            id: 7,
+            source: rust_app::SourceBinding {
+                track: rust_app::TrackId(1),
+                fingerprint: "test-only".into(),
+            },
+            points: vec![rust_app::EnvelopePoint { time, gain: 0.5 }],
+            interpolation: rust_app::ManualInterpolation::Linear,
+        }],
+        protections: vec![],
+    };
+    let hit = |x| {
+        let pointer = rust_app::GainPointer {
+            x,
+            y: 32.0,
+            width: 1000.0,
+            height: 64.0,
+        };
+        rust_app::hit_gain_point(&constraints, rust_app::TrackId(1), &viewport, pointer)
+    };
+    assert_eq!(hit(3.0), Some((7, 0)));
+    assert_eq!(hit(7.0), None);
+}

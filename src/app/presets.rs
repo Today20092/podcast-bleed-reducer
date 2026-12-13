@@ -91,26 +91,23 @@ impl CleanSlateApp {
             return Task::none();
         };
         if command == ApplyPreset {
+            let Some(project) = self.project.as_mut() else {
+                dialog.error = Some("Open a project first.".into());
+                return Task::none();
+            };
             let result = dialog
                 .collection
                 .get(&dialog.selected)
                 .ok_or_else(|| "Choose a preset.".into())
-                .and_then(|sound| {
-                    self.project
-                        .as_mut()
-                        .ok_or_else(|| "Open a project first.".to_string())?
-                        .apply_sound(sound)
-                        .map_err(|e| e.to_string())
-                });
+                .and_then(|sound| project.apply_sound(sound).map_err(|e| e.to_string()));
             match result {
                 Ok(true) => {
-                    let project = self.project.as_ref().unwrap();
                     self.preview_parameters = project.parameters();
                     self.analysis.update_parameters(project);
                     self.export.invalidate();
                 }
                 Ok(false) => {}
-                Err(error) => self.preset_dialog.as_mut().unwrap().error = Some(error),
+                Err(error) => dialog.error = Some(error),
             }
             return Task::none();
         }
@@ -199,7 +196,9 @@ impl CleanSlateApp {
     }
 
     pub(super) fn preset_view(&self) -> Element<'_, Message> {
-        let dialog = self.preset_dialog.as_ref().unwrap();
+        let Some(dialog) = &self.preset_dialog else {
+            return iced::widget::space().into();
+        };
         let current = crate::SoundSettings::from(self.preview_parameters);
         let modified = dialog
             .collection

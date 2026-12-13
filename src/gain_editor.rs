@@ -29,14 +29,19 @@ pub struct GainPointer {
     pub height: f32,
 }
 
+/// How close, in pixels, a click must be to a point.
+const HIT_RADIUS: f32 = 9.0;
+
 pub fn hit_gain_point(
     constraints: &GainConstraints,
     track: TrackId,
     viewport: &TimelineViewport,
     pointer: GainPointer,
 ) -> Option<(u64, usize)> {
-    let start = viewport.start().max(0.0) as u64;
-    let end = (viewport.start() + viewport.visible_samples()).ceil() as u64;
+    // A point just outside the view can still be drawn under the pointer.
+    let reach = f64::from(HIT_RADIUS / pointer.width.max(1.0)) * viewport.visible_samples();
+    let start = (viewport.start() - reach).max(0.0) as u64;
+    let end = (viewport.start() + viewport.visible_samples() + reach).ceil() as u64;
     constraints
         .manual_edits
         .iter()
@@ -50,7 +55,7 @@ pub fn hit_gain_point(
                 .find_map(|(offset, point)| {
                     let x = viewport.x_for_sample(point.time, pointer.width);
                     let y = gain_y(point.gain, pointer.height);
-                    ((pointer.x - x).hypot(pointer.y - y) <= 9.0)
+                    ((pointer.x - x).hypot(pointer.y - y) <= HIT_RADIUS)
                         .then_some((edit.id, first + offset))
                 })
         })

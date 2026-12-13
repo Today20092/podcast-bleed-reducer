@@ -41,4 +41,4 @@ Behaviour change: cancelling the export folder dialog keeps the folder chosen be
 
 Still on the window thread: saving the project file itself (Save, Save As) and loading `sound-presets.json` when the preset dialog opens. The ticket does not list them.
 
-Tests: `one_native_dialog_opens_at_a_time_and_cancel_changes_nothing`, `a_failed_startup_health_check_still_exits`, the link-opener and thread-name checks in `worker_lifetime`, and the existing preference, preset and support-intro tests, adapted to wait for the background save. The native dialogs themselves have no automated test.
+Tests: `one_native_dialog_opens_at_a_time_and_cancel_changes_nothing`, `a_failed_startup_health_check_still_exits`, the link-opener and thread-name checks in `worker_lifetime`, and the existing preference, preset and support-intro tests, adapted to wait for the background save. The native dialogs themselves have no automated test. Checked by hand on Windows with temporary app data: the import dialog disables the window behind it, that window keeps responding, cancel enables it again, and the app closes with exit code 0. The other dialogs, macOS and Linux were not tried.

@@ -2,6 +2,12 @@
 use crate::{EditorAnalysisResult, Project, RenderBlocker};
 use std::{sync::atomic::AtomicBool, time::Instant};
 
+/// The cancellation timer's flag and timestamps are each written whole, so a panic elsewhere
+/// cannot leave them half updated; the measurement must still stop its timer thread.
+fn ignore_poison<T>(poisoned: std::sync::PoisonError<T>) -> T {
+    poisoned.into_inner()
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct CancellationTiming {
     pub requested_progress: Option<u8>,
@@ -27,7 +33,7 @@ pub fn measure_editor_cancellation<T>(
     struct Finish<'a>(&'a TimerState);
     impl Drop for Finish<'_> {
         fn drop(&mut self) {
-            self.0.0.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
+            self.0.0.lock().unwrap_or_else(ignore_poison).0 = true;
             self.0.1.notify_all();
         }
     }
@@ -35,7 +41,7 @@ pub fn measure_editor_cancellation<T>(
     std::thread::scope(|scope| {
         let timer = scope.spawn(|| {
             let mut reached = None;
-            let mut current = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut current = state.0.lock().unwrap_or_else(ignore_poison);
             loop {
                 if current.0 {
                     break;
@@ -52,7 +58,7 @@ pub fn measure_editor_cancellation<T>(
                 current = state
                     .1
                     .wait_timeout(current, std::time::Duration::from_millis(1))
-                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or_else(ignore_poison)
                     .0;
             }
         });
@@ -63,7 +69,7 @@ pub fn measure_editor_cancellation<T>(
         timer
             .join()
             .map_err(|_| RenderBlocker("Cancellation timer failed.".into()))?;
-        let request = state.0.lock().unwrap_or_else(|e| e.into_inner()).1;
+        let request = state.0.lock().unwrap_or_else(ignore_poison).1;
         let active = request.is_some_and(|(at, _)| at <= returned);
         let cancelled = active
             && result

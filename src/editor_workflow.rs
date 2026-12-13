@@ -158,7 +158,7 @@ impl EditorAnalysisWorker {
                 );
                 feedback(&label);
                 let grid = project.sources[track].metadata.grid;
-                let total = grid.frame_count / u64::from(grid.sample_rate);
+                let total = grid.frame_count / u64::from(grid.sample_rate.max(1));
                 let mut last_second = None;
                 crate::analysis_audio::prepare_source_at_rate_with_feedback_in(
                     source,
@@ -166,7 +166,7 @@ impl EditorAnalysisWorker {
                     crate::ANALYSIS_SAMPLE_RATE,
                     Some(cancel),
                     &mut |frames| {
-                        let seconds = frames / u64::from(grid.sample_rate);
+                        let seconds = frames / u64::from(grid.sample_rate.max(1));
                         if last_second != Some(seconds) {
                             feedback(&format!(
                                 "{label} · decoded {:02}:{:02} / {:02}:{:02}",

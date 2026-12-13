@@ -118,6 +118,9 @@ fn prepare(
     cancelled: &AtomicBool,
     sender: &mpsc::SyncSender<Event>,
 ) -> Result<(), RenderBlocker> {
+    let Some(container) = sources.first() else {
+        return Err(RenderBlocker("No audio was selected".into()));
+    };
     let started = Instant::now();
     let stamps = sources
         .iter()
@@ -145,7 +148,7 @@ fn prepare(
     let preview_ms = started.elapsed().as_millis();
     let mut last = Instant::now() - Duration::from_secs(1);
     let fingerprint =
-        crate::storage::fingerprint_progress(&sources[0].path, Some(cancelled), |done, total| {
+        crate::storage::fingerprint_progress(&container.path, Some(cancelled), |done, total| {
             if last.elapsed() >= Duration::from_millis(100) || done == total {
                 let _ = sender.try_send(Event::Progress("Checking source identity", done, total));
                 last = Instant::now();
@@ -261,7 +264,10 @@ fn coarse_preview(
     metadata: &[SourceMetadata],
     cancelled: &AtomicBool,
 ) -> Result<Option<Vec<WaveformCache>>, RenderBlocker> {
-    let mut reader = match crate::audio_io::open_wave(&sources[0].path) {
+    let Some(container) = sources.first() else {
+        return Ok(None);
+    };
+    let mut reader = match crate::audio_io::open_wave(&container.path) {
         Ok(reader) => reader,
         Err(bwavfile::Error::IOError(error)) => return Err(error.into()),
         Err(_) => return Ok(None),
@@ -340,7 +346,9 @@ fn sampled_preview(
     cancelled: &AtomicBool,
     mut read: impl FnMut(usize, usize, &mut [f32]) -> Result<usize, RenderBlocker>,
 ) -> Result<Vec<WaveformCache>, RenderBlocker> {
-    let count = metadata[0].grid.frame_count as usize;
+    let count = metadata
+        .first()
+        .map_or(0, |first| first.grid.frame_count as usize);
     let bucket = count.div_ceil(2048).max(1);
     let mut buffer = vec![0.0_f32; 128 * channels];
     let mut peaks = vec![Vec::new(); sources.len()];
@@ -374,6 +382,12 @@ fn sampled_preview(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn an_empty_selection_is_an_error_instead_of_a_panic() {
+        let (sender, _events) = mpsc::sync_channel(2);
+        assert!(prepare(&[], &AtomicBool::new(false), &sender).is_err());
+    }
 
     #[test]
     fn import_worker_start_failure_is_actionable_and_retryable() {
