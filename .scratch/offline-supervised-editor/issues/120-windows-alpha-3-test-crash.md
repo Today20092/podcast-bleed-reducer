@@ -5,6 +5,12 @@ Type: bug
 Assignee: Codex
 Blocked by: none
 
+## Renumbered 2026-12-12
+
+This ticket was 42 until 2026-12-12. Catch-up scrolling later took the same number, and every
+tracker reference to 42 means [that ticket](42-playhead-catch-up-scroll.md), so it keeps 42. Commits
+788d786 to 56c23cc, from 2026-10-13, predate the change. The record below is unchanged.
+
 ## Scope
 
 Owner authorized fixing the repeated Windows release test ACCESS_VIOLATION and

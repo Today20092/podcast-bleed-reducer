@@ -137,6 +137,8 @@ Podcast continues 80's outstanding native sound/export/PDC/save checks before th
 
 ## Current queue — reconciled 2026-10-22
 
+For the 11 claims that predate ticket reservations, see [claim reconciliation, 2026-12-12](../offline-supervised-editor/claim-reconciliation.md).
+
 The owner closed implemented work after alpha.8, then accepted menu/action/toolbar tickets 60/63/69 and the stable 1.0.0 release under completed ticket 71. The queue retains cleanup 22, with 2 deferred proposals; live-plugin discovery is outside this queue. GUI polish (23), adjustable shortcuts (41) and Catch up (42) are released and owner-closed. Unperformed native qualification checks from closed tickets remain recorded in the [recurring editor verification procedure](../../docs/branch-workflow.md#editor-regression-coverage); closure does not claim those checks passed.
 
 | Ticket | Remaining work | State |
