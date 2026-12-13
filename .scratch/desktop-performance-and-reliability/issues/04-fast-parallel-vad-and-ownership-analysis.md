@@ -55,3 +55,5 @@ Synthetic session: 4 tracks, 600 s, 48 kHz PCM24, release builds, old and new ru
 The four rendered files, the effective envelope key and the temporal evidence key are identical in all runs. Peak working set over the whole session: 154 MB before, 158 MB after.
 
 `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1 -BuildOnly` passed on the merged branch.
+
+2026-12-13: `mod parallel;` had been inserted under the `desktop-ui` attribute that belongs to `parameter_dial`, so headless builds lost the module. The headless check added in PR 48 caught it on `main` (CI run 49117420391). `parallel` is now in every build and `parameter_dial` is desktop-only again.

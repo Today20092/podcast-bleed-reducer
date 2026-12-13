@@ -37,8 +37,8 @@ mod import_session;
 pub mod legacy;
 mod media;
 mod package_check;
-#[cfg(feature = "desktop-ui")]
 mod parallel;
+#[cfg(feature = "desktop-ui")]
 mod parameter_dial;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 pub mod performance;
