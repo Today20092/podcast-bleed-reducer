@@ -25,7 +25,7 @@ $settings = & ./scripts/local-build-settings.ps1
     @('test') + $settings.CargoArguments + @('--test', 'export', '--test', 'project'))
 ```
 
-The wrapper refuses to start while another compiler or another worktree's check runs on this computer. Wait for it to finish, then run the command again. When you filter by test name, read the count: Cargo reports success when a filter matches nothing.
+The wrapper refuses to start while another compiler or another worktree's check runs on this computer. Wait for it to finish, then run the command again. It prints only the last 60 lines; the `.log` file beside the receipt path it prints has the rest. When you filter by test name, read the count: Cargo reports success when a filter matches nothing.
 
 ## Desktop verification map
 
