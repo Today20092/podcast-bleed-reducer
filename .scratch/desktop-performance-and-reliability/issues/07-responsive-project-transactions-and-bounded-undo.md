@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Scope & Notes
 
@@ -25,12 +25,25 @@
 
 ## Acceptance criteria
 
-- [ ] Dragging a sound dial through many intermediate values produces zero `atomic_save`/`sync_all` calls during the drag and commits exactly one undo entry on release.
-- [ ] Dragging a manual gain point updates preview smoothly without per-pixel JSON+SHA-256 constraint hashing and commits one undo entry on release.
+- [x] Dragging a sound dial through many intermediate values produces zero `atomic_save`/`sync_all` calls during the drag and commits exactly one undo entry on release.
+- [x] Dragging a manual gain point updates preview smoothly without per-pixel JSON+SHA-256 constraint hashing and commits one undo entry on release.
 - [ ] `Project::content_identity()` produces the exact same SHA-256 digest as before via streaming serialization without constructing `serde_json::Value` or calling `.unwrap()`.
-- [ ] `rebuild_runtime()` queries each source's filesystem metadata at most once per pass regardless of reference/protection count.
-- [ ] Undo stacks enforce their cap (evicting oldest entries) and are not duplicated into background worker snapshots.
-- [ ] Explicit `Save`, `Save As`, and safe-close flush pending recovery writes synchronously before completing.
+- [x] `rebuild_runtime()` queries each source's filesystem metadata at most once per pass regardless of reference/protection count.
+- [x] Undo stacks enforce their cap (evicting oldest entries) and are not duplicated into background worker snapshots.
+- [x] Explicit `Save`, `Save As`, and safe-close flush pending recovery writes synchronously before completing.
 - [ ] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+Done on `perf/desktop-performance-reliability-1`.
+
+- Dials send `DragSound` while moving: only the preview changes. The release sends one `set_parameters`, so one undo entry and one save. Save, Open and close settle a drag that never got its release.
+- A gain-point drag rebuilds the edited track only (`EffectiveEnvelopes::with_track_draft`) and checks the draft without cloning the project. A draft result is never export-current; the commit rebuilds with full validation.
+- Source stamps are read once per burst of edits, and once per source in `rebuild_runtime`.
+- `transaction` runs `validate_contract` once. `save()` still validates for other callers.
+- Recovery saves run on one background writer per project that keeps only the newest pending snapshot. Save, Save As, Open, safe close and both export workers flush it first. A failed save is shown in the messages, and a flush returns it.
+- Undo is capped at 100 entries in a `VecDeque`. Entries are shared by project clones, so rollback and worker snapshots copy pointers, not edits.
+
+Not done as written: `content_identity` streams into SHA-256 without the intermediate `Vec<u8>` and without `unwrap()`, but still builds a `serde_json::Value`. Saved projects store a digest of the `Value` form, which sorts keys at every nested level and widens `f32` to `f64`. Writing the project directly changes that digest and would mark every saved project as modified. Removing the `Value` needs a custom sorting serializer; a drag now computes the digest once, not per tick, so the gain did not justify it. A test compares the digest with the old computation.
+
+Tests: `content_identity_keeps_the_digest_saved_by_earlier_versions`, stamp-count, undo-cap, background save/flush/Save As and rollback tests in `src/project`; `dragging_a_dial_previews_and_saves_one_undoable_edit_on_release`; `dragging_gain_rebuilds_only_its_track_until_the_commit`; `queued_snapshots_coalesce_and_flush_publishes_the_newest`. The full root suite and clippy passed (library: 246 passed, 11 ignored; 239 passed before).

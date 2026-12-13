@@ -1041,6 +1041,7 @@ mod tests {
             protections: vec![],
             parameters: Default::default(),
         });
+        app.project.as_ref().unwrap().flush_recovery().unwrap();
         let project_bytes = std::fs::read(&old_path).unwrap();
         let source_bytes = std::fs::read(&source).unwrap();
         let old_render_generation = app.export.generation();
@@ -1153,6 +1154,7 @@ mod tests {
         );
         let _ = app.update(Message::TrackName("  Alice  ".into()));
         let _ = app.update(Message::SaveTrackName);
+        app.project.as_ref().unwrap().flush_recovery().unwrap();
         assert!(app.track_name_draft.is_none() && app.messages.is_empty());
         assert_eq!(
             app.project.as_ref().unwrap().sources[0].display_name(),
@@ -4459,6 +4461,59 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_dial_previews_and_saves_one_undoable_edit_on_release() {
+        use super::{Message, SoundParameter};
+        let directory = crate::audio_io::multichannel_tests::root();
+        let source = directory.join("voice.wav");
+        write_wav(&source, &[0.0; 100]);
+        let mut project =
+            synchronized_project(directory.join("episode.cleanslate"), vec![source]).unwrap();
+        project.save_in_background();
+        let before = project.parameters();
+        let path = project.path().to_owned();
+        let saved = std::fs::read(&path).unwrap();
+        let mut app = super::CleanSlateApp {
+            project: Some(project),
+            ..Default::default()
+        };
+        for value in 1..=40 {
+            let _ = app.update(Message::DragSound(
+                SoundParameter::Attenuation,
+                -18.0 + value as f32 / 10.0,
+            ));
+        }
+        let project = app.project.as_ref().unwrap();
+        assert_eq!(project.parameters(), before);
+        assert!(!project.can_undo_sound() && !project.recovery_needs_attention());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        assert!(!app.export_ready());
+
+        // A dialog that took over the window still lets the drag end as an edit.
+        app.menu_open = true;
+        let _ = app.update(Message::RefreshPreview);
+        let project = app.project.as_mut().unwrap();
+        assert_eq!(project.parameters().attenuation_db, -14.0);
+        project.flush_recovery().unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), saved);
+        project.undo_sound().unwrap();
+        assert_eq!(project.parameters(), before);
+        assert!(!project.can_undo_sound(), "one drag is one undo step");
+
+        // Saving in the middle of a drag keeps what the dial shows.
+        app.menu_open = false;
+        let named = directory.join("named.cleanslate");
+        app.project.as_mut().unwrap().save_as(&named).unwrap();
+        let _ = app.update(Message::DragSound(SoundParameter::Open, 80.0));
+        assert!(app.save_project(false));
+        assert_eq!(
+            crate::Project::open(&named).unwrap().parameters().open_ms,
+            80.0
+        );
+        drop(app);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn inspector_stacks_only_in_compact_windows() {
         assert!(!super::compact_workspace(1280.0));
         assert!(super::compact_workspace(1000.0));
@@ -5406,6 +5461,7 @@ enum Message {
     OpenTime(f32),
     CloseTime(f32),
     MinimumGap(f32),
+    DragSound(SoundParameter, f32),
     RefreshPreview,
     Original,
     Processed,
@@ -5670,6 +5726,12 @@ fn application_input_event(
     }
 }
 
+fn recovery_failure(error: &dyn std::fmt::Display) -> String {
+    format!(
+        "Recent edits could not be saved to the local recovery file. Save the project by name to keep them: {error}"
+    )
+}
+
 fn compact_workspace(width: f32) -> bool {
     width < 1100.0
 }
@@ -5822,6 +5884,14 @@ impl CleanSlateApp {
             enabled: self.workspace_input_active(),
             keyboard_enabled: self.sound_draft.is_none() && self.track_name_draft.is_none(),
             on_change,
+            on_drag: match parameter {
+                SoundParameter::Attenuation => {
+                    |value| Message::DragSound(SoundParameter::Attenuation, value)
+                }
+                SoundParameter::Open => |value| Message::DragSound(SoundParameter::Open, value),
+                SoundParameter::Close => |value| Message::DragSound(SoundParameter::Close, value),
+                SoundParameter::Gap => |value| Message::DragSound(SoundParameter::Gap, value),
+            },
             on_release: Message::RefreshPreview,
             on_reset: Message::ResetSound(parameter),
             on_edit: Message::EditSound(parameter),
@@ -5947,6 +6017,13 @@ impl CleanSlateApp {
         self.cancel_pending_imports();
         if self.imports.loading().is_some() || self.export.is_rendering() {
             return;
+        }
+        self.settle_sound_drag();
+        // The loader may read this project's own recovery file.
+        if let Some(project) = &self.project
+            && let Err(error) = project.flush_recovery()
+        {
+            self.messages.push(recovery_failure(&error));
         }
         self.close_reference_menu();
         self.stop_audition();
@@ -6115,7 +6192,33 @@ impl CleanSlateApp {
         };
     }
 
+    /// Store the sound shown by the controls as one undoable edit.
+    fn commit_parameters(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let result = project.set_parameters(self.preview_parameters);
+        self.preview_parameters = project.parameters();
+        self.analysis.update_parameters(project);
+        if let Err(error) = result {
+            self.analysis.error = Some(error.to_string());
+        }
+    }
+
+    /// Saving, loading or closing can interrupt a dial drag before its release arrives.
+    fn settle_sound_drag(&mut self) {
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|project| project.parameters() != self.preview_parameters)
+        {
+            self.export.invalidate();
+            self.commit_parameters();
+        }
+    }
+
     fn save_project(&mut self, choose: bool) -> bool {
+        self.settle_sound_drag();
         let Some(project) = self.project.as_mut() else {
             return false;
         };
@@ -6290,7 +6393,7 @@ impl CleanSlateApp {
                     return;
                 }
                 if let Some(project) = &self.project
-                    && self.analysis.preview_gain_edit(project, drag.draft())
+                    && self.analysis.preview_gain_drag(project, drag)
                 {
                     self.envelopes_changed();
                 }
@@ -6978,6 +7081,12 @@ impl CleanSlateApp {
             self.update_status("Finish or cancel the current edit/dialog before closing or restarting. Your session remains open.".into());
             return Task::none();
         }
+        self.settle_sound_drag();
+        if let Some(project) = &self.project
+            && let Err(error) = project.flush_recovery()
+        {
+            self.update_status(recovery_failure(&error));
+        }
         if self.project.is_some() {
             let choice=rfd::MessageDialog::new().set_title("Close CleanSlate")
                 .set_description("Save the editable project before closing? Discard closes without another save. Previously saved work is retained. Cancel keeps this session open.")
@@ -7169,6 +7278,12 @@ impl CleanSlateApp {
                 self.messages.push(error);
                 return iced::exit();
             }
+            return Task::none();
+        }
+        // A dialog that opens during a dial drag must not swallow the edit it ends with.
+        if matches!(message, Message::RefreshPreview) {
+            self.settle_sound_drag();
+            self.start_preview();
             return Task::none();
         }
         if self.update_dialog.is_some() {
@@ -7700,7 +7815,6 @@ impl CleanSlateApp {
                 | Message::OpenTime(_)
                 | Message::CloseTime(_)
                 | Message::MinimumGap(_)
-                | Message::RefreshPreview
                 | Message::GainEvent(_, _)
                 | Message::GainAction(_, _)
                 | Message::UndoGain
@@ -8082,6 +8196,9 @@ impl CleanSlateApp {
                 }
                 self.poll_audition();
                 self.poll_export();
+                if let Some(error) = self.project.as_ref().and_then(Project::take_recovery_error) {
+                    self.messages.push(recovery_failure(&error));
+                }
             }
             Message::PlaybackFrame
             | Message::RequestClose(_)
@@ -8089,6 +8206,7 @@ impl CleanSlateApp {
             | Message::UpdatePrereleases(_)
             | Message::UpdateFinished(_)
             | Message::UpdateHealth
+            | Message::RefreshPreview
             | Message::CheckWindowVisibility
             | Message::WindowVisibilityChecked(_, _)
             | Message::Appearance(_)
@@ -8180,13 +8298,13 @@ impl CleanSlateApp {
             Message::OpenTime(value) => self.preview_parameters.open_ms = value,
             Message::CloseTime(value) => self.preview_parameters.close_ms = value,
             Message::MinimumGap(value) => self.preview_parameters.minimum_gap_ms = value,
-            Message::RefreshPreview => {
-                if let Some(project) = &mut self.project
-                    && let Err(error) = project.set_parameters(self.preview_parameters)
-                {
-                    self.messages.push(error.to_string());
+            Message::DragSound(parameter, value) => {
+                parameter.set(&mut self.preview_parameters, value);
+                if let Some(project) = &self.project {
+                    self.analysis
+                        .preview_parameters(project, self.preview_parameters);
                 }
-                self.start_preview();
+                return Task::none();
             }
             Message::Original | Message::Processed | Message::Removed => {
                 let mode = match message {
@@ -8573,15 +8691,7 @@ impl CleanSlateApp {
             },
         }
         if previous_parameters != self.preview_parameters {
-            if let Some(project) = &mut self.project
-                && let Err(error) = project.set_parameters(self.preview_parameters)
-            {
-                self.analysis.error = Some(error.to_string());
-                self.preview_parameters = project.parameters();
-            }
-            if let Some(project) = &self.project {
-                self.analysis.update_parameters(project);
-            }
+            self.commit_parameters();
         }
         Task::none()
     }
@@ -8619,6 +8729,10 @@ impl CleanSlateApp {
             || self.analysis.is_busy()
             || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
+            || self
+                .project
+                .as_ref()
+                .is_some_and(Project::recovery_needs_attention)
         {
             let interval = if self.analysis.is_busy() || self.imports.is_busy() {
                 10

@@ -898,6 +898,37 @@ pub struct EffectiveEnvelopes {
     /// Tracks whose complete effective preparation was retained from the preceding result.
     pub reused_tracks: usize,
 }
+impl EffectiveEnvelopes {
+    /// Preview an uncommitted gain edit of one track; every other curve is shared unchanged.
+    /// The result is never export-current, and the commit rebuilds it with full validation.
+    pub(crate) fn with_track_draft(
+        &self,
+        index: usize,
+        source: &crate::SourceIdentity,
+        constraints: &crate::GainConstraints,
+    ) -> Result<Arc<Self>, RenderBlocker> {
+        let (Some(automatic), true) = (self.automatic.get(index), index < self.envelopes.len())
+        else {
+            return Err(RenderBlocker("Track is unavailable.".into()));
+        };
+        let track = EffectiveTrackEnvelope::prepare(
+            automatic.clone(),
+            source.track_id,
+            source.metadata.grid,
+            constraints,
+            None,
+        )?;
+        let mut envelopes = self.envelopes.clone();
+        envelopes[index] = crate::GainEnvelope::from_effective(source.metadata.grid, track)?;
+        Ok(Arc::new(Self {
+            cache_key: String::new(),
+            analysis_current: false,
+            envelopes,
+            automatic: self.automatic.clone(),
+            reused_tracks: self.envelopes.len() - 1,
+        }))
+    }
+}
 #[derive(Clone, Default)]
 pub struct EffectiveEnvelopeCache {
     accepted: Option<Arc<EffectiveEnvelopes>>,

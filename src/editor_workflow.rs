@@ -292,7 +292,12 @@ impl EditorAnalysisWorker {
 }
 
 pub fn project_fade_settings(project: &Project) -> Result<crate::GainFadeSettings, RenderBlocker> {
-    let parameters = project.parameters();
+    fade_settings(project.parameters())
+}
+
+pub(crate) fn fade_settings(
+    parameters: crate::AutomixParameters,
+) -> Result<crate::GainFadeSettings, RenderBlocker> {
     let duration = |ms: f32| -> Result<u64, RenderBlocker> {
         if !ms.is_finite() || !(0.0..=60000.0).contains(&ms) {
             return Err(RenderBlocker(

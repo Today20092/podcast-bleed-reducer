@@ -1,6 +1,7 @@
 //! Named saves, local recovery copies and reopening.
 use super::{Project, RenderState, WorkflowStep, invalid, invalid_json};
 use crate::SourceStamp;
+use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -53,16 +54,52 @@ impl Project {
         Ok(project)
     }
 
+    /// Returns once the project is on disk, replacing any recovery save still queued.
     pub fn save(&self) -> io::Result<()> {
+        self.validate_contract()?;
+        self.save_validated()?;
+        self.flush_recovery()
+    }
+
+    /// Save after an edit whose contract was already checked.
+    pub(super) fn save_validated(&self) -> io::Result<()> {
         let bytes = self.saved_bytes()?;
         if self.deferred_save {
             return Ok(());
         }
-        crate::storage::atomic_save(&self.path, &bytes)
+        let Some(recovery) = &self.recovery else {
+            return crate::storage::atomic_save(&self.path, &bytes);
+        };
+        recovery.put(self.path.clone(), bytes);
+        recovery.start();
+        Ok(())
+    }
+
+    /// Later edits return before their recovery file is written. Call `flush_recovery`
+    /// before anything else reads that file.
+    pub(crate) fn save_in_background(&mut self) {
+        self.recovery.get_or_insert_default();
+    }
+
+    /// Wait until every edit made so far is in the recovery file.
+    pub(crate) fn flush_recovery(&self) -> io::Result<()> {
+        self.recovery
+            .as_ref()
+            .map_or(Ok(()), |recovery| recovery.flush())
+    }
+
+    /// A recovery save is running, or failed without having been reported.
+    pub(crate) fn recovery_needs_attention(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.needs_attention())
+    }
+
+    pub(crate) fn take_recovery_error(&self) -> Option<String> {
+        self.recovery.as_ref()?.take_error()
     }
 
     fn saved_bytes(&self) -> io::Result<Vec<u8>> {
-        self.validate_contract()?;
         if !self.runtime_order.is_empty()
             && self.runtime_order != self.sources.iter().map(|s| s.track_id).collect::<Vec<_>>()
         {
@@ -92,14 +129,17 @@ impl Project {
     }
 
     pub(super) fn content_identity(&self) -> io::Result<String> {
+        // `named_snapshot` digests in existing projects hash serde_json's Value form, which sorts
+        // keys at every level and widens f32. Serializing `self` directly would change them.
         let mut value = serde_json::to_value(self).map_err(invalid_json)?;
-        let object = value.as_object_mut().unwrap();
-        for key in ["named_destination", "recovery_path", "named_snapshot"] {
-            object.remove(key);
+        if let Some(object) = value.as_object_mut() {
+            for key in ["named_destination", "recovery_path", "named_snapshot"] {
+                object.remove(key);
+            }
         }
-        Ok(crate::storage::sha256_hex(
-            serde_json::to_vec(&value).map_err(invalid_json)?,
-        ))
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &value).map_err(invalid_json)?;
+        Ok(format!("{:x}", hash.finalize()))
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
@@ -142,6 +182,9 @@ impl Project {
         }) {
             return Err(invalid("A project cannot replace source media."));
         }
+        // A queued write to the old recovery path must not land on top of the named file. If it
+        // fails, the save below replaces it.
+        let _ = self.flush_recovery();
         let mut next = self.clone();
         if fs::canonicalize(&path)
             .ok()
@@ -167,6 +210,7 @@ impl Project {
         snapshot.named_destination = None;
         snapshot.named_snapshot = None;
         snapshot.recovery_path = None;
+        snapshot.validate_contract()?;
         crate::storage::atomic_save(&path, &snapshot.saved_bytes()?)?;
         // The named file is committed: a recovery-association error must not report a failed Save.
         next.save_warning = next.save().err().map(|error| format!("The named project was saved, but local recovery could not remember its destination. Keep the named file and retry Save before relying on recovery: {error}"));

@@ -133,6 +133,8 @@ impl ExportSession {
         let worker_snapshot = snapshot.clone();
         crate::worker_lifetime::spawn(move || {
             let completed = (|| {
+                // Publication compares the saved project file with this snapshot.
+                project.flush_recovery()?;
                 crate::prepare_render(
                     &project,
                     &analysis,
@@ -175,6 +177,7 @@ impl ExportSession {
         let (sender, result) = mpsc::channel();
         crate::worker_lifetime::spawn(move || {
             let completed = (|| {
+                project.flush_recovery()?;
                 crate::prepare_export_in_order(
                     &project,
                     &destination,

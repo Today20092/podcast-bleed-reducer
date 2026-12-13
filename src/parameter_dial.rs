@@ -67,7 +67,10 @@ pub(crate) struct ParameterDial<Message> {
     pub muted: bool,
     pub enabled: bool,
     pub keyboard_enabled: bool,
+    /// One complete wheel or key step.
     pub on_change: fn(f32) -> Message,
+    /// A value passed through while dragging; `on_release` ends the drag.
+    pub on_drag: fn(f32) -> Message,
     pub on_release: Message,
     pub on_reset: Message,
     pub on_edit: Message,
@@ -229,7 +232,7 @@ impl<Message: Clone> canvas::Program<Message> for ParameterDial<Message> {
                 }
                 drag.last = value;
                 drag.changed = true;
-                Some(Action::publish((self.on_change)(value)).and_capture())
+                Some(Action::publish((self.on_drag)(value)).and_capture())
             }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta })
                 if self.keyboard_enabled && cursor.is_over(bounds) =>
@@ -534,6 +537,7 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     enum Message {
         Change(f32),
+        Drag(f32),
         Release,
         Reset,
         Edit,
@@ -547,6 +551,7 @@ mod tests {
             enabled: true,
             keyboard_enabled: true,
             on_change: Message::Change,
+            on_drag: Message::Drag,
             on_release: Message::Release,
             on_reset: Message::Reset,
             on_edit: Message::Edit,
@@ -603,6 +608,13 @@ mod tests {
         assert_eq!(status, iced::event::Status::Captured);
         value
     }
+    fn dragged(result: Option<(Option<Message>, iced::event::Status)>) -> f32 {
+        let (Some(Message::Drag(value)), status) = result.unwrap() else {
+            panic!("Expected a drag value");
+        };
+        assert_eq!(status, iced::event::Status::Captured);
+        value
+    }
 
     #[test]
     fn ordinary_click_and_jitter_preserve_extended_typed_values_and_mute_for_every_kind() {
@@ -640,11 +652,11 @@ mod tests {
             let mut state = DialState::default();
             event(&dial, &mut state, press(), 148.0);
             assert_eq!(
-                changed(event(&dial, &mut state, moved(-3000.0), -3000.0)),
+                dragged(event(&dial, &mut state, moved(-3000.0), -3000.0)),
                 max
             );
             assert_eq!(
-                changed(event(&dial, &mut state, moved(3000.0), 3000.0)),
+                dragged(event(&dial, &mut state, moved(3000.0), 3000.0)),
                 min
             );
             assert_eq!(
@@ -661,7 +673,7 @@ mod tests {
         let mut state = DialState::default();
         event(&dial, &mut state, press(), 148.0);
         assert_eq!(
-            changed(event(&dial, &mut state, moved(139.0), 139.0)),
+            dragged(event(&dial, &mut state, moved(139.0), 139.0)),
             -16.0
         );
         event(
@@ -676,7 +688,7 @@ mod tests {
                 .0
                 .is_none()
         );
-        assert!((changed(event(&dial, &mut state, moved(135.0), 135.0)) - -15.9).abs() < 0.001);
+        assert!((dragged(event(&dial, &mut state, moved(135.0), 135.0)) - -15.9).abs() < 0.001);
         event(
             &dial,
             &mut state,
@@ -790,7 +802,7 @@ mod tests {
         let dial = dial(DialKind::Attenuation, -18.0);
         let mut state = DialState::default();
         event(&dial, &mut state, press(), 148.0);
-        changed(event(&dial, &mut state, moved(144.0), 144.0));
+        dragged(event(&dial, &mut state, moved(144.0), 144.0));
         event(&dial, &mut state, release(), 144.0);
         assert!(
             event(&dial, &mut state, press(), 144.0)
@@ -798,7 +810,7 @@ mod tests {
                 .0
                 .is_none()
         );
-        changed(event(&dial, &mut state, moved(140.0), 140.0));
+        dragged(event(&dial, &mut state, moved(140.0), 140.0));
         let unfocused = canvas::Event::Window(iced::window::Event::Unfocused);
         assert_eq!(
             event(&dial, &mut state, unfocused.clone(), 140.0)
@@ -910,7 +922,7 @@ mod tests {
         let mut dial = dial(DialKind::Attenuation, -18.0);
         let mut state = DialState::default();
         event(&dial, &mut state, press(), 148.0);
-        changed(event(&dial, &mut state, moved(140.0), 140.0));
+        dragged(event(&dial, &mut state, moved(140.0), 140.0));
         dial.enabled = false;
         assert_eq!(
             event(&dial, &mut state, moved(136.0), 136.0).unwrap().0,
@@ -938,7 +950,7 @@ mod tests {
         event(&dial, &mut state, press(), 148.0);
         dial.value = -12.0;
         assert_eq!(
-            changed(event(&dial, &mut state, moved(144.0), 144.0)),
+            dragged(event(&dial, &mut state, moved(144.0), 144.0)),
             -11.0
         );
     }

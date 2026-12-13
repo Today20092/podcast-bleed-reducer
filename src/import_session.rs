@@ -411,6 +411,7 @@ impl ImportSession {
                     .project
                     .publish_prepared()
                     .map_err(|error| error.to_string())?;
+                loaded.project.save_in_background();
                 Ok(Box::new(loaded))
             });
             let _ = sender.send(SourceEvent::Finished(result));
@@ -490,7 +491,8 @@ impl ImportSession {
                     match path.and_then(|path| {
                         Project::accept_recording(project.as_ref(), path, identities, parameters)
                     }) {
-                        Ok(accepted) => {
+                        Ok(mut accepted) => {
+                            accepted.save_in_background();
                             job.track_ids = accepted.sources[first..]
                                 .iter()
                                 .map(|s| s.track_id)
