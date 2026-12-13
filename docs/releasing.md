@@ -1,30 +1,35 @@
-# Desktop releases
+# Releases
 
-The current stable release is [v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0), promoted through [PR 21](https://github.com/Today20092/podcast-bleed-reducer/pull/21) and published on owner authorization. The [1.0.0 notes](release-notes.md) describe the workflow and compatibility promise. Follow [Versioning and stability](#versioning-and-stability) for subsequent versions.
+This page owns versions, release channels, candidates and publication. [Branch and build workflow](branch-workflow.md#when-github-makes-packages) owns what triggers each package build.
 
-The [stable release receipt](research/stable1-release-receipt-2026-10-22.md) records all four native package checks, checksums, publication identity and qualification limits.
+Preparing a release needs a release ticket. Promotion, tagging and publication each need the owner's authorization for that release.
 
-The preceding published prerelease was [v0.1.0-alpha.8](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v0.1.0-alpha.8), following alpha.6.
-Alpha.7 stopped at the dependency-license packaging gate and was not published.
-Alpha.8 tag source `24361a2aa201fb7e22258f44a2a1be4626d58ce1` was promoted through
-[PR 18](https://github.com/Today20092/podcast-bleed-reducer/pull/18).
-[Source CI](https://github.com/Today20092/podcast-bleed-reducer/actions/runs/39741751147)
-and [all four native packages plus draft preparation](https://github.com/Today20092/podcast-bleed-reducer/actions/runs/39742979614)
-passed. The draft's four packages and four checksum files were downloaded and
-matched against the tested Actions artifacts before publication. Windows Sandbox
-interactive export produced three 600-second, 48 kHz mono 32-bit float WAVs with
-independently inspected RIFF headers. Classification save/reopen retained 18 references;
-the actual host package analyzed and advanced in all three listening modes without
-device errors. Ticket 64 is complete. See the
-[release receipt](research/alpha8-release-receipt-2026-10-22.md) for identities and
-native acceptance limits. These functional checks are not a new subjective sound-quality
-claim or fresh Mac/Linux hardware qualification.
-The owner authorized promotion and release in ticket 64. Use the current
-[branch workflow and per-release checklist](branch-workflow.md#release-checklist).
-Ticket 14 is owner-closed; retired 15/25 now route to that repeatable checklist.
-Acoustic analysis runs offline with the embedded Silero model. All four native
-package targets are built by the release workflow. Native package checks remain
-separate from clean desktop/audio testing and physical listening approval.
+## Release channels
+
+The desktop app and Smart Gate share one GitHub repository and release list. Version, verify and publish each one separately.
+
+| | Desktop app | Smart Gate |
+| --- | --- | --- |
+| Tag | `vVERSION` | `smart-gate-vVERSION` |
+| Version source | `Cargo.toml` and `Cargo.lock` | `plugins/juce-gate/CMakeLists.txt` and the names in its workflow |
+| Workflow | [portable-release.yml](../.github/workflows/portable-release.yml) | [smart-gate-vst3.yml](../.github/workflows/smart-gate-vst3.yml) |
+| Packages | Windows, two Mac architectures, Linux | Windows VST3 zip |
+| Compatibility promise | [Versioning and stability](#versioning-and-stability) | Preview; it does not inherit the desktop promise |
+| User guide | [Editor workflow](editor-workflow.md) | [Smart Gate](smart-gate.md) |
+
+GitHub marks one release in the whole repository as **Latest**, and it can be either product. Find the current desktop release by its tag:
+
+```powershell
+gh release list --limit 100 --json tagName,isDraft,isPrerelease,publishedAt --jq '[.[] | select(.tagName | test("^v[0-9]"))]'
+gh run list --workflow portable-release.yml --limit 5
+gh run list --workflow smart-gate-vst3.yml --limit 5
+```
+
+Run these before preparing a release. A draft or a running release belongs to another task, so leave it alone. The version in `Cargo.toml` can be ahead of the published one while a draft waits. The app's update check and the README download table read only desktop `v` tags.
+
+The rest of this page covers the desktop app.
+
+## Desktop packages
 
 | Build system | Package | Target |
 | --- | --- | --- |
@@ -40,9 +45,9 @@ runtime model download. Windows is unsigned; Mac is ad-hoc signed, not notarized
 
 ## Versioning and stability
 
-On 2026-10-22 the owner accepted **1.0.0 as the next release target and first stable release** for the existing offline podcast workflow. UI refinement can continue after 1.0; another feature milestone or beta period is not required. This decision supersedes earlier instructions to keep future releases experimental. The published alpha.8 packages retain their original version and status until a new release is prepared, verified and published. This policy decision authorizes documentation; promotion, tagging and publication require release-specific owner authorization.
+The desktop app has been stable since 1.0.0, which the owner accepted on 2026-10-22.
 
-Stable means we recommend and maintain the documented workflow: import synchronized microphone tracks, provide speaker examples, analyze, audition and edit gain, save the project, and export processed audio. It does not promise perfect detection on every recording. Keep listening review, aligned-input requirements, known sound limitations, signing status and platform-specific testing evidence visible. Package CI success and hands-on desktop/audio qualification are separate evidence. Formal independent comparisons and whole-session benchmarks remain unestablished; the owner-closed evaluation project is not reopened by choosing 1.0.
+Stable means we recommend and maintain the documented workflow: import synchronized microphone tracks, provide speaker examples, analyze, audition and edit gain, save the project, and export processed audio. It does not promise perfect detection on every recording. Keep listening review, aligned-input requirements, known sound limitations, signing status and platform-specific testing evidence visible. Package CI success and hands-on desktop/audio qualification are separate evidence. Formal independent comparisons and whole-session benchmarks remain unestablished.
 
 ### Choose a version
 
@@ -56,23 +61,33 @@ Use [Semantic Versioning 2.0.0](https://semver.org/). For this desktop applicati
 
 Choose the highest required increment in the batch. Documentation-only changes can accompany the next release without creating an application release. Stable versions have no suffix. Use `-alpha.N` for an incomplete experimental candidate, `-beta.N` for a workflow ready for broader testing, and `-rc.N` for a stable-release candidate awaiting final verification. These labels describe the candidate's readiness; they are not mandatory stages. Stable does not mean development stops or that future polish requires a major version.
 
-### Prepare the stable transition
+### Per-release checklist
 
-Complete these steps under the release-specific ticket before publishing 1.0:
+Copy this into the release ticket and record actual results and omissions. It applies to each owner-authorized release; it is not a feature backlog or a request to rebuild published packages. Owner-closed 14 and retired 15/25 are historical evidence, not tickets to reopen.
 
-1. Select the reviewed source and set Cargo.toml, Cargo.lock and candidate packaging inputs to the same unused version. Keep existing published tags and assets intact. Completion: source metadata and package identities agree.
-2. Update current README/status/help/package wording and release notes to describe the stable workflow and concrete limitations. Preserve historical alpha receipts and notes. Completion: current release copy agrees on version/status and platform claims match recorded evidence.
-3. Review the release automation against the intended status. `portable-release.yml` defaults to v1.1.0 and keeps every release a draft: tags with a prerelease suffix use the prerelease flag and historical alpha notes; plain stable versions clear that flag and use `docs/release-notes.md`. A draft rerun refreshes its metadata before uploading checked assets; a published release cannot be replaced. Completion: the draft has the intended assets and release notes, its prerelease flag matches the selected status, and a stable release is selected as the latest release when published. See [GitHub release settings](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
-4. Complete the [per-release checklist](branch-workflow.md#release-checklist), record actual results and omissions, and obtain the owner's authorization for promotion/tagging/publication. Completion: the ticket identifies the tested source and final packages, records support limits and authorization, and verifies public downloads after publication.
+- [ ] Identify the intended source commit/version and tested build. Run the appropriate current source/package checks; retain checksums, dependency/model notices and truthful platform/support limits.
+- [ ] Verify the actual downloaded final package in clean offline Windows: launch, embedded inference, interactive import/audition, save/reopen/relink and validated export. Exercise supported codecs/rates and advertised session limits as appropriate for the change; distinguish synthetic self-checks from physical use.
+- [ ] Check real-device playback and applicable source/edit/cancellation/export safeguards. Reuse recorded GUI acceptance from 23; report unavailable checks and known limitations rather than claiming they passed.
+- [ ] Verify each advertised native package on its own platform before making new platform-qualification claims. Existing experimental packages do not establish fresh cross-platform hardware acceptance.
+- [ ] Get the owner's authorization for promotion/tagging/publication; keep alpha/stable wording aligned with actual evidence. Current owner acceptance does not claim frozen independent comparisons, whole-session benchmarks or absence of the known quiet-overlap limitation. A future benchmark project needs its own requested scope.
 
-The existing development → main merge promotion and four-platform draft/package verification process remains in place. A version-policy decision alone does not change the published downloads or establish new platform qualification.
+### Editor regression coverage
+
+2026-10-22: the owner closed implemented GUI polish (23), adjustable shortcuts (41) and Catch up (42) after accepting the shipped application. The following retained checklists supply recurring, change-appropriate release coverage rather than open feature tickets. Unperformed checks are not passing evidence and do not require recreating the existing release.
+
+- [GUI/import/playback checklist](../.scratch/offline-supervised-editor/issues/23-gui-frontend-polish.md#current-remaining-work--2026-10-20): contrast, themes, narrow/wide/enlarged text, focus and state coverage; import ordering/progress/cache/queue/cancellation/failure isolation; shortcut-reference readability; playback loops, perceived delay, clicks/dropouts and device recovery. This includes the unmet checks carried from 38/39/40.
+- [Shortcut checklist](../.scratch/offline-supervised-editor/issues/41-adjustable-keyboard-shortcuts.md#acceptance-checks): labeling keys and repeat suppression, remapping/capture/conflicts, restart persistence and recovery, context/text ownership, Center/Lock, tooltip placement and the zoom/fit preference matrix.
+- [Catch-up checklist](../.scratch/offline-supervised-editor/issues/42-playhead-catch-up-scroll.md#acceptance-checks): repeated catches and layer alignment, animation interruptions, middle-drag/reanchor/cancellation, mode overrides, narrow/wide/zoom/resize and recording bounds. The later persistent Catch up correction supersedes its original manual-pan-off policy.
+
+Each original unchecked item and its recorded evidence remain in the linked closed ticket. Select relevant checks for a future change, record results in that change's ticket or release receipt, and report omissions honestly.
 
 ## Prepare a candidate
 
-1. Finish the scoped ticket and review the diff. Exclude recordings, projects,
+1. Finish the release ticket and review the diff. Exclude recordings, projects,
    caches, private captures and build artifacts. Keep approved documentation screenshots.
    Update `Cargo.toml` and `Cargo.lock` to the same unused version selected using
-   the policy above. The packaged README substitutes
+   the policy above. Update the release notes and current README and help wording,
+   and keep earlier notes, tags and receipts intact. The packaged README substitutes
    version and platform from the build; do not hard-code a version in that template.
 2. Run `./scripts/check.ps1 -Local` for the shared Windows cache/profile, or
    `./scripts/check.ps1` in hosted/native packaging environments. Ignored tests must be
@@ -80,8 +95,8 @@ The existing development → main merge promotion and four-platform draft/packag
 3. Commit the reviewed source and docs. Build from that commit:
 
    ```powershell
-   pwsh -File scripts/package.ps1 -Version 1.1.0
-   pwsh -File scripts/check-package.ps1 -Package dist/CleanSlate-1.1.0-windows-x64
+   pwsh -File scripts/package.ps1 -Version VERSION
+   pwsh -File scripts/check-package.ps1 -Package dist/CleanSlate-VERSION-windows-x64
    ```
 
 Run the same `pwsh -File scripts/package.ps1 -Version VERSION` command natively on
@@ -138,15 +153,15 @@ verifies packaging mechanics; it does not establish real-recording audio quality
 
 ## Build drafts on GitHub
 
-After local checks and review, push development, open a development-to-main PR,
-wait for all four required native CI checks and merge with a merge commit. Fetch
-the reviewed main commit and tag that commit explicitly. Check that the new tag
-does not already exist before creating it:
+Merge the release PR into `main` after its checks pass and the owner approves. These
+commands start a release, so run them only with the owner's authorization to tag this
+version. Fetch `main`, confirm that `origin/main` is the reviewed commit, replace
+`VERSION`, and check that the tag does not already exist before creating it:
 
 ```powershell
 git fetch origin
-git tag -a v1.1.0 origin/main -m "CleanSlate 1.1.0"
-git push origin v1.1.0
+git tag -a vVERSION origin/main -m "CleanSlate VERSION"
+git push origin vVERSION
 ```
 
 `.github/workflows/portable-release.yml` runs on version tags. It installs the pinned
@@ -172,6 +187,7 @@ differ from the local build. In GitHub's Releases page, review the draft's versi
 assets, checksum and limitations. For stable versions, clear **Set as a pre-release**
 and select it as the latest release; retain the prerelease flag for a suffixed
 candidate. Publish only after package verification and owner authorization.
+Then verify the public downloads and record the result in the release ticket.
 Do not move a published tag or replace published assets; select the next version
 under the semantic-versioning policy.
 
@@ -186,7 +202,6 @@ workflow and any pending desktop/listening/performance checks. For stable versio
 complete the versioning policy's per-release checks, retain known
 limits and identify actual package/hardware evidence without treating omitted
 qualification as passing.
-Owner-closed 14 and retired 15/25 are historical evidence, not tickets to reopen.
 
 ## Keep README downloads current
 
@@ -196,8 +211,15 @@ assets, including prereleases, and selects the newest available package and chec
 for each platform. Drafts and missing assets never produce download links. This
 avoids GitHub's `latest/download` shortcut, which does not select alpha prereleases.
 The workflow proposes that table through a PR to the default branch and explicitly
-dispatches native checks. Merge the checked PR and synchronize main back to
-development. It does not publish releases.
+dispatches native checks. Merge the checked PR. It does not publish releases.
 
 Use `pwsh -File scripts/update-downloads.ps1` to refresh the same table locally,
 or dispatch **Update published download links** after changing release assets.
+
+## Release history
+
+These receipts record what was tested and published on their dates. They are not instructions.
+
+- [1.1.0](research/stable1.1-release-receipt-2026-10-23.md), prepared as a draft, with its [artifact access record](research/stable1.1-artifact-access-2026-10-26.md)
+- [1.0.0](research/stable1-release-receipt-2026-10-22.md), the first stable release
+- [0.1.0-alpha.8](research/alpha8-release-receipt-2026-10-22.md), the last prerelease. Alpha.7 failed the dependency-license gate and was not published.

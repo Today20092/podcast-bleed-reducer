@@ -1,26 +1,26 @@
 # CleanSlate products and plugin workspaces
 
-The current user guide is [Smart Gate](smart-gate.md). That preview is the JUCE Windows VST3 in `plugins/juce-gate`, version 0.1.0. It stays in this repository because it compiles the shared Silero model. The sections below are the product split accepted on 2026-10-25. Their CLAP, VST2, and separate-worktree notes are earlier targets, not the preview download.
+The current user guide is [Smart Gate](smart-gate.md). That preview is the JUCE Windows VST3 in `plugins/juce-gate`, version 0.1.0. It stays in this repository because it compiles the shared Silero model. The sections below are the product split accepted on 2026-10-25. Their CLAP, VST2, and separate-worktree notes are earlier targets, not the preview download. The `development` branch they were written against was retired on 2026-11-21; the source locations below are current, and [product workspaces](product-workspaces.md) has the details.
 
 Accepted by the owner on 2026-10-25. This separates the previous combined Session/Live Mic product direction. The [active map](../.scratch/offline-supervised-migration/map.md) remains the authoritative roadmap.
 
 For source locations, workspace roles, builds and safe integration, see the [product workspace guide](product-workspaces.md).
 
-| Product | Workflow | Development branch | Continuing ticket |
+| Product | Workflow | Current source | Continuing ticket |
 | --- | --- | --- | --- |
-| CleanSlate Desktop | Standalone Rust GUI, supervised offline bleed reduction | `development` | Existing desktop queue |
-| CleanSlate Smart Gate | Single microphone, live speech gating | `codex/plugin-smart-gate` | [85](../.scratch/offline-supervised-editor/issues/85-smart-gate-plugin.md) |
-| CleanSlate Podcast | Supervised multitrack post-production inside a host | `codex/plugin-podcast` | [86](../.scratch/offline-supervised-editor/issues/86-podcast-plugin.md) |
+| CleanSlate Desktop | Standalone Rust GUI, supervised offline bleed reduction | `main` | Existing desktop queue |
+| CleanSlate Smart Gate | Single microphone, live speech gating | `main`, under `plugins/` | [85](../.scratch/offline-supervised-editor/issues/85-smart-gate-plugin.md) |
+| CleanSlate Podcast | Supervised multitrack post-production inside a host | [Podcast branches](product-workspaces.md) | [86](../.scratch/offline-supervised-editor/issues/86-podcast-plugin.md) |
 
 Smart Gate means speech-controlled attenuation; automatic voice-volume leveling is not in its initial scope. Podcast does not need live multitrack recording support. Both are separate products, not modes selected inside one shipping plugin. Product names are working names.
 
-The published [desktop downloads](../README.md#download) are for the standalone application. The plugins remain in development; source checkpoints and prototype host checks do not establish released or fully qualified plugin packages. Follow the [active map](../.scratch/offline-supervised-migration/map.md) for current acceptance status.
+The published [desktop downloads](../README.md#download) are for the standalone application. Smart Gate 0.1.0 is a separate [published preview](smart-gate.md#download), and Podcast remains in development; source checkpoints and prototype host checks do not establish released or fully qualified plugin packages. Follow the [active map](../.scratch/offline-supervised-migration/map.md) for current acceptance status.
 
 ## Code and integration boundaries
 
-Each plugin branch has an independent Git worktree with its own source, working state and eventual product artifacts. The initial snapshots retain the full repository because the prototype depends on its maintained offline library by relative path. They do not require running the desktop GUI. This is a source-control/product separation, not a claim that the engine has already been fully extracted into UI-free crates.
+At the 2026-10-25 split, each plugin branch had an independent Git worktree with its own source, working state and eventual product artifacts. The initial snapshots retain the full repository because the prototype depends on its maintained offline library by relative path. They do not require running the desktop GUI. This is a source-control/product separation, not a claim that the engine has already been fully extracted into UI-free crates.
 
-The shared `crates/ownership-model` and offline engine remain maintained Rust code. Make common engine fixes once, verify desktop behavior, integrate their focused commits through `development`, then bring those commits into both plugin branches. Keep product-specific host adapters/UI/state/builds on their product branches. Do not merge one plugin's complete branch into the other or into desktop just to obtain an engine fix. Further core extraction should follow demonstrated dependency needs; do not copy or fork the detector implementation.
+The shared `crates/ownership-model` and offline engine remain maintained Rust code. Make common engine fixes once, verify desktop behavior, integrate their focused commits through a PR to `main`, then bring those commits into the Podcast branches. Keep product-specific host adapters/UI/state/builds with their product source. Do not merge one plugin's complete branch into the other or into desktop just to obtain an engine fix. Further core extraction should follow demonstrated dependency needs; do not copy or fork the detector implementation.
 
 The shared ownership-model extraction and desktop library feature boundaries already exist in the working baseline. They stay with desktop because it uses them too. Plugin source and plugin-specific build/link/test scripts move out of the primary desktop checkout only after the preserved snapshot is committed and checked. Shared scripts/fixtures and planning/research records remain in the primary checkout. Unrelated pending desktop/release/research edits remain untouched.
 

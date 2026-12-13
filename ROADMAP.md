@@ -8,9 +8,9 @@ This page is the public overview, last reviewed on 2026-10-25. The [active map](
 
 | Product | Purpose | Development |
 | --- | --- | --- |
-| **CleanSlate Desktop** | Existing standalone Rust GUI for supervised offline bleed reduction | `development` |
-| **CleanSlate Smart Gate** | Single microphone speech gating for live production; OBS is an intended host | `codex/plugin-smart-gate`, [ticket 85](.scratch/offline-supervised-editor/issues/85-smart-gate-plugin.md) |
-| **CleanSlate Podcast** | Desktop-style multitrack labeling, analysis and bleed reduction inside a DAW; FL Studio and Resolve/Fairlight are intended hosts | `codex/plugin-podcast`, [ticket 86](.scratch/offline-supervised-editor/issues/86-podcast-plugin.md) |
+| **CleanSlate Desktop** | Existing standalone Rust GUI for supervised offline bleed reduction | `main` |
+| **CleanSlate Smart Gate** | Single microphone speech gating for live production; OBS is an intended host | `main`, [preview 0.1.0 guide](docs/smart-gate.md), [ticket 85](.scratch/offline-supervised-editor/issues/85-smart-gate-plugin.md) |
+| **CleanSlate Podcast** | Desktop-style multitrack labeling, analysis and bleed reduction inside a DAW; FL Studio and Resolve/Fairlight are intended hosts | [Podcast branches](docs/product-workspaces.md), [ticket 86](.scratch/offline-supervised-editor/issues/86-podcast-plugin.md) |
 
 Each plugin has its own workspace, product interface and future binary identity. They share maintained Rust processing where appropriate. Smart Gate initially means gating, not automatic volume leveling; Podcast prioritizes post-production, not live multitrack recording. See the [product boundaries and workspace plan](docs/plugin-products.md).
 
