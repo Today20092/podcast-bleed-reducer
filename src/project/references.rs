@@ -331,10 +331,11 @@ fn reference_rms(
     let mut count = 0_u64;
     let mut mean = 0.0;
     let mut square = 0.0;
+    let mut reader = audio.reader()?;
     while start < end {
         crate::storage::check_cancelled(cancelled)?;
         let next = start.saturating_add(4096).min(end);
-        for sample in audio.read_frames(start..next)? {
+        for &sample in reader.read(start..next)? {
             count += 1;
             let delta = f64::from(sample) - mean;
             mean += delta / count as f64;

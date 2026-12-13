@@ -185,7 +185,7 @@ impl PreparedAudio {
                 check_cancelled()?;
                 crate::analysis_audio::prepare_source_at_rate_in(
                     path,
-                    &std::env::temp_dir().join("cleanslate-playback-audio-v1"),
+                    &crate::storage::root()?.join("playback-audio-v1"),
                     rate,
                     Some(cancelled),
                 )

@@ -49,34 +49,76 @@ impl PreparedAnalysisAudio {
     /// Bounded reads use the artifact's explicit rate (16 kHz for analysis,
     /// selected device rate for audition), never an implicit native grid.
     pub fn read_frames(&self, range: Range<usize>) -> Result<Vec<f32>, RenderBlocker> {
-        if range.start > range.end
-            || range.len() > 65_536
-            || range.end as u64 > self.identity.frame_count
-        {
+        let mut reader = self.reader()?;
+        reader.read(range)?;
+        Ok(reader.samples)
+    }
+
+    /// One open handle and reusable buffers for repeated reads of this artifact.
+    pub(crate) fn reader(&self) -> Result<AnalysisReader, RenderBlocker> {
+        Ok(AnalysisReader {
+            file: File::open(&self.path)?,
+            frame_count: self.identity.frame_count,
+            position: 0,
+            bytes: Vec::new(),
+            samples: Vec::new(),
+        })
+    }
+}
+
+pub(crate) struct AnalysisReader {
+    file: File,
+    frame_count: u64,
+    /// Frame at the file cursor; sequential reads need no seek.
+    position: u64,
+    bytes: Vec<u8>,
+    samples: Vec<f32>,
+}
+impl AnalysisReader {
+    pub(crate) fn frame_count(&self) -> usize {
+        self.frame_count as usize
+    }
+
+    pub(crate) fn read(&mut self, range: Range<usize>) -> Result<&[f32], RenderBlocker> {
+        if range.start > range.end || range.len() > 65_536 || range.end as u64 > self.frame_count {
             return Err(RenderBlocker(
                 "analysis read is outside the artifact or exceeds 65,536 frames".into(),
             ));
         }
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(
-            (range.start as u64)
-                .checked_mul(4)
-                .ok_or_else(|| RenderBlocker("analysis offset overflow".into()))?,
-        ))?;
-        let mut bytes = vec![0; range.len() * 4];
-        file.read_exact(&mut bytes)?;
-        let samples: Vec<_> = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|bytes| f32::from_le_bytes(*bytes))
-            .collect();
-        if samples.iter().any(|sample| !sample.is_finite()) {
+        if self.position != range.start as u64 {
+            self.file.seek(SeekFrom::Start(
+                (range.start as u64)
+                    .checked_mul(4)
+                    .ok_or_else(|| RenderBlocker("analysis offset overflow".into()))?,
+            ))?;
+        }
+        // Unknown until the read succeeds, so a failure cannot leave a wrong cursor.
+        self.position = u64::MAX;
+        self.bytes.resize(range.len() * 4, 0);
+        self.file.read_exact(&mut self.bytes)?;
+        self.position = range.end as u64;
+        self.samples.clear();
+        self.samples.extend(
+            self.bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes)),
+        );
+        if self.samples.iter().any(|sample| !sample.is_finite()) {
             return Err(RenderBlocker(
                 "analysis cache contains invalid samples".into(),
             ));
         }
-        Ok(samples)
+        Ok(&self.samples)
+    }
+
+    /// Like `read`, with silence past the end of a shorter track. Never a change to source PCM.
+    pub(crate) fn read_padded(&mut self, range: Range<usize>) -> Result<&[f32], RenderBlocker> {
+        let available = self.frame_count();
+        self.read(range.start.min(available)..range.end.min(available))?;
+        self.samples.resize(range.len(), 0.0);
+        Ok(&self.samples)
     }
 }
 
@@ -86,7 +128,7 @@ pub fn prepare_analysis_audio(
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
     prepare_analysis_audio_in(
         path,
-        &std::env::temp_dir().join("cleanslate-analysis-audio-v1"),
+        &crate::storage::root()?.join("analysis-audio-v1"),
         cancelled,
     )
 }
@@ -127,7 +169,7 @@ pub(crate) fn prepare_source_at_rate_in(
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
-    prepare_source_at_rate_with_feedback_in(source, cache, output_rate, cancelled, &mut |_| {})
+    prepare_source_at_rate_with_feedback_in(source, cache, output_rate, cancelled, &mut |_, _| {})
 }
 
 pub(crate) fn prepare_source_at_rate_with_feedback_in(
@@ -135,7 +177,7 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
     cache: &Path,
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
-    decoded_frames: &mut dyn FnMut(u64),
+    decoded_frames: &mut dyn FnMut(u32, u64),
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
     if output_rate == 0 {
         return Err(RenderBlocker("playback rate must be nonzero".into()));
@@ -178,7 +220,7 @@ pub(crate) fn prepare_source_at_rate_with_feedback_in(
         }
         let converter = converter.as_mut().unwrap();
         converter.feed(packet, cancelled)?;
-        decoded_frames(converter.native_count);
+        decoded_frames(rate, converter.native_count);
         Ok(())
     })?;
     let mut converter =

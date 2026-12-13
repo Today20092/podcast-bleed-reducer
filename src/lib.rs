@@ -38,6 +38,7 @@ pub mod legacy;
 mod media;
 mod package_check;
 #[cfg(feature = "desktop-ui")]
+mod parallel;
 mod parameter_dial;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 pub mod performance;

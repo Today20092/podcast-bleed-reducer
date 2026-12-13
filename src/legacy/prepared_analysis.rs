@@ -125,11 +125,10 @@ impl PreviewCache {
             self.prepared = None;
             self.ownership = None;
             progress.store(5, Ordering::Relaxed);
-            // Sequential bounded decoding/resampling; only disk artifact handles remain live.
-            let tracks = paths
-                .iter()
-                .map(|path| crate::prepare_analysis_audio(path, cancelled))
-                .collect::<Result<Vec<_>, _>>()?;
+            // Bounded decoding/resampling; only disk artifact handles remain live.
+            let tracks = crate::parallel::try_map(paths, |path| {
+                crate::prepare_analysis_audio(path, cancelled)
+            })?;
             let metadata = tracks
                 .iter()
                 .map(|track| track.identity.source)

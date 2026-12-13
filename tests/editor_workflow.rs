@@ -26,10 +26,8 @@ fn analysis_feedback_reaches_inside_preparation_and_speech_detection() {
     let observed = messages.lock().unwrap();
     for stage in [
         "Checking source audio integrity",
-        "track 1 of 2 · decoded 00:",
-        "track 2 of 2 · decoded 00:",
-        "Detecting speech · track 1 of 2 · 00:",
-        "Detecting speech · track 2 of 2 · 00:",
+        "2 tracks · decoded 00:",
+        "Detecting speech · 2 tracks · 00:",
         "Learning speaker activity",
         "Applying learned speaker activity",
         "Checking whole-recording speaker activity",

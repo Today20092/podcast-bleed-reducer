@@ -17,8 +17,9 @@ pub struct TemporalEvidence {
 pub struct TemporalEvidenceGrid {
     tracks: Vec<TrackId>,
     duration: u64,
-    rows: Vec<Vec<TemporalEvidence>>,
-    global_activity: Vec<f32>,
+    // Shared, so accepted ownership can keep its evidence without copying hours of rows.
+    rows: Arc<[Vec<TemporalEvidence>]>,
+    global_activity: Arc<[f32]>,
     identity: String,
     acoustic_only: bool,
 }
@@ -55,14 +56,14 @@ impl TemporalEvidenceGrid {
                 "Invalid source-time ownership evidence.".into(),
             ));
         }
-        let bytes = serde_json::to_vec(&(&tracks, duration, &rows, &global_activity))
-            .map_err(|e| RenderBlocker(e.to_string()))?;
-        let identity = crate::storage::sha256_hex(bytes);
+        // Review decisions persist keys built from this digest, so its JSON input must not change.
+        let identity =
+            crate::storage::json_stream_sha256(&(&tracks, duration, &rows, &global_activity))?;
         Ok(Self {
             tracks,
             duration,
-            rows,
-            global_activity,
+            rows: rows.into(),
+            global_activity: global_activity.into(),
             identity,
             acoustic_only: false,
         })
@@ -155,8 +156,8 @@ pub struct TemporalOwnership {
     pub duration: u64,
     pub warnings: Vec<TemporalWarning>,
     pub tracks: Vec<TrackId>,
-    states: Vec<Vec<TemporalTrackState>>,
-    evidence: Arc<TemporalEvidenceGrid>,
+    evidence: TemporalEvidenceGrid,
+    /// Contiguous from zero to `duration`; neighbours differ in states or human truth.
     regions: Vec<TemporalRegion>,
     source_identity: Option<String>,
     reference_identity: Option<String>,
@@ -199,18 +200,7 @@ impl TemporalOwnership {
             ));
         }
         let index = self.regions.partition_point(|region| region.end <= time);
-        if let Some(region) = self
-            .regions
-            .get(index)
-            .filter(|region| region.start <= time && time < region.end)
-        {
-            return Ok(region.states.clone());
-        }
-        Ok(self
-            .states
-            .iter()
-            .map(|rows| rows[(time / OWNERSHIP_FRAME_TICKS) as usize])
-            .collect())
+        Ok(self.regions[index].states.clone())
     }
     pub fn evidence(&self) -> &TemporalEvidenceGrid {
         &self.evidence
@@ -263,9 +253,6 @@ impl TemporalOwnershipCache {
         settings: TemporalSettings,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<TemporalOwnership>, RenderBlocker> {
-        project
-            .validate_sources_cancellable(cancelled)
-            .map_err(|e| RenderBlocker(e.to_string()))?;
         if project
             .reference_labels()
             .iter()
@@ -289,9 +276,12 @@ impl TemporalOwnershipCache {
         project
             .require_alignment()
             .map_err(|e| RenderBlocker(e.to_string()))?;
-        project
-            .validate_sources_cancellable(cancelled)
-            .map_err(|e| RenderBlocker(e.to_string()))?;
+        // Nothing below reads source audio, so one check immediately before acceptance suffices.
+        let validate_sources = || {
+            project
+                .validate_sources_cancellable(cancelled)
+                .map_err(|e| RenderBlocker(e.to_string()))
+        };
         let duration = project
             .sources
             .iter()
@@ -323,24 +313,18 @@ impl TemporalOwnershipCache {
         if let Some(old) = &self.accepted
             && old.cache_key == key
         {
+            validate_sources()?;
             crate::storage::check_cancelled(cancelled)?;
             return Ok(old.clone());
         }
-        let mut provisional = Self::default();
-        let computed = provisional.optimize_evidence(grid, settings, cancelled)?;
-        let mut result = (*computed).clone();
-        result.cache_key = key;
-        result.source_identity = Some(crate::SessionOwnership::source_identity(project));
-        result.reference_identity = Some(binding);
-        let mut boundaries = std::collections::BTreeSet::from([0, duration]);
-        for frame in 0..grid.global_activity.len() {
-            boundaries.insert(frame as u64 * OWNERSHIP_FRAME_TICKS);
-        }
+        let computed = compute(grid, settings, cancelled)?;
+        let mut boundaries = vec![duration];
+        boundaries.extend(computed.regions.iter().map(|region| region.start));
         for label in project.reference_labels() {
-            boundaries.insert(label.range.start);
-            boundaries.insert(label.range.end);
+            boundaries.extend([label.range.start, label.range.end]);
         }
-        let boundaries: Vec<_> = boundaries.into_iter().collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
         let mut labels: Vec<_> = project.reference_labels().iter().collect();
         labels.sort_by_key(|label| label.range.start);
         let mut truth_ranges: Vec<(u64, u64, Vec<crate::SpeakerId>)> = vec![];
@@ -362,7 +346,7 @@ impl TemporalOwnershipCache {
             }
         }
         let mut truth_index = 0;
-        result.regions.clear();
+        let mut regions: Vec<TemporalRegion> = vec![];
         for (index, range) in boundaries.windows(2).enumerate() {
             if index % 1024 == 0 {
                 crate::storage::check_cancelled(cancelled)?;
@@ -397,24 +381,16 @@ impl TemporalOwnershipCache {
                 states,
                 human_truth: truth.is_some(),
             };
-            if let Some(last) = result.regions.last_mut().filter(|last| {
-                last.end == region.start
-                    && last.states == region.states
-                    && last.human_truth == region.human_truth
-            }) {
-                last.end = region.end;
-            } else {
-                result.regions.push(region);
-            }
+            push_region(&mut regions, region);
         }
         // Human truth only removes statistical warnings inside its exact half-open range.
-        result.warnings.clear();
+        let mut warnings: Vec<TemporalWarning> = vec![];
         for (index, warning) in computed.warnings.iter().enumerate() {
             if index % 1024 == 0 {
                 crate::storage::check_cancelled(cancelled)?;
             }
-            let first = result.regions.partition_point(|r| r.end <= warning.start);
-            for region in result.regions[first..]
+            let first = regions.partition_point(|r| r.end <= warning.start);
+            for region in regions[first..]
                 .iter()
                 .take_while(|r| r.start < warning.end)
                 .filter(|r| !r.human_truth)
@@ -425,22 +401,27 @@ impl TemporalOwnershipCache {
                     tracks: warning.tracks.clone(),
                     reason: warning.reason.clone(),
                 };
-                if let Some(last) = result.warnings.last_mut().filter(|last| {
+                if let Some(last) = warnings.last_mut().filter(|last| {
                     last.end == clipped.start
                         && last.tracks == clipped.tracks
                         && last.reason == clipped.reason
                 }) {
                     last.end = clipped.end;
                 } else {
-                    result.warnings.push(clipped);
+                    warnings.push(clipped);
                 }
             }
         }
-        project
-            .validate_sources_cancellable(cancelled)
-            .map_err(|e| RenderBlocker(e.to_string()))?;
+        validate_sources()?;
         crate::storage::check_cancelled(cancelled)?;
-        let result = Arc::new(result);
+        let result = Arc::new(TemporalOwnership {
+            cache_key: key,
+            warnings,
+            regions,
+            source_identity: Some(crate::SessionOwnership::source_identity(project)),
+            reference_identity: Some(binding),
+            ..computed
+        });
         self.accepted = Some(result.clone());
         Ok(result)
     }
@@ -450,179 +431,203 @@ impl TemporalOwnershipCache {
         settings: TemporalSettings,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<TemporalOwnership>, RenderBlocker> {
-        crate::storage::check_cancelled(cancelled)?;
-        if [
-            settings.owner_high,
-            settings.owner_low,
-            settings.activity_threshold,
-            settings.quiet_threshold,
-        ]
-        .iter()
-        .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            || settings.owner_low >= settings.owner_high
-            || settings.quiet_threshold >= settings.activity_threshold
-            || settings.preserved_gap_frames > 32
-        {
-            return Err(RenderBlocker("Invalid temporal ownership settings.".into()));
-        }
-        let key = crate::storage::sha256_hex(
-            serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, settings)).unwrap(),
-        );
+        let key = evidence_key(grid, settings);
         if let Some(old) = &self.accepted
             && old.cache_key == key
         {
+            crate::storage::check_cancelled(cancelled)?;
             return Ok(old.clone());
         }
-        let frames = grid.global_activity.len();
-        let mut states = vec![vec![TemporalTrackState::Absent; frames]; grid.tracks.len()];
-        let mut reasons = vec![vec![None; frames]; grid.tracks.len()];
-        for (track, rows) in grid.rows.iter().enumerate() {
-            let mut acoustic_owned = false;
-            for (frame, row) in rows.iter().enumerate() {
-                if frame % 1024 == 0 {
-                    crate::storage::check_cancelled(cancelled)?;
-                }
-                let quiet_global = grid.global_activity[frame] <= settings.quiet_threshold;
-                if row.preservation_reason.is_some()
-                    || row.probability.is_none()
-                    || row.raw_speech.is_none()
-                {
-                    acoustic_owned = false;
-                }
-                let (state, reason) = match (row.probability, row.raw_speech, row.assigned_activity)
-                {
-                    _ if row.preservation_reason.is_some() => (
-                        TemporalTrackState::UncertainUnity,
-                        row.preservation_reason.clone(),
-                    ),
-                    (Some(p), Some(_), None) if grid.acoustic_only => {
-                        if p >= settings.owner_high {
-                            acoustic_owned = true;
-                        } else if p <= settings.owner_low {
-                            acoustic_owned = false;
-                        }
-                        (
-                            if acoustic_owned {
-                                TemporalTrackState::Owned
-                            } else {
-                                TemporalTrackState::Absent
-                            },
-                            None,
-                        )
-                    }
-                    (Some(p), Some(raw), Some(activity))
-                        if p >= settings.owner_high
-                            && activity >= settings.activity_threshold
-                            && raw >= settings.activity_threshold =>
-                    {
-                        (TemporalTrackState::Owned, None)
-                    }
-                    (Some(p), Some(raw), Some(activity))
-                        if p <= settings.owner_low
-                            && activity <= settings.quiet_threshold
-                            && (raw <= settings.quiet_threshold || !quiet_global) =>
-                    {
-                        (TemporalTrackState::Absent, None)
-                    }
-                    _ => (
-                        TemporalTrackState::UncertainUnity,
-                        Some("Ownership and speech evidence need review.".into()),
-                    ),
-                };
-                states[track][frame] = state;
-                reasons[track][frame] = reason;
-            }
-            // Context may preserve an interior gap; it can never erase a positive frame.
-            let owned: Vec<_> = states[track]
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| (*s == TemporalTrackState::Owned).then_some(i))
-                .collect();
-            for edges in owned.windows(2) {
-                if edges[1] - edges[0] - 1 <= settings.preserved_gap_frames {
-                    for frame in edges[0] + 1..edges[1] {
-                        if states[track][frame] == TemporalTrackState::Absent {
-                            states[track][frame] = TemporalTrackState::UncertainUnity;
-                            reasons[track][frame] =
-                                Some("Preserve the brief gap between speech regions.".into());
-                        }
-                    }
-                }
-            }
-        }
-        // Empty ownership is insufficient to prove silence when any evidence remains active.
-        for frame in 0..frames {
+        let result = Arc::new(compute(grid, settings, cancelled)?);
+        self.accepted = Some(result.clone());
+        Ok(result)
+    }
+}
+
+fn evidence_key(grid: &TemporalEvidenceGrid, settings: TemporalSettings) -> String {
+    crate::storage::sha256_hex(
+        serde_json::to_vec(&(TEMPORAL_RECIPE, &grid.identity, settings)).unwrap(),
+    )
+}
+
+fn push_region(regions: &mut Vec<TemporalRegion>, region: TemporalRegion) {
+    if let Some(last) = regions.last_mut().filter(|last| {
+        last.end == region.start
+            && last.states == region.states
+            && last.human_truth == region.human_truth
+    }) {
+        last.end = region.end;
+    } else {
+        regions.push(region);
+    }
+}
+
+fn compute(
+    grid: &TemporalEvidenceGrid,
+    settings: TemporalSettings,
+    cancelled: Option<&AtomicBool>,
+) -> Result<TemporalOwnership, RenderBlocker> {
+    crate::storage::check_cancelled(cancelled)?;
+    if [
+        settings.owner_high,
+        settings.owner_low,
+        settings.activity_threshold,
+        settings.quiet_threshold,
+    ]
+    .iter()
+    .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+        || settings.owner_low >= settings.owner_high
+        || settings.quiet_threshold >= settings.activity_threshold
+        || settings.preserved_gap_frames > 32
+    {
+        return Err(RenderBlocker("Invalid temporal ownership settings.".into()));
+    }
+    let frames = grid.global_activity.len();
+    let mut states = vec![vec![TemporalTrackState::Absent; frames]; grid.tracks.len()];
+    let mut reasons: Vec<Vec<Option<&str>>> = vec![vec![None; frames]; grid.tracks.len()];
+    for (track, rows) in grid.rows.iter().enumerate() {
+        let mut acoustic_owned = false;
+        for (frame, row) in rows.iter().enumerate() {
             if frame % 1024 == 0 {
                 crate::storage::check_cancelled(cancelled)?;
             }
-            if states
-                .iter()
-                .all(|rows| rows[frame] == TemporalTrackState::Absent)
-                && !grid.acoustic_only
-                && (grid.global_activity[frame] > settings.quiet_threshold
-                    || grid.rows.iter().any(|rows| {
-                        rows[frame]
-                            .raw_speech
-                            .is_none_or(|p| p > settings.quiet_threshold)
-                    }))
+            let quiet_global = grid.global_activity[frame] <= settings.quiet_threshold;
+            if row.preservation_reason.is_some()
+                || row.probability.is_none()
+                || row.raw_speech.is_none()
             {
-                for track in 0..states.len() {
-                    states[track][frame] = TemporalTrackState::UncertainUnity;
-                    reasons[track][frame] =
-                        Some("Speech is present without a reliable owner.".into());
-                }
+                acoustic_owned = false;
             }
-        }
-        let mut warnings: Vec<TemporalWarning> = vec![];
-        for (track, rows) in reasons.iter().enumerate() {
-            for (frame, reason) in rows.iter().enumerate() {
-                if frame % 1024 == 0 {
-                    crate::storage::check_cancelled(cancelled)?;
+            let (state, reason) = match (row.probability, row.raw_speech, row.assigned_activity) {
+                _ if row.preservation_reason.is_some() => (
+                    TemporalTrackState::UncertainUnity,
+                    row.preservation_reason.as_deref(),
+                ),
+                (Some(p), Some(_), None) if grid.acoustic_only => {
+                    if p >= settings.owner_high {
+                        acoustic_owned = true;
+                    } else if p <= settings.owner_low {
+                        acoustic_owned = false;
+                    }
+                    (
+                        if acoustic_owned {
+                            TemporalTrackState::Owned
+                        } else {
+                            TemporalTrackState::Absent
+                        },
+                        None,
+                    )
                 }
-                if let Some(reason) = reason {
-                    let start = frame as u64 * OWNERSHIP_FRAME_TICKS;
-                    let end = (start + OWNERSHIP_FRAME_TICKS).min(grid.duration);
-                    if let Some(previous) = warnings.last_mut().filter(|w| {
-                        w.end == start
-                            && w.reason == *reason
-                            && w.tracks == vec![grid.tracks[track]]
-                    }) {
-                        previous.end = end;
-                    } else {
-                        warnings.push(TemporalWarning {
-                            start,
-                            end,
-                            tracks: vec![grid.tracks[track]],
-                            reason: reason.clone(),
-                        });
+                (Some(p), Some(raw), Some(activity))
+                    if p >= settings.owner_high
+                        && activity >= settings.activity_threshold
+                        && raw >= settings.activity_threshold =>
+                {
+                    (TemporalTrackState::Owned, None)
+                }
+                (Some(p), Some(raw), Some(activity))
+                    if p <= settings.owner_low
+                        && activity <= settings.quiet_threshold
+                        && (raw <= settings.quiet_threshold || !quiet_global) =>
+                {
+                    (TemporalTrackState::Absent, None)
+                }
+                _ => (
+                    TemporalTrackState::UncertainUnity,
+                    Some("Ownership and speech evidence need review."),
+                ),
+            };
+            states[track][frame] = state;
+            reasons[track][frame] = reason;
+        }
+        // Context may preserve an interior gap; it can never erase a positive frame.
+        let owned: Vec<_> = states[track]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| (*s == TemporalTrackState::Owned).then_some(i))
+            .collect();
+        for edges in owned.windows(2) {
+            if edges[1] - edges[0] - 1 <= settings.preserved_gap_frames {
+                for frame in edges[0] + 1..edges[1] {
+                    if states[track][frame] == TemporalTrackState::Absent {
+                        states[track][frame] = TemporalTrackState::UncertainUnity;
+                        reasons[track][frame] =
+                            Some("Preserve the brief gap between speech regions.");
                     }
                 }
             }
         }
-        crate::storage::check_cancelled(cancelled)?;
-        let regions = (0..frames)
-            .map(|frame| TemporalRegion {
+    }
+    // Empty ownership is insufficient to prove silence when any evidence remains active.
+    for frame in 0..frames {
+        if frame % 1024 == 0 {
+            crate::storage::check_cancelled(cancelled)?;
+        }
+        if states
+            .iter()
+            .all(|rows| rows[frame] == TemporalTrackState::Absent)
+            && !grid.acoustic_only
+            && (grid.global_activity[frame] > settings.quiet_threshold
+                || grid.rows.iter().any(|rows| {
+                    rows[frame]
+                        .raw_speech
+                        .is_none_or(|p| p > settings.quiet_threshold)
+                }))
+        {
+            for track in 0..states.len() {
+                states[track][frame] = TemporalTrackState::UncertainUnity;
+                reasons[track][frame] = Some("Speech is present without a reliable owner.");
+            }
+        }
+    }
+    let mut warnings: Vec<TemporalWarning> = vec![];
+    for (track, rows) in reasons.iter().enumerate() {
+        for (frame, reason) in rows.iter().enumerate() {
+            if frame % 1024 == 0 {
+                crate::storage::check_cancelled(cancelled)?;
+            }
+            if let Some(reason) = *reason {
+                let start = frame as u64 * OWNERSHIP_FRAME_TICKS;
+                let end = (start + OWNERSHIP_FRAME_TICKS).min(grid.duration);
+                if let Some(previous) = warnings.last_mut().filter(|w| {
+                    w.end == start && w.reason == reason && w.tracks == [grid.tracks[track]]
+                }) {
+                    previous.end = end;
+                } else {
+                    warnings.push(TemporalWarning {
+                        start,
+                        end,
+                        tracks: vec![grid.tracks[track]],
+                        reason: reason.into(),
+                    });
+                }
+            }
+        }
+    }
+    crate::storage::check_cancelled(cancelled)?;
+    let mut regions = vec![];
+    for frame in 0..frames {
+        push_region(
+            &mut regions,
+            TemporalRegion {
                 start: frame as u64 * OWNERSHIP_FRAME_TICKS,
                 end: ((frame + 1) as u64 * OWNERSHIP_FRAME_TICKS).min(grid.duration),
                 states: states.iter().map(|rows| rows[frame]).collect(),
                 human_truth: false,
-            })
-            .collect();
-        let result = Arc::new(TemporalOwnership {
-            cache_key: key,
-            duration: grid.duration,
-            warnings,
-            tracks: grid.tracks.clone(),
-            states,
-            evidence: Arc::new(grid.clone()),
-            regions,
-            source_identity: None,
-            reference_identity: None,
-        });
-        crate::storage::check_cancelled(cancelled)?;
-        self.accepted = Some(result.clone());
-        Ok(result)
+            },
+        );
     }
+    crate::storage::check_cancelled(cancelled)?;
+    Ok(TemporalOwnership {
+        cache_key: evidence_key(grid, settings),
+        duration: grid.duration,
+        warnings,
+        tracks: grid.tracks.clone(),
+        evidence: grid.clone(),
+        regions,
+        source_identity: None,
+        reference_identity: None,
+    })
 }
 
 #[cfg(test)]

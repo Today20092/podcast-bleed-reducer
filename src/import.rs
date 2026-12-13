@@ -239,13 +239,11 @@ fn prepare(
         .zip(stamps)
         .map(|(((s, m), h), stamp)| SourceIdentity::prepared(s, *m, h.clone(), stamp))
         .collect();
-    send(sender, Event::Ready(identities, waveforms.clone()))?;
-    for ((fingerprint, metadata), waveform) in
-        fingerprints.into_iter().zip(metadata).zip(&waveforms)
-    {
+    for ((fingerprint, metadata), waveform) in fingerprints.iter().zip(&metadata).zip(&waveforms) {
         crate::storage::check_cancelled(Some(cancelled))?;
-        crate::waveform_cache::save_import_cache(fingerprint, metadata, waveform);
+        crate::waveform_cache::save_import_cache(fingerprint, *metadata, waveform);
     }
+    send(sender, Event::Ready(identities, waveforms))?;
     eprintln!(
         "IMPORT_STAGES preview_ms={preview_ms} hash_ms={} validation_ms={} total_ms={} container_hashes=1 selected_channels={}",
         hash_ms - preview_ms,
@@ -439,10 +437,7 @@ mod tests {
                 assert!(waveforms.iter().all(|w| w.sample_count == 30_001));
                 let reopened =
                     crate::waveform_cache::load_source_waveforms(&sources, |_, _| {}).unwrap();
-                assert_eq!(
-                    serde_json::to_value(waveforms).unwrap(),
-                    serde_json::to_value(reopened).unwrap()
-                );
+                assert_eq!(*waveforms, reopened);
             }
         }
         std::fs::remove_dir_all(root).unwrap();

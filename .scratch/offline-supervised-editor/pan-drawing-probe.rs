@@ -166,29 +166,30 @@ fn main() {
         protections: vec![],
         parameters: project.parameters(),
     };
-    let waveforms: Vec<waveform_cache::WaveformCache> = project.sources.iter().map(|source| {
-        if real_cache.is_some() {
-            let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-                .join("CleanSlate/waveforms-v3").join(format!("{}.json", source.fingerprint));
-            let persisted: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("actual follow probe requires retained waveform cache")).unwrap();
-            assert_eq!(persisted["fingerprint"], source.fingerprint);
-            assert_eq!(persisted["source"], serde_json::to_value(source.metadata).unwrap());
-            let waveform: waveform_cache::WaveformCache = serde_json::from_value(persisted["waveform"].clone()).unwrap();
-            assert_eq!(waveform.sample_count as u64, source.metadata.grid.frame_count);
-            assert_eq!(waveform.sample_rate, source.metadata.grid.sample_rate);
-            return waveform;
-        }
-        let mut bucket = 256usize;
-        let mut count = (source.metadata.grid.frame_count as usize).div_ceil(bucket);
-        let mut levels = vec![];
-        loop {
-            levels.push(serde_json::json!({"samples_per_bucket": bucket, "peaks": vec![(-0.8, 0.9); count]}));
-            if count <= 1 { break; }
-            count = count.div_ceil(2);
-            bucket *= 2;
-        }
-        serde_json::from_value(serde_json::json!({"sample_count": source.metadata.grid.frame_count, "sample_rate": source.metadata.grid.sample_rate, "levels": levels})).unwrap()
-    }).collect();
+    let waveforms: Vec<waveform_cache::WaveformCache> = project
+        .sources
+        .iter()
+        .map(|source| {
+            if real_cache.is_some() {
+                let waveform = waveform_cache::import_cache(&source.fingerprint, source.metadata)
+                    .expect("actual follow probe requires retained waveform cache");
+                assert_eq!(
+                    waveform.sample_count as u64,
+                    source.metadata.grid.frame_count
+                );
+                assert_eq!(waveform.sample_rate, source.metadata.grid.sample_rate);
+                return waveform;
+            }
+            let mut builder = waveform_cache::WaveformBuilder::default();
+            let mut remaining = source.metadata.grid.frame_count as usize;
+            while remaining > 0 {
+                let count = remaining.min(256);
+                builder.push(&[-0.8, 0.9].repeat(128)[..count]);
+                remaining -= count;
+            }
+            builder.finish(source.metadata.grid.sample_rate)
+        })
+        .collect();
     let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
         iced::Font::default(),
         iced::Pixels(16.0),

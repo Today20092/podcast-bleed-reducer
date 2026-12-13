@@ -4,7 +4,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
 
@@ -133,7 +133,7 @@ impl EditorAnalysisWorker {
         cache: &Path,
         progress: &AtomicU8,
         cancel: &AtomicBool,
-        feedback: &dyn Fn(&str),
+        feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         crate::storage::check_cancelled(Some(cancel))?;
         feedback("Checking source audio integrity");
@@ -146,41 +146,44 @@ impl EditorAnalysisWorker {
         timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         progress.store(5, Ordering::Relaxed);
         let stage = std::time::Instant::now();
-        let audio = project
-            .audio_sources()
+        let tracks = project.sources.len();
+        let label = format!("Preparing/checking analysis audio · {tracks} tracks");
+        feedback(&label);
+        // Tracks decode together; their average is the position in the recording.
+        let decoded_seconds = AtomicU64::new(0);
+        let total = project
+            .sources
             .iter()
-            .enumerate()
-            .map(|(track, source)| {
-                let label = format!(
-                    "Preparing/checking analysis audio · track {} of {}",
-                    track + 1,
-                    project.sources.len()
-                );
-                feedback(&label);
-                let grid = project.sources[track].metadata.grid;
-                let total = grid.frame_count / u64::from(grid.sample_rate);
-                let mut last_second = None;
-                crate::analysis_audio::prepare_source_at_rate_with_feedback_in(
-                    source,
-                    &cache.join("audio"),
-                    crate::ANALYSIS_SAMPLE_RATE,
-                    Some(cancel),
-                    &mut |frames| {
-                        let seconds = frames / u64::from(grid.sample_rate);
-                        if last_second != Some(seconds) {
-                            feedback(&format!(
-                                "{label} · decoded {:02}:{:02} / {:02}:{:02}",
-                                seconds / 60,
-                                seconds % 60,
-                                total / 60,
-                                total % 60
-                            ));
-                            last_second = Some(seconds);
-                        }
-                    },
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|source| source.metadata.grid)
+            .map(|grid| grid.frame_count / u64::from(grid.sample_rate.max(1)))
+            .max()
+            .unwrap_or(0);
+        let audio = crate::parallel::try_map(project.audio_sources(), |source| {
+            let mut counted = 0;
+            crate::analysis_audio::prepare_source_at_rate_with_feedback_in(
+                &source,
+                &cache.join("audio"),
+                crate::ANALYSIS_SAMPLE_RATE,
+                Some(cancel),
+                &mut |rate, frames| {
+                    let seconds = frames / u64::from(rate);
+                    if seconds > counted {
+                        let added = seconds - counted;
+                        counted = seconds;
+                        let position = (decoded_seconds.fetch_add(added, Ordering::Relaxed)
+                            + added)
+                            / tracks as u64;
+                        feedback(&format!(
+                            "{label} · decoded {:02}:{:02} / {:02}:{:02}",
+                            position / 60,
+                            position % 60,
+                            total / 60,
+                            total % 60
+                        ));
+                    }
+                },
+            )
+        })?;
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");
@@ -227,7 +230,7 @@ impl EditorAnalysisWorker {
         observed: (EditorAnalysisIdentity, EditorAnalysisTimings),
         progress: &AtomicU8,
         cancel: &AtomicBool,
-        feedback: &dyn Fn(&str),
+        feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         let (snapshot, mut timings) = observed;
         progress.store(55, Ordering::Relaxed);

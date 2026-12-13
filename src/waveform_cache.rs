@@ -1,7 +1,7 @@
 //! Rebuildable peak levels for drawing long recordings at any zoom.
 use crate::{
     RenderBlocker,
-    storage::{SourceStamp, atomic_save},
+    storage::{SourceStamp, atomic_save, sha256_digest},
     timebase::{Rounding, SourceTimebase, TimePosition},
     timeline::TimelineViewport,
 };
@@ -12,13 +12,17 @@ use std::{
 };
 
 const BASE_BUCKET: usize = 256;
-const WAVEFORM_CACHE_VERSION: u32 = 3;
+/// Leads every cache file; the last byte is the layout version.
+const WAVEFORM_CACHE_MAGIC: &[u8; 8] = b"CSPEAKS\x04";
+const DIGEST_BYTES: usize = 32;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WaveformCache {
     pub sample_count: usize,
     pub sample_rate: u32,
     levels: Vec<WaveformLevel>,
+    /// Base buckets already refined from decoded audio.
+    refined: usize,
 }
 
 /// Sample extremes over one drawn span of a recording.
@@ -30,7 +34,7 @@ pub struct VisiblePeak {
     pub max: f32,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 struct WaveformLevel {
     samples_per_bucket: usize,
     peaks: Vec<(f32, f32)>,
@@ -81,20 +85,26 @@ impl WaveformBuilder {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct PersistedWaveform {
-    version: u32,
-    fingerprint: String,
-    decoder_recipe: String,
+/// Identifies the audio behind the base peaks that follow it in a cache file.
+#[derive(Deserialize, PartialEq, Serialize)]
+struct CacheHeader<'a> {
+    fingerprint: std::borrow::Cow<'a, str>,
+    decoder_recipe: std::borrow::Cow<'a, str>,
     source: crate::SourceMetadata,
-    waveform: WaveformCache,
 }
 
 impl WaveformCache {
     fn refine_prefix(&mut self, detailed: &[(f32, f32)]) {
         let level = &mut self.levels[0];
         let complete = detailed.len() * BASE_BUCKET / level.samples_per_bucket;
-        for (index, peak) in level.peaks.iter_mut().take(complete).enumerate() {
+        let complete = complete.min(level.peaks.len());
+        for (index, peak) in level
+            .peaks
+            .iter_mut()
+            .enumerate()
+            .take(complete)
+            .skip(self.refined)
+        {
             let first = index * level.samples_per_bucket / BASE_BUCKET;
             let last = ((index + 1) * level.samples_per_bucket)
                 .div_ceil(BASE_BUCKET)
@@ -104,6 +114,7 @@ impl WaveformCache {
                 |(min, max), &(low, high)| (min.min(low), max.max(high)),
             );
         }
+        self.refined = self.refined.max(complete);
     }
     pub fn skeleton(metadata: crate::SourceMetadata) -> Self {
         Self {
@@ -113,6 +124,7 @@ impl WaveformCache {
                 samples_per_bucket: BASE_BUCKET,
                 peaks: vec![],
             }],
+            refined: 0,
         }
     }
 
@@ -124,6 +136,7 @@ impl WaveformCache {
                 samples_per_bucket: bucket,
                 peaks,
             }],
+            refined: 0,
         }
     }
     #[cfg(test)]
@@ -133,31 +146,34 @@ impl WaveformCache {
         builder.finish(sample_rate)
     }
 
-    fn from_peaks(mut peaks: Vec<(f32, f32)>, sample_count: usize, sample_rate: u32) -> Self {
+    fn from_peaks(peaks: Vec<(f32, f32)>, sample_count: usize, sample_rate: u32) -> Self {
         let mut samples_per_bucket = BASE_BUCKET;
         let mut levels = vec![WaveformLevel {
             samples_per_bucket,
-            peaks: peaks.clone(),
+            peaks,
         }];
-        while peaks.len() > 1 {
-            peaks = peaks
+        while let Some(finer) = levels.last().filter(|level| level.peaks.len() > 1) {
+            let peaks = finer
+                .peaks
                 .chunks(2)
                 .map(|pair| {
-                    pair.iter().fold((1.0_f32, -1.0_f32), |(min, max), peak| {
-                        (min.min(peak.0), max.max(peak.1))
-                    })
+                    pair.iter()
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), peak| {
+                            (min.min(peak.0), max.max(peak.1))
+                        })
                 })
                 .collect();
             samples_per_bucket *= 2;
             levels.push(WaveformLevel {
                 samples_per_bucket,
-                peaks: peaks.clone(),
+                peaks,
             });
         }
         Self {
             sample_count,
             sample_rate,
             levels,
+            refined: 0,
         }
     }
 
@@ -231,23 +247,31 @@ impl WaveformCache {
     }
 }
 
-fn shared_cache_root() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("CleanSlate/waveforms-v3")
+/// `None` leaves waveforms usable but uncached.
+fn shared_cache_root() -> Option<PathBuf> {
+    Some(crate::storage::root().ok()?.join("waveforms-v3"))
 }
 
 pub fn import_cache(fingerprint: &str, source: crate::SourceMetadata) -> Option<WaveformCache> {
-    read_cache(&shared_cache_root(), fingerprint, source)
+    read_cache(&shared_cache_root()?, fingerprint, source)
 }
 
 pub fn save_import_cache(
-    fingerprint: String,
+    fingerprint: &str,
     source: crate::SourceMetadata,
     waveform: &WaveformCache,
 ) {
-    write_cache(&shared_cache_root(), fingerprint, source, waveform);
+    if let Some(root) = shared_cache_root() {
+        write_cache(&root, fingerprint, source, waveform);
+    }
+}
+
+fn cache_header(fingerprint: &str, source: crate::SourceMetadata) -> CacheHeader<'_> {
+    CacheHeader {
+        fingerprint: fingerprint.into(),
+        decoder_recipe: crate::analysis_audio::AUDIO_DECODER_RECIPE.into(),
+        source,
+    }
 }
 
 fn read_cache(
@@ -255,33 +279,71 @@ fn read_cache(
     fingerprint: &str,
     source: crate::SourceMetadata,
 ) -> Option<WaveformCache> {
-    let bytes = fs::read(root.join(format!("{fingerprint}.json"))).ok()?;
-    let cache: PersistedWaveform = serde_json::from_slice(&bytes).ok()?;
-    (cache.version == WAVEFORM_CACHE_VERSION
-        && cache.fingerprint == fingerprint
-        && cache.decoder_recipe == crate::analysis_audio::AUDIO_DECODER_RECIPE
-        && cache.source == source
-        && waveform_matches_source(&cache.waveform, source))
-    .then_some(cache.waveform)
+    let bytes = fs::read(root.join(format!("{fingerprint}.peaks"))).ok()?;
+    let (body, digest) = bytes.split_last_chunk::<DIGEST_BYTES>()?;
+    if sha256_digest(body) != *digest {
+        return None;
+    }
+    let (header_length, body) = body
+        .strip_prefix(WAVEFORM_CACHE_MAGIC)?
+        .split_first_chunk::<4>()?;
+    let (header, peaks) = body.split_at_checked(u32::from_le_bytes(*header_length) as usize)?;
+    let header: CacheHeader = serde_json::from_slice(header).ok()?;
+    let (peaks, remainder) = peaks.as_chunks::<8>();
+    let sample_count = usize::try_from(source.grid.frame_count).ok()?;
+    if header != cache_header(fingerprint, source)
+        || !remainder.is_empty()
+        || peaks.len() != sample_count.div_ceil(BASE_BUCKET)
+    {
+        return None;
+    }
+    let peaks = peaks
+        .iter()
+        .map(|pair| {
+            let [a, b, c, d, e, f, g, h] = *pair;
+            let (min, max) = (
+                f32::from_le_bytes([a, b, c, d]),
+                f32::from_le_bytes([e, f, g, h]),
+            );
+            (min.is_finite() && max.is_finite() && min <= max).then_some((min, max))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(WaveformCache::from_peaks(
+        peaks,
+        sample_count,
+        source.grid.sample_rate,
+    ))
 }
 
+/// Stores the base peaks; coarser levels are cheaper to rebuild than to read.
 /// Waveforms remain usable when the rebuildable cache cannot be saved.
 fn write_cache(
     root: &Path,
-    fingerprint: String,
+    fingerprint: &str,
     source: crate::SourceMetadata,
     waveform: &WaveformCache,
 ) {
-    let path = root.join(format!("{fingerprint}.json"));
-    if let Ok(bytes) = serde_json::to_vec(&PersistedWaveform {
-        version: WAVEFORM_CACHE_VERSION,
-        fingerprint,
-        decoder_recipe: crate::analysis_audio::AUDIO_DECODER_RECIPE.into(),
-        source,
-        waveform: waveform.clone(),
-    }) && fs::create_dir_all(root).is_ok()
+    let Ok(header) = serde_json::to_vec(&cache_header(fingerprint, source)) else {
+        return;
+    };
+    let peaks = &waveform.levels[0].peaks;
+    let mut bytes = Vec::with_capacity(
+        WAVEFORM_CACHE_MAGIC.len() + 4 + header.len() + peaks.len() * 8 + DIGEST_BYTES,
+    );
+    bytes.extend_from_slice(WAVEFORM_CACHE_MAGIC);
+    bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&header);
+    for (min, max) in peaks {
+        bytes.extend_from_slice(&min.to_le_bytes());
+        bytes.extend_from_slice(&max.to_le_bytes());
+    }
+    let digest = sha256_digest(&bytes);
+    bytes.extend_from_slice(&digest);
+    if fs::create_dir_all(root).is_ok()
+        && atomic_save(&root.join(format!("{fingerprint}.peaks")), &bytes).is_ok()
     {
-        let _ = atomic_save(&path, &bytes);
+        // Versions up to 3 stored the same waveform as JSON, about four times larger.
+        let _ = fs::remove_file(root.join(format!("{fingerprint}.json")));
     }
 }
 
@@ -313,7 +375,7 @@ pub fn load_source_waveforms(
     sources: &[crate::AudioSource],
     ready: impl FnMut(usize, &WaveformCache),
 ) -> Result<Vec<WaveformCache>, RenderBlocker> {
-    load_source_waveforms_in(&shared_cache_root(), sources, ready)
+    load_source_waveforms_in(shared_cache_root().as_deref(), sources, ready)
 }
 
 #[cfg(test)]
@@ -323,7 +385,7 @@ fn load_or_build_progress_in(
     ready: impl FnMut(usize, &WaveformCache),
 ) -> Result<Vec<WaveformCache>, RenderBlocker> {
     load_source_waveforms_in(
-        cache_root,
+        Some(cache_root),
         &sources
             .iter()
             .cloned()
@@ -334,7 +396,7 @@ fn load_or_build_progress_in(
 }
 
 fn load_source_waveforms_in(
-    cache_root: &Path,
+    cache_root: Option<&Path>,
     sources: &[crate::AudioSource],
     mut ready: impl FnMut(usize, &WaveformCache),
 ) -> Result<Vec<WaveformCache>, RenderBlocker> {
@@ -351,7 +413,9 @@ fn load_source_waveforms_in(
             if source.channels != 1 {
                 return Err(RenderBlocker("Waveforms require a mono source.".into()));
             }
-            if let Some(waveform) = read_cache(cache_root, &fingerprint, source) {
+            if let Some(waveform) =
+                cache_root.and_then(|root| read_cache(root, &fingerprint, source))
+            {
                 ready(index, &waveform);
                 return Ok(waveform);
             }
@@ -366,7 +430,9 @@ fn load_source_waveforms_in(
                     "Source changed while loading waveforms; import again.".into(),
                 ));
             }
-            write_cache(cache_root, fingerprint, source, &waveform);
+            if let Some(root) = cache_root {
+                write_cache(root, &fingerprint, source, &waveform);
+            }
             ready(index, &waveform);
             Ok(waveform)
         })
@@ -383,37 +449,6 @@ fn load_source_waveforms_in(
     Ok(waveforms)
 }
 
-fn waveform_matches_source(waveform: &WaveformCache, source: crate::SourceMetadata) -> bool {
-    if waveform.sample_rate != source.grid.sample_rate
-        || waveform.sample_count as u64 != source.grid.frame_count
-        || waveform.levels.is_empty()
-    {
-        return false;
-    }
-    let mut bucket = BASE_BUCKET;
-    let mut count = waveform.sample_count.div_ceil(bucket);
-    for (index, level) in waveform.levels.iter().enumerate() {
-        if level.samples_per_bucket != bucket
-            || level.peaks.len() != count
-            || level
-                .peaks
-                .iter()
-                .any(|(min, max)| !min.is_finite() || !max.is_finite() || min > max)
-        {
-            return false;
-        }
-        if count <= 1 {
-            return index + 1 == waveform.levels.len();
-        }
-        let Some(next) = bucket.checked_mul(2) else {
-            return false;
-        };
-        bucket = next;
-        count = count.div_ceil(2);
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,7 +461,7 @@ mod tests {
         crate::audio_io::multichannel_tests::write_poly(&path, 3, 32, 30_001);
         let mut inputs = crate::wav_channel_sources(&path).unwrap();
         let cache = root.join("peaks");
-        let waveforms = load_source_waveforms_in(&cache, &inputs, |_, _| {}).unwrap();
+        let waveforms = load_source_waveforms_in(Some(&cache), &inputs, |_, _| {}).unwrap();
         for (waveform, value) in waveforms.iter().zip([0.25, -0.5, 0.75]) {
             assert_eq!(waveform.sample_count, 30_001);
             assert!(
@@ -438,7 +473,7 @@ mod tests {
         }
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
         inputs.reverse();
-        let cached = load_source_waveforms_in(&cache, &inputs, |_, _| {}).unwrap();
+        let cached = load_source_waveforms_in(Some(&cache), &inputs, |_, _| {}).unwrap();
         assert_eq!(cached[0].levels[0].peaks, waveforms[2].levels[0].peaks);
         assert_eq!(cached[2].levels[0].peaks, waveforms[0].levels[0].peaks);
         fs::remove_dir_all(root).unwrap();
@@ -514,6 +549,20 @@ mod tests {
         assert_eq!(cache.level(BASE_BUCKET).peaks[0], (-0.75, 0.9));
         let full = cache.level(samples.len());
         assert_eq!(full.peaks, vec![(-0.75, 0.9)]);
+    }
+
+    #[test]
+    fn every_level_preserves_peaks_outside_full_scale() {
+        for peak in [(1.5, 2.0), (-2.0, -1.5)] {
+            let cache = WaveformCache::from_peaks(vec![peak; 5], BASE_BUCKET * 5, 48_000);
+            assert_eq!(cache.levels.len(), 4);
+            assert!(
+                cache
+                    .levels
+                    .iter()
+                    .all(|level| level.peaks.iter().all(|&found| found == peak))
+            );
+        }
     }
 
     #[test]
@@ -610,34 +659,26 @@ mod tests {
             1,
             "Identical moved audio shares one cache entry"
         );
-        let mut obsolete: serde_json::Value =
-            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
-        obsolete["version"] = 99.into();
-        obsolete["waveform"]["sample_rate"] = 96_000.into();
-        fs::write(&cache_path, serde_json::to_vec(&obsolete).unwrap()).unwrap();
-        assert_eq!(
-            load_or_build_progress_in(&cache_root, std::slice::from_ref(&source), |_, _| {})
-                .unwrap()[0]
-                .sample_rate,
-            48_000
-        );
-        fs::write(&cache_path, b"broken json").unwrap();
-        assert_eq!(
-            load_or_build_progress_in(&cache_root, std::slice::from_ref(&source), |_, _| {})
-                .unwrap()[0]
-                .sample_count,
-            4
-        );
-        let mut malformed: serde_json::Value =
-            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
-        malformed["waveform"]["levels"] = serde_json::json!([]);
-        fs::write(&cache_path, serde_json::to_vec(&malformed).unwrap()).unwrap();
-        assert_eq!(
-            load_or_build_progress_in(&cache_root, std::slice::from_ref(&source), |_, _| {})
-                .unwrap()[0]
-                .sample_count,
-            4
-        );
+        let valid = fs::read(&cache_path).unwrap();
+        let mut obsolete = valid.clone();
+        obsolete[7] = 99;
+        let mut corrupt = valid.clone();
+        let peak = valid.len() - DIGEST_BYTES - 1;
+        corrupt[peak] ^= 0x40;
+        for damaged in [&obsolete[..], &corrupt, &valid[..valid.len() - 1], b"{}"] {
+            fs::write(&cache_path, damaged).unwrap();
+            let legacy = cache_path.with_extension("json");
+            fs::write(&legacy, b"{\"version\":3}").unwrap();
+            let rebuilt =
+                load_or_build_progress_in(&cache_root, std::slice::from_ref(&source), |_, _| {})
+                    .unwrap();
+            assert_eq!(rebuilt[0].levels[0].peaks, first[0].levels[0].peaks);
+            assert_eq!(fs::read(&cache_path).unwrap(), valid);
+            assert!(
+                !legacy.exists(),
+                "A rebuilt entry replaces its JSON version"
+            );
+        }
         fs::remove_file(&source).unwrap();
         wav(&source, &[0.0, 0.2]);
         let changed =
