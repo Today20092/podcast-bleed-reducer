@@ -257,7 +257,7 @@ impl AnalysisSession {
         let feedback = Arc::new(Mutex::new("Starting analysis".into()));
         let worker_feedback = feedback.clone();
         let (sender, result) = mpsc::channel();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-analysis", move || {
             let completed = worker
                 .analyze_with_feedback(
                     &source_project,

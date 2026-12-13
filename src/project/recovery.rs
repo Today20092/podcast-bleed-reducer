@@ -39,7 +39,7 @@ impl RecoveryWriter {
             return;
         }
         let writer = self.clone();
-        match crate::worker_lifetime::spawn(move || writer.drain()) {
+        match crate::worker_lifetime::spawn("cleanslate-recovery", move || writer.drain()) {
             Ok(worker) => state.worker = Some(worker),
             Err(_) => {
                 drop(state);

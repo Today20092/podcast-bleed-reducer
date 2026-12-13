@@ -25,6 +25,7 @@ use iced::{
 mod button {
     pub use iced::widget::button::*;
 }
+mod preference_saves;
 mod presets;
 use std::{
     path::PathBuf,
@@ -154,6 +155,10 @@ fn dialog_start_directory() -> PathBuf {
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."))
 }
+
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
+];
 
 fn available_export_path(directory: &std::path::Path) -> PathBuf {
     let mut path = directory.join("CleanSlate export");
@@ -559,6 +564,7 @@ mod tests {
             Modifiers::SHIFT,
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         let (reloaded, _, error) = crate::appearance::load_shortcuts(&path);
         assert!(error.is_none());
         app.shortcuts = reloaded;
@@ -582,6 +588,7 @@ mod tests {
             Modifiers::SHIFT,
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         let (reassigned, _, error) = crate::appearance::load_shortcuts(&path);
         assert!(error.is_none());
         app.shortcuts = reassigned;
@@ -604,6 +611,7 @@ mod tests {
         let _ = app.update(Message::UnbindShortcut(Command::Meters));
         assert_eq!(app.shortcuts.hint(Command::Meters), "Unbound");
         let _ = app.update(Message::RestoreShortcut(Command::Meters));
+        app.collect_saves(true);
         assert_eq!(app.shortcuts.hint(Command::Meters), "Unbound");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2603,6 +2611,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         let _ = app.update(Message::UnbindShortcut(Command::DeleteGain));
         assert_eq!(
             app.gain_key_hint(),
@@ -2623,6 +2632,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         for dialog in [Message::Settings, Message::About, Message::Help] {
             let _ = app.update(Message::CloseHelp);
             let _ = app.update(dialog);
@@ -2660,6 +2670,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert_eq!(app.shortcuts.hint(Command::SaveExample), "Plus");
     }
 
@@ -2676,6 +2687,7 @@ mod tests {
                 Modifiers::empty(),
             ));
             let _ = app.update(Message::ApplyShortcut);
+            app.collect_saves(true);
             assert!(app.shortcut_capture.is_none(), "{:?}", app.app_feedback);
             let _ = app.update(Message::CloseHelp);
         }
@@ -2702,6 +2714,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         let _ = app.update(Message::CloseHelp);
         let _ = app.update(Message::CompleteTrackSelection(
             0,
@@ -2979,6 +2992,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["shortcuts"]["SaveExample"]["key"], "x");
@@ -2989,21 +3003,25 @@ mod tests {
         assert_eq!(app.shortcuts.hint(Command::SaveExample), "X");
         let _ = app.update(Message::Settings);
         let _ = app.update(Message::Appearance(crate::appearance::Appearance::Light));
+        app.collect_saves(true);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["future_setting"]["keep"], true);
         assert_eq!(saved["shortcuts"]["SaveExample"]["key"], "x");
         let _ = app.update(Message::RestoreShortcut(Command::SaveExample));
+        app.collect_saves(true);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(saved["shortcuts"].get("SaveExample").is_none());
         let _ = app.update(Message::UnbindShortcut(Command::ClearSpeakers));
         let _ = app.update(Message::RestoreAllShortcuts);
+        app.collect_saves(true);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["shortcuts"], serde_json::json!({}));
         assert_eq!(saved["appearance"], "Light");
         let _ = app.update(Message::UnlockOnZoom(true));
+        app.collect_saves(true);
         let (_, unlock, error) = crate::appearance::load_shortcuts(&path);
         assert!(unlock && error.is_none());
         app.reset_project(true);
@@ -3045,6 +3063,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert!(
             app.app_feedback
                 .as_ref()
@@ -3062,6 +3081,7 @@ mod tests {
             "Capture is a preview"
         );
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert_eq!(app.shortcuts.hint(Command::SaveExample), "X");
         let _ = app.update(Message::CaptureShortcut(Command::Center));
         let _ = app.update(Message::KeyPressed(
@@ -3069,6 +3089,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert_eq!(
             app.shortcuts.hint(Command::Center),
             "X",
@@ -3080,6 +3101,7 @@ mod tests {
             Modifiers::empty(),
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert!(
             app.app_feedback
                 .as_ref()
@@ -3106,6 +3128,7 @@ mod tests {
             },
         ));
         let _ = app.update(Message::ApplyShortcut);
+        app.collect_saves(true);
         assert_eq!(app.shortcuts.hint(Command::Lock), "L");
         let _ = app.update(Message::KeyPressed(
             Key::Named(Named::Escape),
@@ -4550,6 +4573,7 @@ mod tests {
         assert!(app.project.as_ref().unwrap().parameters().mute);
         let _ = app.update(Message::PresetName("My room".into()));
         let _ = app.update(Message::InvokeAction(Command::SavePreset));
+        app.collect_saves(true);
         let saved = crate::sound::Presets::load(&directory.join("sound-presets.json")).unwrap();
         assert_eq!(saved.get("My room").unwrap().attenuation_db, -12.0);
         let _ = app.view();
@@ -4715,7 +4739,7 @@ mod tests {
         let named = directory.join("named.cleanslate");
         app.project.as_mut().unwrap().save_as(&named).unwrap();
         let _ = app.update(Message::DragSound(SoundParameter::Open, 80.0));
-        assert!(app.save_project(false));
+        assert!(app.write_project(None));
         assert_eq!(
             crate::Project::open(&named).unwrap().parameters().open_ms,
             80.0
@@ -4879,14 +4903,17 @@ mod app_menu_tests {
             keyboard::Modifiers::empty(),
         ));
         assert!(app.app_dialog.is_none());
+        app.collect_saves(true);
         assert_eq!(appearance::load_support_intro(&path), (Some(true), None));
         let _ = app.update(Message::InvokeAction(Command::Support));
         let _ = app.update(Message::HideSupportIntro(false));
         let _ = app.update(Message::CloseHelp);
+        app.collect_saves(true);
         assert_eq!(appearance::load_support_intro(&path), (Some(false), None));
         std::fs::write(&path, "{").unwrap();
         let _ = app.update(Message::Support);
         let _ = app.update(Message::CloseHelp);
+        app.collect_saves(true);
         assert!(app.app_dialog.is_none());
         assert!(
             app.appearance_error
@@ -5261,6 +5288,25 @@ mod update_close_tests {
         let _ = app.update(Message::UpdateFinished(Err("cancelled".into())));
         assert!(!app.update_dialog.as_ref().unwrap().busy);
     }
+    #[test]
+    fn one_native_dialog_opens_at_a_time_and_cancel_changes_nothing() {
+        let mut app = CleanSlateApp::default();
+        assert!(app.update(Message::ImportStems).units() > 0);
+        assert!(app.dialog_open);
+        assert_eq!(app.update(Message::OpenProject).units(), 0);
+        assert_eq!(app.request_safe_close(false).units(), 0);
+        let _ = app.update(Message::DialogClosed(None));
+        assert!(!app.dialog_open && app.imports.loading().is_none());
+        assert!(app.update(Message::OpenProject).units() > 0);
+    }
+    #[test]
+    fn a_failed_startup_health_check_still_exits() {
+        let mut app = CleanSlateApp::default();
+        assert_eq!(app.update(Message::UpdateHealthChecked(Ok(()))).units(), 0);
+        let failed = app.update(Message::UpdateHealthChecked(Err("tampered".into())));
+        assert!(failed.units() > 0);
+        assert_eq!(app.messages.last().unwrap(), "tampered");
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -5392,6 +5438,8 @@ fn open_app_link(link: AppLink) -> Result<(), String> {
 }
 
 pub struct CleanSlateApp {
+    /// One native dialog at a time; its answer arrives as `Message::DialogClosed`.
+    dialog_open: bool,
     preset_dialog: Option<presets::PresetDialog>,
     update_dialog: Option<UpdateDialog>,
     shortcuts: Shortcuts,
@@ -5401,6 +5449,7 @@ pub struct CleanSlateApp {
     appearance: Appearance,
     preferences_path: Option<PathBuf>,
     appearance_error: Option<String>,
+    preference_saves: preference_saves::PreferenceSaves,
     settings_selected: usize,
     menu_open: bool,
     menu_selected: usize,
@@ -5518,6 +5567,8 @@ impl SoundParameter {
 impl Default for CleanSlateApp {
     fn default() -> Self {
         Self {
+            dialog_open: false,
+            preference_saves: Default::default(),
             preset_dialog: None,
             update_dialog: None,
             appearance: Appearance::Dark,
@@ -5591,6 +5642,24 @@ impl Default for CleanSlateApp {
 
 type ImportDisplayRow = (Option<usize>, Option<(usize, usize)>);
 
+/// What the user chose in a native dialog. A cancelled dialog has no answer.
+#[derive(Debug, Clone)]
+enum DialogAnswer {
+    Import(Vec<PathBuf>),
+    Open(PathBuf),
+    /// Close afterwards, if set; the value asks for a restart.
+    Save(PathBuf, Option<bool>),
+    NewProject,
+    Relink(usize, PathBuf),
+    ExportDestination(PathBuf),
+    Preset(Command),
+    CleanupUpdate,
+    Close {
+        save: bool,
+        restart: bool,
+    },
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     RequestClose(bool),
@@ -5598,6 +5667,8 @@ enum Message {
     UpdatePrereleases(bool),
     UpdateFinished(Result<UpdateOutcome, String>),
     UpdateHealth,
+    UpdateHealthChecked(Result<(), String>),
+    DialogClosed(Option<DialogAnswer>),
     InvokeAction(Command),
     CaptureShortcut(Command),
     ApplyShortcut,
@@ -6303,20 +6374,82 @@ impl CleanSlateApp {
         self.apply_imports(updates);
     }
 
-    fn import_stems(&mut self) {
-        let Some(paths) = rfd::FileDialog::new()
-            .set_directory(dialog_start_directory())
-            .add_filter(
-                "Audio / multichannel WAV",
-                &[
-                    "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
-                ],
-            )
-            .pick_files()
-        else {
-            return;
-        };
-        self.add_stems(paths);
+    /// Show a native dialog without blocking the window thread.
+    ///
+    /// `ask` runs on the main thread, where macOS needs dialogs to start. Give the dialog the
+    /// window as its parent, so the platform keeps input away from the window behind it.
+    fn open_dialog<F>(
+        &mut self,
+        ask: impl FnOnce(&dyn window::Window) -> F + Send + 'static,
+    ) -> Task<Message>
+    where
+        F: Future<Output = Option<DialogAnswer>> + Send + 'static,
+    {
+        if std::mem::replace(&mut self.dialog_open, true) {
+            return Task::none();
+        }
+        let mut ask = Some(ask);
+        window::latest()
+            .then(move |id| match (id, ask.take()) {
+                (Some(id), Some(ask)) => window::run(id, ask).then(Task::future),
+                _ => Task::done(None),
+            })
+            .map(Message::DialogClosed)
+    }
+
+    fn dialog_closed(&mut self, answer: Option<DialogAnswer>) -> Task<Message> {
+        self.dialog_open = false;
+        match answer {
+            None => {}
+            Some(DialogAnswer::Import(paths)) => self.add_stems(paths),
+            Some(DialogAnswer::Open(path)) => {
+                self.begin_source_loading(SourceRequest::Open(path));
+            }
+            Some(DialogAnswer::Save(path, close)) => {
+                if self.write_project(Some(&path))
+                    && let Some(restart) = close
+                {
+                    return self.finish_close(restart);
+                }
+            }
+            Some(DialogAnswer::NewProject) => self.reset_project(true),
+            Some(DialogAnswer::Relink(index, path)) => {
+                self.begin_source_loading(SourceRequest::Relink(index, path));
+            }
+            Some(DialogAnswer::ExportDestination(path)) => {
+                if let Some(dialog) = &mut self.export.dialog {
+                    dialog.destination = Some(path);
+                }
+            }
+            Some(DialogAnswer::Preset(command)) => return self.change_preset(command, true),
+            Some(DialogAnswer::CleanupUpdate) => return self.start_update(Command::CleanupUpdate),
+            Some(DialogAnswer::Close { save, restart }) => {
+                if self.refuse_busy_close() {
+                    return Task::none();
+                }
+                if save {
+                    return self.save_project(false, Some(restart));
+                }
+                return self.finish_close(restart);
+            }
+        }
+        Task::none()
+    }
+
+    fn import_stems(&mut self) -> Task<Message> {
+        self.open_dialog(|window| {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_parent(window)
+                .set_directory(dialog_start_directory())
+                .add_filter("Audio / multichannel WAV", AUDIO_EXTENSIONS)
+                .pick_files();
+            async move {
+                let files = picked.await?;
+                Some(DialogAnswer::Import(
+                    files.iter().map(|file| file.path().to_path_buf()).collect(),
+                ))
+            }
+        })
     }
 
     fn theme(&self) -> Theme {
@@ -6484,6 +6617,7 @@ impl CleanSlateApp {
             unlock_playhead_when_zooming: self.unlock_playhead_when_zooming,
             preferences_path: self.preferences_path.clone(),
             appearance_error: self.appearance_error.clone(),
+            preference_saves: std::mem::take(&mut self.preference_saves),
             waveform_revision: self.waveform_revision.wrapping_add(1),
             window_visibility_generation: self.window_visibility_generation.wrapping_add(1),
             messages: vec!["New project. Import tracks to begin.".into()],
@@ -6516,41 +6650,56 @@ impl CleanSlateApp {
         }
     }
 
-    fn save_project(&mut self, choose: bool) -> bool {
+    /// Save, after asking for a path if there is none yet. `close` ends the session afterwards.
+    fn save_project(&mut self, choose: bool, close: Option<bool>) -> Task<Message> {
+        self.settle_sound_drag();
+        let Some(project) = &self.project else {
+            return Task::none();
+        };
+        let destination = project.save_destination();
+        if !choose && destination.is_some() {
+            return match (self.write_project(None), close) {
+                (true, Some(restart)) => self.finish_close(restart),
+                _ => Task::none(),
+            };
+        }
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .add_filter("CleanSlate project", &["cleanslate"])
+            .set_file_name("Episode.cleanslate");
+        if let Some(parent) = destination.and_then(std::path::Path::parent) {
+            dialog = dialog.set_directory(parent);
+        }
+        if let Some(name) = destination.and_then(std::path::Path::file_name) {
+            dialog = dialog.set_file_name(name.to_string_lossy());
+        }
+        self.open_dialog(move |window| {
+            let picked = dialog.set_parent(window).save_file();
+            async move {
+                Some(DialogAnswer::Save(
+                    picked.await?.path().to_path_buf(),
+                    close,
+                ))
+            }
+        })
+    }
+
+    /// Write the project to `path`, or to the file it already has. Returns whether it was saved.
+    fn write_project(&mut self, path: Option<&std::path::Path>) -> bool {
         self.settle_sound_drag();
         let Some(project) = self.project.as_mut() else {
             return false;
         };
-        let path = if choose || project.save_destination().is_none() {
-            let mut dialog = rfd::FileDialog::new()
-                .add_filter("CleanSlate project", &["cleanslate"])
-                .set_file_name("Episode.cleanslate");
-            if let Some(destination) = project.save_destination() {
-                if let Some(parent) = destination.parent() {
-                    dialog = dialog.set_directory(parent);
-                }
-                if let Some(name) = destination.file_name() {
-                    dialog = dialog.set_file_name(name.to_string_lossy());
-                }
-            }
-            let Some(path) = dialog.save_file() else {
-                return false;
-            };
-            Some(path)
-        } else {
-            None
-        };
-        let result = if let Some(path) = path {
-            project.save_as(&path)
-        } else {
-            project.save_named()
+        let result = match path {
+            Some(path) => project.save_as(path),
+            None => project.save_named(),
         };
         match result {
             Ok(()) => {
-                self.messages = vec![format!(
-                    "Project saved to {}",
-                    project.save_destination().unwrap().display()
-                )];
+                self.messages = project
+                    .save_destination()
+                    .map(|path| format!("Project saved to {}", path.display()))
+                    .into_iter()
+                    .collect();
                 if let Some(warning) = project.save_warning() {
                     self.messages.push(warning.into());
                 }
@@ -6565,15 +6714,15 @@ impl CleanSlateApp {
         }
     }
 
-    fn open_project(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_directory(dialog_start_directory())
-            .add_filter("CleanSlate project", &["cleanslate"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.begin_source_loading(SourceRequest::Open(path));
+    fn open_project(&mut self) -> Task<Message> {
+        self.open_dialog(|window| {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_parent(window)
+                .set_directory(dialog_start_directory())
+                .add_filter("CleanSlate project", &["cleanslate"])
+                .pick_file();
+            async move { Some(DialogAnswer::Open(picked.await?.path().to_path_buf())) }
+        })
     }
 
     fn validate(&mut self) {
@@ -6875,8 +7024,7 @@ impl CleanSlateApp {
             Reference => Some(Message::KeyboardShortcuts),
             SaveProject => Some(Message::SaveProject),
             SaveProjectAs => {
-                self.save_project(true);
-                None
+                return self.save_project(true, None);
             }
             SoundPresets | ApplyPreset | SavePreset | UpdatePreset | RenamePreset
             | DeletePreset | ClosePresets => {
@@ -7183,15 +7331,38 @@ impl CleanSlateApp {
     }
 
     fn persist_shortcuts(&mut self) {
-        self.appearance_error = self
-            .preferences_path
-            .as_ref()
-            .ok_or_else(|| "No valid user configuration directory.".to_owned())
-            .and_then(|path| {
-                appearance::save_shortcuts(path, &self.shortcuts, self.unlock_playhead_when_zooming)
-            })
-            .err()
-            .map(|error| format!("Preferences changed, but could not be saved. {error}"));
+        let shortcuts = self.shortcuts.clone();
+        let unlock = self.unlock_playhead_when_zooming;
+        self.appearance_error = None;
+        self.save_preference(
+            "Preferences changed, but could not be saved.",
+            move |path| appearance::save_shortcuts(path, &shortcuts, unlock),
+        );
+    }
+
+    /// Save in the background. `failure` introduces the error, if there is one.
+    fn save_preference(
+        &mut self,
+        failure: &'static str,
+        save: impl FnOnce(&std::path::Path) -> Result<(), String> + Send + 'static,
+    ) {
+        let error = match self.preferences_path.clone() {
+            Some(path) => self
+                .preference_saves
+                .push(move || save(&path).map_err(|error| format!("{failure} {error}"))),
+            None => Some(format!("{failure} No valid user configuration directory.")),
+        };
+        self.appearance_error = error.or(self.appearance_error.take());
+    }
+
+    /// Install finished preference and preset saves. With `wait`, return when all are written.
+    fn collect_saves(&mut self, wait: bool) {
+        if let Some(error) = self.preference_saves.collect(wait) {
+            self.appearance_error = Some(error);
+        }
+        if let Some(dialog) = &mut self.preset_dialog {
+            dialog.collect_save(wait);
+        }
     }
 
     fn user_zoomed(&mut self) {
@@ -7360,12 +7531,20 @@ impl CleanSlateApp {
         }
         self.messages.push(status);
     }
-    fn request_safe_close(&mut self, restart: bool) -> Task<Message> {
-        if self.close_workers_busy() {
+    fn refuse_busy_close(&mut self) -> bool {
+        self.collect_saves(true);
+        let busy = self.close_workers_busy();
+        if busy {
             self.update_status("The application is still working. Wait for analysis, export, import and update work to finish, or use their Cancel controls and wait for completion before closing/restarting.".into());
+        }
+        busy
+    }
+    fn request_safe_close(&mut self, restart: bool) -> Task<Message> {
+        if self.refuse_busy_close() {
             return Task::none();
         }
-        if self.preset_dialog.is_some()
+        if self.dialog_open
+            || self.preset_dialog.is_some()
             || self.sound_draft.is_some()
             || self.track_name_draft.is_some()
             || self.example_draft.is_some()
@@ -7385,19 +7564,23 @@ impl CleanSlateApp {
             self.update_status(recovery_failure(&error));
         }
         if self.project.is_some() {
-            let choice=rfd::MessageDialog::new().set_title("Close CleanSlate")
-                .set_description("Save the editable project before closing? Discard closes without another save. Previously saved work is retained. Cancel keeps this session open.")
-                .set_buttons(rfd::MessageButtons::YesNoCancelCustom("Save".into(),"Discard".into(),"Cancel".into())).show();
-            match choice {
-                rfd::MessageDialogResult::Custom(ref label) if label == "Save" => {
-                    if !self.save_project(false) {
-                        return Task::none();
-                    }
+            return self.open_dialog(move |window| {
+                let choice = rfd::AsyncMessageDialog::new().set_parent(window).set_title("Close CleanSlate")
+                    .set_description("Save the editable project before closing? Discard closes without another save. Previously saved work is retained. Cancel keeps this session open.")
+                    .set_buttons(rfd::MessageButtons::YesNoCancelCustom("Save".into(), "Discard".into(), "Cancel".into())).show();
+                async move {
+                    let save = match choice.await {
+                        rfd::MessageDialogResult::Custom(label) if label == "Save" => true,
+                        rfd::MessageDialogResult::Custom(label) if label == "Discard" => false,
+                        _ => return None,
+                    };
+                    Some(DialogAnswer::Close { save, restart })
                 }
-                rfd::MessageDialogResult::Custom(ref label) if label == "Discard" => {}
-                _ => return Task::none(),
-            }
+            });
         }
+        self.finish_close(restart)
+    }
+    fn finish_close(&mut self, restart: bool) -> Task<Message> {
         if restart {
             let Some(prepared) = self
                 .update_dialog
@@ -7474,12 +7657,31 @@ impl CleanSlateApp {
             dialog.prepared = Some(prepared);
             return Task::none();
         }
-        let offer = dialog.offer.clone();
         if command == CheckUpdates {
             dialog.previous = crate::updater::previous().ok().flatten();
         }
+        if command == CleanupUpdate && dialog.previous.is_some() {
+            return self.open_dialog(|window| {
+                let choice = rfd::AsyncMessageDialog::new().set_parent(window).set_title("Remove previous version?")
+                    .set_description("The current package passed startup health checks. Remove the retained previous version and staged download? This ends rollback to that version. Projects, recordings, preferences and caches are retained.")
+                    .set_buttons(rfd::MessageButtons::YesNo).show();
+                async move {
+                    (choice.await == rfd::MessageDialogResult::Yes).then_some(DialogAnswer::CleanupUpdate)
+                }
+            });
+        }
+        self.start_update(command)
+    }
+    fn start_update(&mut self, command: Command) -> Task<Message> {
+        use Command::*;
+        let Some(dialog) = self.update_dialog.as_mut().filter(|dialog| !dialog.busy) else {
+            return Task::none();
+        };
+        let offer = dialog.offer.clone();
         let previous = dialog.previous.clone();
-        if command==CleanupUpdate && (previous.is_none() || rfd::MessageDialog::new().set_title("Remove previous version?").set_description("The current package passed startup health checks. Remove the retained previous version and staged download? This ends rollback to that version. Projects, recordings, preferences and caches are retained.").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes) {return Task::none();}
+        if command == CleanupUpdate && previous.is_none() {
+            return Task::none();
+        }
         if command == DownloadUpdate && offer.is_none() {
             return Task::none();
         }
@@ -7489,7 +7691,7 @@ impl CleanSlateApp {
         let status = dialog.status.clone();
         let prereleases = dialog.prereleases;
         let (sender, receiver) = iced::futures::channel::oneshot::channel();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
+        if let Err(error) = crate::worker_lifetime::spawn("cleanslate-updater", move || {
             let result = if command == CleanupUpdate {
                 crate::updater::cleanup(&previous.unwrap())
                     .map(|()| UpdateOutcome::Cleaned(crate::updater::eligible()))
@@ -7603,11 +7805,34 @@ impl CleanSlateApp {
             return Task::none();
         }
         if matches!(message, Message::UpdateHealth) {
-            if let Err(error) = crate::updater::health_acknowledge() {
+            // It hashes the whole installation and can wait for a connection.
+            let (sender, receiver) = iced::futures::channel::oneshot::channel();
+            if let Err(error) = crate::worker_lifetime::spawn("cleanslate-updater", move || {
+                let _ = sender.send(crate::updater::health_acknowledge());
+            }) {
+                return self.apply(Message::UpdateHealthChecked(Err(error.to_string())));
+            }
+            return Task::perform(
+                async move {
+                    receiver
+                        .await
+                        .unwrap_or_else(|_| Err("The startup health check stopped.".into()))
+                },
+                Message::UpdateHealthChecked,
+            );
+        }
+        if let Message::UpdateHealthChecked(result) = message {
+            if let Err(error) = result {
                 self.messages.push(error);
                 return iced::exit();
             }
             return Task::none();
+        }
+        if let Message::DialogClosed(answer) = message {
+            return self.dialog_closed(answer);
+        }
+        if matches!(message, Message::Tick) {
+            self.collect_saves(false);
         }
         // A dialog that opens during a dial drag must not swallow the edit it ends with.
         if matches!(message, Message::RefreshPreview) {
@@ -7800,13 +8025,10 @@ impl CleanSlateApp {
         }
         if let Message::Appearance(appearance) = message {
             self.appearance = appearance;
-            self.appearance_error = self
-                .preferences_path
-                .as_ref()
-                .ok_or_else(|| "No valid user configuration directory.".to_string())
-                .and_then(|path| appearance::save(path, appearance))
-                .err()
-                .map(|error| format!("Appearance changed, but could not be saved. {error}"));
+            self.appearance_error = None;
+            self.save_preference("Appearance changed, but could not be saved.", move |path| {
+                appearance::save(path, appearance)
+            });
             return Task::none();
         }
         let copy_reply = match &message {
@@ -7847,18 +8069,12 @@ impl CleanSlateApp {
             match &message {
                 Message::CloseHelp
                 | Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Escape), _) => {
-                    if self.app_dialog == Some(AppDialog::Support)
-                        && let Err(error) = self
-                            .preferences_path
-                            .as_ref()
-                            .ok_or_else(|| "No valid user configuration directory.".to_string())
-                            .and_then(|path| {
-                                appearance::save_support_intro(path, self.hide_support_intro)
-                            })
-                    {
-                        self.appearance_error = Some(format!(
-                            "You can keep using CleanSlate, but the purchase-message preference could not be saved. {error}"
-                        ));
+                    if self.app_dialog == Some(AppDialog::Support) {
+                        let hidden = self.hide_support_intro;
+                        self.save_preference(
+                            "You can keep using CleanSlate, but the purchase-message preference could not be saved.",
+                            move |path| appearance::save_support_intro(path, hidden),
+                        );
                     }
                     self.menu_open = false;
                     self.app_dialog = None;
@@ -8445,29 +8661,35 @@ impl CleanSlateApp {
                     }
                 }
             }
-            Message::ImportStems => self.import_stems(),
+            Message::ImportStems => return self.import_stems(),
             Message::NewProject => {
-                if self.can_start_new_project() {
-                    let confirmed = self.project.is_none()
-                        || rfd::MessageDialog::new()
+                if !self.can_start_new_project() {
+                    return Task::none();
+                }
+                if self.project.is_some() {
+                    return self.open_dialog(|window| {
+                        let choice = rfd::AsyncMessageDialog::new()
+                            .set_parent(window)
                             .set_title("Start a new project?")
                             .set_description("This clears the current workspace. Unsaved changes will be lost. Choose No and save your project first if you want to keep them. Saved projects and source audio stay on disk.")
                             .set_level(rfd::MessageLevel::Warning)
                             .set_buttons(rfd::MessageButtons::YesNo)
-                            .show()
-                            == rfd::MessageDialogResult::Yes;
-                    self.reset_project(confirmed);
+                            .show();
+                        async move {
+                            (choice.await == rfd::MessageDialogResult::Yes)
+                                .then_some(DialogAnswer::NewProject)
+                        }
+                    });
                 }
+                self.reset_project(true);
                 return Task::none();
             }
-            Message::OpenProject => self.open_project(),
+            Message::OpenProject => return self.open_project(),
             Message::FileDropped(path) => {
                 if path.extension().is_some_and(|extension| {
-                    [
-                        "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
-                    ]
-                    .iter()
-                    .any(|supported| extension.eq_ignore_ascii_case(supported))
+                    AUDIO_EXTENSIONS
+                        .iter()
+                        .any(|supported| extension.eq_ignore_ascii_case(supported))
                 }) {
                     self.add_stems([path]);
                 } else {
@@ -8482,18 +8704,19 @@ impl CleanSlateApp {
                     .and_then(|source| source.path.parent())
                     .map(std::path::Path::to_path_buf)
                     .unwrap_or_else(dialog_start_directory);
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_directory(start)
-                    .add_filter(
-                        "Mono audio",
-                        &[
-                            "wav", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "mp4", "ogg",
-                        ],
-                    )
-                    .pick_file()
-                {
-                    self.begin_source_loading(SourceRequest::Relink(index, path));
-                }
+                return self.open_dialog(move |window| {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_parent(window)
+                        .set_directory(start)
+                        .add_filter("Mono audio", AUDIO_EXTENSIONS)
+                        .pick_file();
+                    async move {
+                        Some(DialogAnswer::Relink(
+                            index,
+                            picked.await?.path().to_path_buf(),
+                        ))
+                    }
+                });
             }
             Message::Validate => self.validate(),
             Message::SuppliedAlignment(declared) => {
@@ -8525,6 +8748,8 @@ impl CleanSlateApp {
             | Message::UpdatePrereleases(_)
             | Message::UpdateFinished(_)
             | Message::UpdateHealth
+            | Message::UpdateHealthChecked(_)
+            | Message::DialogClosed(_)
             | Message::RefreshPreview
             | Message::CheckWindowVisibility
             | Message::WindowVisibilityChecked(_, _)
@@ -8803,7 +9028,7 @@ impl CleanSlateApp {
                 }
             }
             Message::SaveProject => {
-                self.save_project(false);
+                return self.save_project(false, None);
             }
             Message::ProtectSelection => {
                 if let (Some(project), Some((start, end))) =
@@ -8826,13 +9051,17 @@ impl CleanSlateApp {
                 }
             }
             Message::ExportDestination => {
-                let destination = rfd::FileDialog::new()
-                    .set_directory(dialog_start_directory())
-                    .pick_folder()
-                    .map(|path| available_export_path(&path));
-                if let Some(dialog) = &mut self.export.dialog {
-                    dialog.destination = destination;
-                }
+                return self.open_dialog(|window| {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_parent(window)
+                        .set_directory(dialog_start_directory())
+                        .pick_folder();
+                    async move {
+                        Some(DialogAnswer::ExportDestination(available_export_path(
+                            picked.await?.path(),
+                        )))
+                    }
+                });
             }
             Message::CancelExportDialog => self.export.dialog = None,
             Message::Help => {
@@ -8884,9 +9113,11 @@ impl CleanSlateApp {
             Message::OpenLink(link) => {
                 self.app_feedback = Some("Opening in your browser…".into());
                 let (sender, receiver) = iced::futures::channel::oneshot::channel();
-                if let Err(error) = crate::worker_lifetime::spawn(move || {
-                    let _ = sender.send(open_app_link(link));
-                }) {
+                if let Err(error) =
+                    crate::worker_lifetime::spawn_untracked("cleanslate-link", move || {
+                        let _ = sender.send(open_app_link(link));
+                    })
+                {
                     return self.apply(Message::LinkOpened(link, Err(error.to_string())));
                 }
                 return Task::perform(
@@ -9059,6 +9290,8 @@ impl CleanSlateApp {
             || self.analysis.is_busy()
             || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
+            || self.preference_saves.is_busy()
+            || self.preset_dialog.as_ref().is_some_and(|d| d.is_saving())
             || self
                 .project
                 .as_ref()

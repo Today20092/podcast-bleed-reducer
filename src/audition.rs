@@ -334,7 +334,7 @@ impl AuditionPreparation {
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, result) = mpsc::channel();
         let launch_error = sender.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
+        if let Err(error) = crate::worker_lifetime::spawn("cleanslate-audition", move || {
             // A cancelled warm request may still return its validated PCM to the cache.
             // Generation checks prevent that result from starting playback.
             let prepared = (|| {
@@ -672,7 +672,7 @@ impl AuditionSource {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let worker_controls = Arc::clone(&controls);
-        let worker = crate::worker_lifetime::spawn_untracked(move || {
+        let worker = crate::worker_lifetime::spawn_untracked("cleanslate-audition", move || {
             let reclaim = || {
                 for _ in 0..PLAYBACK_BLOCKS {
                     match retired.try_recv() {

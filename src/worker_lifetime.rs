@@ -5,6 +5,7 @@ pub(crate) fn active() -> bool {
     ACTIVE.load(Ordering::Acquire) != 0
 }
 pub(crate) fn spawn<T: Send + 'static>(
+    name: &'static str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<T>> {
     ACTIVE.fetch_add(1, Ordering::AcqRel);
@@ -15,21 +16,23 @@ pub(crate) fn spawn<T: Send + 'static>(
         }
     }
     let finished = Finished;
-    spawn_untracked(move || {
+    spawn_untracked(name, move || {
         let _finished = finished;
         work()
     })
 }
 
-// Persistent playback has its own cancel/join owner and must not block ordinary close.
+// Playback has its own cancel/join owner, and a link opener can wait on another program:
+// neither may block an ordinary close.
 pub(crate) fn spawn_untracked<T: Send + 'static>(
+    name: &'static str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<T>> {
     #[cfg(test)]
     if FAIL_NEXT_SPAWN.with(|fail| fail.replace(false)) {
         return Err(std::io::Error::other("injected thread-start failure"));
     }
-    std::thread::Builder::new().spawn(work)
+    std::thread::Builder::new().name(name.into()).spawn(work)
 }
 
 #[cfg(test)]
@@ -60,7 +63,7 @@ mod tests {
         let owned = Released(Arc::clone(&released));
         let (sender, receiver) = mpsc::channel();
         fail_next_spawn();
-        let result = spawn(move || {
+        let result = spawn("test", move || {
             let _owned = owned;
             let _ = sender.send(());
         });
@@ -92,14 +95,14 @@ mod tests {
         }
         assert!(!active());
         fail_next_spawn();
-        assert!(spawn(|| {}).is_err());
+        assert!(spawn("test", || {}).is_err());
         assert!(!active(), "a failed start must not keep close busy");
         for panic in [false, true] {
             let released = Arc::new(AtomicBool::new(false));
             let owned = Released(Arc::clone(&released));
             let (ready, started) = mpsc::channel();
             let (finish, finished) = mpsc::channel();
-            let worker = spawn(move || {
+            let worker = spawn("test", move || {
                 let _owned = owned;
                 ready.send(()).unwrap();
                 finished.recv().unwrap();
@@ -114,5 +117,18 @@ mod tests {
             assert!(!active(), "a finished worker must release its registration");
             assert!(released.load(Ordering::Acquire));
         }
+        // A link opener that never returns must not keep close busy.
+        let (name, named) = mpsc::channel();
+        let (finish, finished) = mpsc::channel::<()>();
+        let opener = spawn_untracked("cleanslate-link", move || {
+            name.send(std::thread::current().name().map(str::to_owned))
+                .unwrap();
+            let _ = finished.recv();
+        })
+        .unwrap();
+        assert_eq!(named.recv().unwrap().as_deref(), Some("cleanslate-link"));
+        assert!(!active());
+        drop(finish);
+        opener.join().unwrap();
     }
 }

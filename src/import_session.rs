@@ -397,7 +397,7 @@ impl ImportSession {
         let project = project.cloned();
         let (sender, events) = mpsc::channel();
         let (publish, accepted) = mpsc::channel();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-import", move || {
             let result = load_sources(request, project, &sender).and_then(|mut loaded| {
                 // Preparation cannot change the saved project. Only the session's
                 // acceptance starts the short, noncancelable atomic publication.
@@ -667,7 +667,7 @@ impl ImportSession {
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
-        if let Err(error) = crate::worker_lifetime::spawn(move || {
+        if let Err(error) = crate::worker_lifetime::spawn("cleanslate-import", move || {
             let _ = sender.send(inspect(additions, &worker_cancelled));
         }) {
             updates.push(ImportUpdate::CloseDialog);

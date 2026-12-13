@@ -131,7 +131,7 @@ impl ExportSession {
         let worker_cancel = cancelled.clone();
         let worker_progress = progress.clone();
         let worker_snapshot = snapshot.clone();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-export", move || {
             let completed = (|| {
                 // Publication compares the saved project file with this snapshot.
                 project.flush_recovery()?;
@@ -175,7 +175,7 @@ impl ExportSession {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancelled.clone();
         let (sender, result) = mpsc::channel();
-        crate::worker_lifetime::spawn(move || {
+        crate::worker_lifetime::spawn("cleanslate-export", move || {
             let completed = (|| {
                 project.flush_recovery()?;
                 crate::prepare_export_in_order(
