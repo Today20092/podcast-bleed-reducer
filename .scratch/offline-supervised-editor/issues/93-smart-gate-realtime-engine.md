@@ -7,8 +7,8 @@ requirements. No compiler/index/inference/host launched and no retry occurred.
 See [resumption](../../../docs/research/implement-spec-resumption-2026-10-30.md).
 93 remains claimed; 94 remains blocked; no new acceptance is claimed.
 
-Status: claimed
-Assignee: Codex (Gate realtime prototype)
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Readiness: ready-for-agent
 Type: task
 Blocked by: 92

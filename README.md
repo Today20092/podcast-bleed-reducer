@@ -12,10 +12,9 @@ CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts
 ## Products
 
 - **CleanSlate Desktop** is the standalone offline editor. [Download the desktop app](#download).
-- **CleanSlate Podcast** is a supervised multitrack post-production plugin in development.
-- **CleanSlate Smart Gate** is a single-input live speech-gating plugin in development.
+- **CleanSlate Smart Gate** (live microphone gate) and **CleanSlate Podcast** (multitrack DAW plugin) are [paused](docs/product-workspaces.md). The Smart Gate 0.1.0 preview is still available.
 
-The desktop downloads below do not include the plugins. See [product boundaries and development branches](docs/plugin-products.md) for their scope and outstanding qualification.
+The desktop downloads below do not include the plugins.
 
 ## Purchase CleanSlate
 
@@ -124,11 +123,9 @@ Read [How CleanSlate reduces microphone bleed](docs/ownership-explained.md) for 
 
 ## Smart Gate plug-in
 
-The desktop app is for a recording that already has separate microphone tracks. Smart Gate is a separate Windows VST3 for the live case: one vocal, a speech detector, and a gate. I made it for situations such as OBS, TikTok Live, and a live podcast, where I want the channel down whenever nobody is talking.
+Development is [paused](docs/product-workspaces.md). Smart Gate is a separate Windows VST3 that turns down one live microphone when nobody is talking. The [0.1.0 preview](docs/smart-gate.md#download) stays available as it is, with no planned updates.
 
-This preview loads in FL Studio or REAPER. OBS Studio 33.0.1 does not load VST3, and TikTok Live does not host a VST. The [Smart Gate guide](docs/smart-gate.md#use-it-with-obs) sends the host output through a virtual cable into OBS. The plug-in shares the desktop speech model and does not learn who owns a microphone.
-
-The [Smart Gate guide](docs/smart-gate.md) covers the controls, the gain path, the zip built by the Windows workflow, and the limits of preview 0.1.0. That zip is not part of the desktop 1.0.0 downloads above.
+It is for hosts that load VST3, such as FL Studio or REAPER. OBS Studio 33.0.1 does not load it directly. The [Smart Gate guide](docs/smart-gate.md) covers the controls, limits and an OBS workaround.
 
 ## Defaults and limits
 
@@ -172,7 +169,7 @@ Report bugs, confusing controls, user-flow problems, listening results or featur
 - [Roadmap](ROADMAP.md): current priorities and ideas that need investigation.
 
 - [How it works](docs/ownership-explained.md): speech detection, operation order, model inputs, learned weights and gain decisions, with an illustrated workflow.
-- [Smart Gate plug-in](docs/smart-gate.md): the live Windows VST3, its controls, and how its speech gate differs from the desktop app.
+- [Smart Gate plug-in](docs/smart-gate.md): the paused live Windows VST3 preview, and how its speech gate differs from the desktop app.
 - [Developer guide](docs/development.md): builds and checks.
 - [Release guide](docs/releasing.md): Windows ZIPs, Mac application bundles, Linux AppImages, package checks and draft releases.
 - [GUI development](docs/gui-development.md): repeatable build-and-launch workflow using a separate project copy.

@@ -1,5 +1,7 @@
 # Resource-conscious overnight development plan
 
+> Paused on 2026-12-14. This page is a record, not a current plan. See [paused plugins](product-workspaces.md).
+
 2026-10-30 owner override: all RAM/commit thresholds, running reserves, memory
 caps and memory-recovery waiting are removed after the upgrade to 40 GB RAM.
 See [111](../.scratch/offline-supervised-editor/issues/111-remove-memory-limits.md)

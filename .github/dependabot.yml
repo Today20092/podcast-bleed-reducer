@@ -2,27 +2,11 @@
 # lockfile conflicts between PRs); majors come one PR each. The 7-day cooldown
 # skips fresh releases; security updates are not delayed.
 # .github/workflows/dependabot-auto-merge.yml merges minor and patch PRs once
-# the required checks pass. Majors and plugin updates wait for a person.
-#
-# Security updates cover every Cargo.lock without an entry here. Version updates
-# skip plugins/gate-detector, whose requirement bumps would leave the Smart Gate
-# lockfile stale, and plugins/fl-probe, which no CI job builds. Dependabot cannot
-# read the JUCE tag in plugins/juce-gate/CMakeLists.txt; update it by hand.
+# the required checks pass. Majors wait for a person.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
-    schedule:
-      interval: monthly
-    cooldown:
-      default-days: 7
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  - package-ecosystem: cargo
-    directory: /plugins/smart-gate
     schedule:
       interval: monthly
     cooldown:

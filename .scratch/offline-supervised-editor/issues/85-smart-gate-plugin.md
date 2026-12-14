@@ -1,6 +1,7 @@
 # CleanSlate Smart Gate: single-input live plugin
 
-Status: open
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Implementation readiness: coordination umbrella; execute scoped leaf tickets 91–94 after their dependencies
 Type: task
 Blocked by: 87

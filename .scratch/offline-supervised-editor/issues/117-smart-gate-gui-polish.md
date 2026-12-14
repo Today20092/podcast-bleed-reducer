@@ -1,7 +1,7 @@
 # Smart Gate visual polish and responsive motion
 
-Status: claimed
-Assignee: Orca supervised GUI track (single implementation owner)
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Readiness: ready-for-agent
 Type: task
 Blocked by: 90
@@ -180,3 +180,5 @@ Carry these concrete checks into this ticket/94 before final GUI acceptance.
 
 Final integration of future DSP controls remains 94 after the 114/115/116
 backend contract and real candidate are ready. Public release is not authorized.
+
+2026-12-14: Deferred with both plugins. The released window is the JUCE one, not this ticket's branch. If Smart Gate resumes, settle the window design first, then move the unmet checks to 94 or port `codex/smart-gate-gui-polish`.

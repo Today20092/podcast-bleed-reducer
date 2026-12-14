@@ -11,7 +11,6 @@ Pick checks by what the change can break. Run every row that matches, plus the t
 | Desktop GUI | Focused tests and the affected [hands-on](#hands-on-checks) rows | The same, plus what you saw in the window |
 | Detector, gain, playback or export | Focused tests | The same, plus a [listening check](#listening-check) |
 | `scripts/` or workflows | The matching `scripts/test-*.ps1` | `scripts/check.ps1 -Local` |
-| Plugin | The plugin's own tests, with its `Cargo.toml` as `--manifest-path` | Desktop checks do not build plugins. Say which plugin build and host you ran. |
 
 `check.ps1 -Local` runs the script fixtures, formatting, strict Clippy and all tests that are not ignored. GitHub runs the same checks without `-Local` on Windows, Linux and both Mac architectures.
 
@@ -124,5 +123,4 @@ For detector quality, use the [evaluation tools](docs/release-evaluation.md). Co
 - Passing tests do not establish sound quality, accuracy on unseen recordings, or latency on real hardware.
 - Development builds are not release packages, and their timings do not describe a release.
 - CI runs on Mac and Linux without a desktop or speakers. It does not qualify those platforms for hands-on use.
-- A plugin build does not qualify a DAW session. Name the host and version you loaded it in.
 - Two hours or eight tracks need a capacity run. A 60-second session says nothing about them.
