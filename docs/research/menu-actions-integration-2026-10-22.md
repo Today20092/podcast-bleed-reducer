@@ -4,7 +4,7 @@ The owner approved the development appearance on 2026-10-22 and explicitly reque
 
 ## Delivery
 
-- Ticket 60: equal-width grouped menu rows, separate effective shortcut hints, bounded content sizing and outside-click dismissal that does not reach the waveform workspace. Existing seven routes and keyboard/modal ownership remain intact. [REA findings](plugin-menu-design-2026-10-22.md) distinguish installed/static evidence and unavailable targets.
+- Ticket 60: equal-width grouped menu rows, separate effective shortcut hints, bounded content sizing and outside-click dismissal that does not reach the waveform workspace. Existing seven routes and keyboard/modal ownership remain intact. [REA findings](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/plugin-menu-design-2026-10-22.md) distinguish installed/static evidence and unavailable targets.
 - Ticket 63: one typed command declaration feeds Settings, reference and effective hints. The shared action adapter binds availability and activation for timeline controls; Meters demonstrates an initially unbound customizable action. Existing stable identifiers and saved preferences remain compatible. A typed button boundary and normal validation guard reject missing registration; individually documented legacy exceptions do not exempt future controls. See the [developer contract](../agents/actions-and-shortcuts.md).
 - Ticket 69: waveform choices retain their three icons without the group label; Catch up uses a fixed 34 × 34 arrow-to-edge icon through the same registered action helper.
 
