@@ -9,7 +9,7 @@ Related: 85, 93, 94, 115, 116
 
 ## Scope
 
-Turn the completed [native research](../../../docs/research/smartgate-native-engine-2026-10-31.md)
+Turn the completed [native research](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-native-engine-2026-10-31.md)
 into an original, implementable processing contract for spoken vocals/podcasts.
 This is a draft planning ticket, not acceptance of every research suggestion or
 authorization to change DSP/GUI code. No further reverse engineering is needed

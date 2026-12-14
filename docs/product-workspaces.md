@@ -30,4 +30,4 @@ The `backup/*`, `codex/plugin-smart-gate` and `codex/plugin-podcast` branches ar
 
 `crates/ownership-model` and the library build without `desktop-ui` stay on `main`. The desktop app uses the model, and Podcast builds on both.
 
-Earlier plans and evidence: [product split](plugin-products.md), [UI contract](design/plugin-ui-contract.md), [host matrix](plugin-host-matrix.md), [overnight plan](plugin-overnight-plan.md), [Smart Gate activity decision](adr/0007-smart-gate-activity-blend.md) and `docs/research/`.
+Earlier plans and evidence: [product split](plugin-products.md), [UI contract](design/plugin-ui-contract.md), [host matrix](plugin-host-matrix.md), [overnight plan](plugin-overnight-plan.md), [Smart Gate activity decision](adr/0007-smart-gate-activity-blend.md) and `docs/research/`. Research on other companies' plugins is in the owner's private `cleanslate-private-research` repository. Keep new notes of that kind there, not here.

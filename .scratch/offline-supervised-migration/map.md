@@ -45,7 +45,7 @@ is authorized by this planning step. See the draft sequence at the top of the
 remain applicable to execution until a new implementation instruction.
 
 2026-10-31 RESEARCH COMPLETE / OWNER STOP AFTER REPORT: the
-[completed native report](../../docs/research/smartgate-native-engine-2026-10-31.md)
+[completed native report](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-native-engine-2026-10-31.md)
 and linked model, DSP, parameter and comparison reports are saved. Full Ghidra
 analysis succeeded; authenticated Speech/Vocals graphs and63 focused code
 dossiers establish the neural, spectral and PostGate processing with explicit
@@ -71,7 +71,7 @@ transport and partial-request errors and closes only on explicit stop. Its live
 run is `Documents/Codex/Investigations/smartgate-native-completion-2026-10-31/run-02/`;
 driver 33484, REA 30044 and Ghidra 26560 started 06:16 UTC. JVM flags verified
 32 GiB heap and 32-worker analysis pool. The independent
-[authenticated-model report](../../docs/research/smartgate-authenticated-model-2026-10-31.md)
+[authenticated-model report](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-authenticated-model-2026-10-31.md)
 now recovers Speech/Vocals graphs, activity mathematics and artifact-backed
 Silero comparison without vendor/model execution. Full native preprocessing,
 output consumption and post-gate DSP tracing continue. External worktree cleanup
@@ -79,7 +79,7 @@ left only development and lusca registered; all live analysis/evidence is outsid
 those retired worktrees. No product or GUI implementation is authorized here.
 
 2026-10-31 OWNER STOP: the bounded sonible VST3 investigation is saved in the
-[native research report](../../docs/research/smartgate-native-engine-2026-10-31.md),
+[native research report](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-native-engine-2026-10-31.md),
 with supporting control/engine/model reports and complete external diagnostics.
 Main-VST3 auto-analysis timed out at 1,000,000 ms before usable code/xref results;
 no full algorithm recovery is claimed. Owned processes closed, cleanup verified
@@ -231,7 +231,7 @@ older pending-inline-control notes below are superseded. Both remain claimed,
 
 2026-10-27 owner extends [101](../offline-supervised-editor/issues/101-plugin-gui-framework-and-vendor-stack-research.md) with explicit Clay/Raven repository research and sonible Downloads artifacts. Reopened only for these additions; earlier comparison/vendor evidence remains complete. Research stays bounded and does not select a framework migration or authorize installing/activating supplied products.
 
-2026-10-27 [101 — GUI framework/vendor stack research](../offline-supervised-editor/issues/101-plugin-gui-framework-and-vendor-stack-research.md) is done: current primary documentation/licences and bounded REA evidence support the [comparison](../../docs/research/plugin-gui-frameworks-101.md) and [vendor findings](../../docs/research/plugin-vendor-ui-stacks-101.md). Finish current egui fixes; one Iced adapter screen is the smallest prospective alternative if a named limitation remains. sonible contains JUCE GUI infrastructure; FabFilter custom C++/OpenGL renderer ownership remains inferred. No migration or comparative performance claim. This supersedes the claimed-research status below without changing 96's ongoing implementation or format/native acceptance boundaries.
+2026-10-27 [101 — GUI framework/vendor stack research](../offline-supervised-editor/issues/101-plugin-gui-framework-and-vendor-stack-research.md) is done: current primary documentation/licences and bounded REA evidence support the [comparison](../../docs/research/plugin-gui-frameworks-101.md) and [vendor findings](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/plugin-vendor-ui-stacks-101.md). Finish current egui fixes; one Iced adapter screen is the smallest prospective alternative if a named limitation remains. sonible contains JUCE GUI infrastructure; FabFilter custom C++/OpenGL renderer ownership remains inferred. No migration or comparative performance claim. This supersedes the claimed-research status below without changing 96's ongoing implementation or format/native acceptance boundaries.
 
 2026-10-27 owner requests [101 — Open-source plugin GUI framework and vendor stack research](../offline-supervised-editor/issues/101-plugin-gui-framework-and-vendor-stack-research.md). Compare the existing Rust editor with credible open-source alternatives and use bounded REA evidence from installed FabFilter/available sonible artifacts to identify their UI technologies where supportable. This does not authorize a framework migration or stop independent plugin implementation; VST2 adapter/licensing and native qualification remain separate.
 
@@ -261,9 +261,9 @@ older pending-inline-control notes below are superseded. Both remain claimed,
 
 2026-10-25 owner closes sonible research at static evidence: no installation, activation or vendor runtime comparison is needed to continue CleanSlate. This supersedes the installation handoff below. The confirmed Q1–Q19 [plugin contract](plugin-modes-interview.md) remains active; next implementation priority is persistent source-time Session capture/history and invalidation, followed by maintained offline analysis and shared instance control. No new detector claims or build acceptance are implied.
 
-2026-10-25 smart:gate static follow-up: [79](../offline-supervised-editor/issues/79-sonible-static-reference-investigation.md) records [manual control/readiness findings, spectral interface evidence and profile wrapper comparison](../../docs/research/smartgate-followup-2026-10-25.md). These inform the accepted independent Live Mic detector/gain layers; they do not replace synchronized Session ownership or establish neural topology/quality. Static evidence is saved and the native session closed. The next behavioral stage needs the owner's normal smart:gate VST3 installation/trial activation. No CleanSlate implementation/binary change or runtime qualification is claimed.
+2026-10-25 smart:gate static follow-up: [79](../offline-supervised-editor/issues/79-sonible-static-reference-investigation.md) records [manual control/readiness findings, spectral interface evidence and profile wrapper comparison](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-followup-2026-10-25.md). These inform the accepted independent Live Mic detector/gain layers; they do not replace synchronized Session ownership or establish neural topology/quality. Static evidence is saved and the native session closed. The next behavioral stage needs the owner's normal smart:gate VST3 installation/trial activation. No CleanSlate implementation/binary change or runtime qualification is claimed.
 
-2026-10-24 sonible supplied-package first pass: completed [79](../offline-supervised-editor/issues/79-sonible-static-reference-investigation.md) establishes that selected VST3/manual/runtime payloads from all seven supplied Inno installers can be extracted without installation. [REA report](../../docs/research/sonible-static-pass-2026-10-24.md) records smart:gate ONNX linkage, distinct native Speech/Vocals payloads and focused wrapper evidence; complete network/runtime behavior remains unknown. The accepted Session/Live Mic contract is unchanged, as are 0.0.4 binaries and links. Reference research is not evidence of a recovered or equivalent detector.
+2026-10-24 sonible supplied-package first pass: completed [79](../offline-supervised-editor/issues/79-sonible-static-reference-investigation.md) establishes that selected VST3/manual/runtime payloads from all seven supplied Inno installers can be extracted without installation. [REA report](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/sonible-static-pass-2026-10-24.md) records smart:gate ONNX linkage, distinct native Speech/Vocals payloads and focused wrapper evidence; complete network/runtime behavior remains unknown. The accepted Session/Live Mic contract is unchanged, as are 0.0.4 binaries and links. Reference research is not evidence of a recovered or equivalent detector.
 
 2026-10-24 plugin design interview complete: owner confirms [the Session/Live Mic contract](plugin-modes-interview.md), including persistent source-time history across loops, capture-first prerecorded Session analysis for up to eight microphones, shared instance control, local persistent caches and later independent speech gating. This supersedes the two-member rolling-history product direction without claiming implementation. The owner intends to obtain sonible smart:gate/smart:comp 3 for reference investigation; public manuals have been reviewed, installed internals/runtime remain uninspected. Checked 0.0.4 and open ticket 78 remain the current software baseline.
 

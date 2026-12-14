@@ -194,7 +194,7 @@ whisper/laughter preservation, worker/DSP and native packaging remain unqualifie
 
 References: [gain checkpoint](smart-gate-gain-policy-93.md),
 [runtime audit](gate93-runtime-packaging-2026-10-27.md),
-[sonible findings](smartgate-followup-2026-10-25.md),
+[sonible findings](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/smartgate-followup-2026-10-25.md),
 [resource guard](../resource-guard.md),
 [Rust atomic memory model](https://doc.rust-lang.org/std/sync/atomic/index.html),
 [fallible thread creation](https://doc.rust-lang.org/std/thread/struct.Builder.html).
