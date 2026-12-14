@@ -1,17 +1,33 @@
-# Product workspace guide
+# Paused plugins
 
-The [product overview](plugin-products.md) describes the product boundaries and qualification limits. The [active map](../.scratch/offline-supervised-migration/map.md) and product tickets record current work and acceptance; this guide is navigation, not a release receipt.
+The owner paused both plugins, Smart Gate and Podcast, on 2026-12-14 to rethink them and possibly restructure. CleanSlate Desktop is the only active product. Do not start, build or release plugin work until the owner reopens it.
 
-| Product | Source and role |
+The plugin source is no longer on `main`. The tag [`archive/plugins-2026-12-14`](https://github.com/Today20092/podcast-bleed-reducer/tree/archive/plugins-2026-12-14) is the last `main` commit that had it, with its CI and packaging workflow.
+
+| Product | Where the source is | Tickets, all deferred |
+| --- | --- | --- |
+| Smart Gate, live gate for one microphone | The tag: `plugins/juce-gate`, `plugins/smart-gate`, `plugins/gate-detector`. [0.1.0](smart-gate.md) stays downloadable as it is. | 85, 93, 94, 114, 115, 116, 117 |
+| Podcast, multitrack bleed reduction in a DAW | Branch `codex/ticket-103-podcast-2026-12-11`: `plugins/podcast`. The tag has only its `plugins/fl-probe` prototype. | 75, 76, 78, 80, 81, 82, 83, 86, 103 |
+
+These GitHub branches hold plugin work that never reached `main`. Keep them:
+
+| Branch | Contents |
 | --- | --- |
-| Desktop | `main`: standalone GUI in `src/` and the shared offline engine. Releases are deliberate `v*` tags on `main`. |
-| Smart Gate | `main`: `plugins/juce-gate`, `plugins/smart-gate` and `plugins/gate-detector`. Releases are deliberate `smart-gate-v*` tags. See the [user guide](smart-gate.md) and [ticket 85](../.scratch/offline-supervised-editor/issues/85-smart-gate-plugin.md). |
-| Podcast | In development and not on `main`. `main` has only its `plugins/fl-probe` prototype. `plugins/podcast` is on later Podcast branches; GitHub's copy is `backup/podcast-seek-resume-2026-10-31`. See [ticket 86](../.scratch/offline-supervised-editor/issues/86-podcast-plugin.md). |
+| `codex/ticket-93-117-2026-12-11` | Smart Gate fix for gain jumps when Depth is automated. Also holds the finished desktop build-guard work for ticket 109, which is not paused. |
+| `codex/ticket-103-podcast-2026-12-11` | Latest Podcast plugin, with an unverified focus-ring change |
+| `codex/smart-gate-gui-polish` | Earlier egui Smart Gate window and WAV preview |
+| `codex/gate-realtime-measurement` | Smart Gate real-time checks |
+| `codex/smartgate-native-analysis` | Host-check fixtures |
+| `smart-gate-activity-blend-2` | First version of the activity blend |
 
-Start new work on a scoped branch from current `main`, as the [branch workflow](branch-workflow.md) describes. Podcast work that needs `plugins/podcast` continues from the branch its ticket names. Run `git worktree list`, `git branch -a` and `git status --short` in the relevant checkout to locate current work and inspect its state; do not assume a named temporary worktree is the latest source. The remote `codex/plugin-smart-gate` and `codex/plugin-podcast` branches are backups from 2026-10-25 and are behind the sources above. Compare commits and uncommitted files before relying on any remote backup.
+The `backup/*`, `codex/plugin-smart-gate` and `codex/plugin-podcast` branches are older snapshots.
 
-Desktop and Podcast use `crates/ownership-model` and the offline engine; Smart Gate uses its own gate detector. Integrate focused shared fixes through a PR to `main`, verify desktop behavior, and bring those commits into the Podcast branches that need them. Keep product-specific host adapters, UI and builds with their product source; do not merge a whole product branch merely to obtain a shared fix. See [code and integration boundaries](plugin-products.md#code-and-integration-boundaries).
+## Resume a plugin
 
-For desktop builds use [gui-dev.ps1](../scripts/gui-dev.ps1), and for local checks use [check.ps1](../scripts/check.ps1) with `-Local`. Plugin build and host-check scripts live with the relevant product source; inspect that checkout's scripts and ticket for current commands and artifacts. Record the source commit and executable or artifact path when testing. A build or prototype host check does not qualify a plugin for release.
+1. Get the owner's decision on direction and structure first.
+2. Start a branch from current `main`. To reuse the old source, run `git restore --source archive/plugins-2026-12-14 -- plugins`, then restore the plugin parts of `.github/` and `scripts/test-ci.ps1` from the same tag.
+3. Reopen only the tickets that still match the new direction.
 
-Before integration or cleanup, inspect each checkout's status, commits and untracked files; preserve local changes and tested artifacts, and coordinate with their owner. Integrate tested, scoped commits through a PR to `main`, or into the Podcast branch its ticket names, then test the combined result. Merge later revisions again before rebuilding. Push intended backup branches deliberately after verifying their contents; do not overwrite another person's work. Retire a temporary worktree only after its work and artifacts are preserved. See the [branch workflow](branch-workflow.md) for integration and [Releases](releasing.md) for release procedures; tagging and publication require separate authorization.
+`crates/ownership-model` and the library build without `desktop-ui` stay on `main`. The desktop app uses the model, and Podcast builds on both.
+
+Earlier plans and evidence: [product split](plugin-products.md), [UI contract](design/plugin-ui-contract.md), [host matrix](plugin-host-matrix.md), [overnight plan](plugin-overnight-plan.md), [Smart Gate activity decision](adr/0007-smart-gate-activity-blend.md) and `docs/research/`.

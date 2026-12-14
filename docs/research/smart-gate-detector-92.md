@@ -285,7 +285,7 @@ fixture-reader lint fix and reviewed-project trust boundary.
 This follow-up supplies the missing **bounded category smoke evidence**. It does
 not reinterpret clip-level descriptions as per-frame truth. The
 [fixture acquisition record](smart-gate-detector-fixtures.md#successful-commons-acquisition-and-bounded-execution)
-and [compiled metadata manifest](../../plugins/gate-detector/fixtures/public-categories-v1.json)
+and [compiled metadata manifest](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/gate-detector/fixtures/public-categories-v1.json)
 record successful policy-compliant Commons acquisition, licenses/attribution,
 original and decoded hashes and the fixed pre-inference decoding/excerpt recipe.
 Freesound GET 403 remains unresolved; no Freesound bytes are used. No audio is

@@ -6,28 +6,16 @@ Preparing a release needs a release ticket. Promotion, tagging and publication e
 
 ## Release channels
 
-The desktop app and Smart Gate share one GitHub repository and release list. Version, verify and publish each one separately.
+Desktop releases use `vVERSION` tags, with the version from `Cargo.toml` and `Cargo.lock`, and the [portable-release.yml](../.github/workflows/portable-release.yml) workflow.
 
-| | Desktop app | Smart Gate |
-| --- | --- | --- |
-| Tag | `vVERSION` | `smart-gate-vVERSION` |
-| Version source | `Cargo.toml` and `Cargo.lock` | `plugins/juce-gate/CMakeLists.txt` and the names in its workflow |
-| Workflow | [portable-release.yml](../.github/workflows/portable-release.yml) | [smart-gate-vst3.yml](../.github/workflows/smart-gate-vst3.yml) |
-| Packages | Windows, two Mac architectures, Linux | Windows VST3 zip |
-| Compatibility promise | [Versioning and stability](#versioning-and-stability) | Preview; it does not inherit the desktop promise |
-| User guide | [Editor workflow](editor-workflow.md) | [Smart Gate](smart-gate.md) |
-
-GitHub marks one release in the whole repository as **Latest**, and it can be either product. Find the current desktop release by its tag:
+The release list also holds `smart-gate-v0.1.0`, a preview of a [paused plugin](product-workspaces.md). Keep it as a prerelease so that GitHub marks a desktop release as **Latest**. Find the current desktop release by its tag:
 
 ```powershell
 gh release list --limit 100 --json tagName,isDraft,isPrerelease,publishedAt --jq '[.[] | select(.tagName | test("^v[0-9]"))]'
 gh run list --workflow portable-release.yml --limit 5
-gh run list --workflow smart-gate-vst3.yml --limit 5
 ```
 
 Run these before preparing a release. A draft or a running release belongs to another task, so leave it alone. The version in `Cargo.toml` can be ahead of the published one while a draft waits. The app's update check and the README download table read only desktop `v` tags.
-
-The rest of this page covers the desktop app.
 
 ## Desktop packages
 

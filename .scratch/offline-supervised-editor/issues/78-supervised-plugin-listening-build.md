@@ -1,7 +1,7 @@
 # Usable supervised plugin calibration and gain prototype
 
-Status: claimed
-Assignee: Codex
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Type: prototype
 Blocked by: none
 Related: 67, 76, 77

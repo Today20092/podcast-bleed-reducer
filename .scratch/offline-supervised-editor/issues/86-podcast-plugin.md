@@ -1,6 +1,7 @@
 # CleanSlate Podcast: supervised multitrack post-production plugin
 
-Status: open
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Implementation readiness: coordination umbrella; execute scoped leaves 95/96 and existing 80–83 after their dependencies
 Type: task
 Blocked by: 87

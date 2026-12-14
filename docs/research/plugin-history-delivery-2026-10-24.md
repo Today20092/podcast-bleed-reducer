@@ -31,6 +31,6 @@ Both standard-location links were read and independently matched those hashes. T
 
 ## Owner check
 
-Restart/rescan FL Studio and open **CleanSlate FL Probe VST3 0.0.4** on both microphone tracks. Confirm group/member assignments in the header settings. Play a section, freeze, drag-select and label known room/solo/overlap examples; make one correction with Erase/relabel. Learn and audition both instances, then save/reopen and verify pending labels/calibration. The [plugin guide](../../plugins/fl-probe/README.md) contains the full workflow.
+Restart/rescan FL Studio and open **CleanSlate FL Probe VST3 0.0.4** on both microphone tracks. Confirm group/member assignments in the header settings. Play a section, freeze, drag-select and label known room/solo/overlap examples; make one correction with Erase/relabel. Learn and audition both instances, then save/reopen and verify pending labels/calibration. The [plugin guide](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/fl-probe/README.md) contains the full workflow.
 
 Native attachment/resizing/DPI, mouse feel and FL's delay compensation, real quiet speech/overlap and export still require owner checks. A frozen view neither pauses nor seeks/replays the DAW. CLAP attenuation remains disabled; VST2, additional platforms and source separation remain outside this candidate.

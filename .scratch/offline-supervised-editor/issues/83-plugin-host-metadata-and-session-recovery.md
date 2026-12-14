@@ -1,6 +1,7 @@
 # Host track metadata and Session identity recovery
 
-Status: open
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Readiness: ready-for-agent
 Type: task
 Blocked by: 80

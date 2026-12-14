@@ -1,6 +1,6 @@
 # CleanSlate
 
-CleanSlate turns down microphone bleed in recorded podcasts. The owner labels speech, the app analyzes offline, and the owner listens, edits gain and exports. A separate VST3, Smart Gate, gates one live microphone.
+CleanSlate turns down microphone bleed in recorded podcasts. The owner labels speech, the app analyzes offline, and the owner listens, edits gain and exports. Two plugins, Smart Gate and Podcast, are [paused](docs/product-workspaces.md).
 
 ## Layout
 
@@ -8,8 +8,6 @@ CleanSlate turns down microphone bleed in recorded podcasts. The owner labels sp
 | --- | --- |
 | `src/`, `crates/ownership-model/` | Rust/Iced desktop app, offline engine, shared ownership model |
 | `tests/`, `tests/fixtures/` | Integration tests and synthetic audio |
-| `plugins/juce-gate/`, `plugins/smart-gate/` | Smart Gate VST3 shell (JUCE/C++) and its Rust speech-gate library |
-| `plugins/gate-detector/`, `plugins/fl-probe/` | Detector feasibility crate and prototype FL Studio probe |
 | `scripts/`, `.github/workflows/` | Builds, checks, packaging and CI |
 | `docs/` | Guides. `docs/research/` holds dated evidence |
 | `.scratch/` | Accepted specification, tickets and roadmap records, tracked in Git |
@@ -33,7 +31,7 @@ Routes add up: read **every** row that matches, not only the closest one. Then r
 | Docs or agent guidance | The page you are changing and the pages that link to it |
 | Domain, audio, gain, project or export behavior | [CONTEXT.md](CONTEXT.md) and [ADR-0006](docs/adr/0006-offline-supervised-editable-envelopes.md) |
 | GUI | [GUI development](docs/gui-development.md), and use [scripts/gui-dev.ps1](scripts/gui-dev.ps1). For a new command or button, [actions and shortcuts](docs/agents/actions-and-shortcuts.md). |
-| Smart Gate or another plugin | [Product workspaces](docs/product-workspaces.md) for where its source is, [product boundaries](docs/plugin-products.md), and the plugin's README if it has one. For Smart Gate, the [user guide](docs/smart-gate.md) and [ADR-0007](docs/adr/0007-smart-gate-activity-blend.md). |
+| Smart Gate, Podcast or another plugin | [Paused plugins](docs/product-workspaces.md). The source is not on `main`; plugin work needs the owner to reopen it. |
 | Build scripts, CI, branches or worktrees | [Branch and build workflow](docs/branch-workflow.md) |
 | Version choice, release-status wording or a release | [Releases](docs/releasing.md), including its [versioning and stability policy](docs/releasing.md#versioning-and-stability) |
 | Detector comparison | Commit `6a60cc2` is the frozen baseline when the acceptance ticket requires it. See the [benchmark protocol](VERIFICATION.md#benchmark-protocol). |
@@ -66,7 +64,7 @@ The map and implementation sequence are dated logs: the newest entry on a topic 
 
 Work on a scoped branch from current `main`, in its own worktree. Commit work in progress instead of stashing: stashes are shared by every worktree. End every code or docs task with a commit and a PR to `main`, unasked. Watch the checks and fix failures until they pass. Merge only when the owner asks, with a merge commit. [Branch and build workflow](docs/branch-workflow.md) has the commands.
 
-Promotion, tagging and publishing are separate steps, and each needs the owner's authorization for that release. Pushing a `v*` or `smart-gate-v*` tag starts a release workflow. Before preparing a release, [look for a draft or running release](docs/releasing.md#release-channels): it belongs to another task. For development packages, dispatch the workflow with `build_only: true`.
+Promotion, tagging and publishing are separate steps, and each needs the owner's authorization for that release. Pushing a `v*` tag starts a release workflow. Before preparing a release, [look for a draft or running release](docs/releasing.md#release-channels): it belongs to another task. For development packages, dispatch the workflow with `build_only: true`.
 
 Record the source commit and executable path of a tested build. Preserve that executable before retiring a cache or worktree.
 

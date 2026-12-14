@@ -78,7 +78,7 @@ browser, change credentials or route around an authentication boundary. The
 three original endpoints above then downloaded successfully, matching their exact
 438,865-byte combined upstream size and individual SHA-1 values. Actual SHA256
 values, authors, licenses, URLs and attribution are retained in the repository's
-[metadata-only manifest](../../plugins/gate-detector/fixtures/public-categories-v1.json).
+[metadata-only manifest](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/gate-detector/fixtures/public-categories-v1.json).
 Laughter uses the author's public-domain dedication, **not CC0**; the affirmative
 retains its CC BY 4.0 attribution and conversion statement. No audio is committed
 or distributed with this MIT source repository.

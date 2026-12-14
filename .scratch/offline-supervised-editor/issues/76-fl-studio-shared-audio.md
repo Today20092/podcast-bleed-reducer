@@ -1,7 +1,7 @@
 # Bounded shared audio windows for the FL Studio prototype
 
-Status: claimed
-Assignee: Codex
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Type: prototype
 Blocked by: none
 Related: 67, 75
@@ -50,7 +50,7 @@ Final 0.0.2 CLAP and VST3 DLL SHA-256: `073d5b01001a94df4153a138390c2341f120c564
 - `C:/Users/User/Documents/podcast-automix-rust-gui/dist/fl-probe/CleanSlate FL Probe.clap`
 - `C:/Users/User/Documents/podcast-automix-rust-gui/dist/fl-probe/CleanSlate FL Probe.vst3/Contents/x86_64-win/CleanSlate FL Probe.vst3`
 - Source DLL: `%LOCALAPPDATA%/CleanSlate/BuildCache/debug/cleanslate_fl_probe.dll`.
-- [Instructions](../../../plugins/fl-probe/README.md).
+- [Instructions](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/fl-probe/README.md).
 
 Remaining native check: fully reopen FL Studio and the saved test project, confirm restored member assignments/new Export label, run 10 seconds of playback plus seeks/loop, then mark Export in both instances and render a short WAV beside the FLP. Close the project for finalized 0.0.2 reports. Validate Ready coverage after warmup, resets, audio-queue losses and export flags before connecting reference calibration. VST3 processing, latency budgets, desktop sound parity, full native matrix and inference are unclaimed. Ticket remains claimed awaiting owner test.
 

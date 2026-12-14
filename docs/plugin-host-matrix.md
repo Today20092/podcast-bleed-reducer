@@ -1,5 +1,7 @@
 # Plugin formats and host qualification
 
+> Paused on 2026-12-14. This page is a record, not a current plan. See [paused plugins](product-workspaces.md).
+
 Evidence checked 2026-10-26 for [ticket 97](../.scratch/offline-supervised-editor/issues/97-plugin-format-host-coverage.md). The [product plan](plugin-products.md) and [resource contract](plugin-overnight-plan.md) govern implementation. This is a research receipt and bounded plan, not a compatibility announcement.
 
 ## Installed Windows hosts

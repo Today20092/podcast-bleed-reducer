@@ -4,7 +4,7 @@ This page owns branch, worktree, local build and CI-trigger policy. [Releases](r
 
 ## Where work happens
 
-`main` is the only long-lived desktop branch and GitHub's default. The `development` branch was retired on 2026-11-21, so a page that still names it as a base is out of date. Smart Gate and the FL probe also live on `main` under `plugins/`. The remote `codex/plugin-smart-gate` and `codex/plugin-podcast` branches are older backups. See [product workspaces](product-workspaces.md) for where each product's source is.
+`main` is the only long-lived desktop branch and GitHub's default. The `development` branch was retired on 2026-11-21, so a page that still names it as a base is out of date. The plugins are paused and their source is not on `main`; [paused plugins](product-workspaces.md) lists the tag and branches to keep.
 
 Run `git worktree list` to find checkouts; their paths differ by computer. Before editing, confirm that yours starts at current `main`:
 
@@ -60,8 +60,6 @@ See [Cargo's build-cache documentation](https://doc.rust-lang.org/cargo/referenc
 | Merge an ordinary PR | Four-platform checks on `main`; no application release packages. |
 | Open/update a PR | Four-platform checks unless it changes only docs; no application release. |
 | Manually run **Desktop draft release** on a branch with `build_only: true` | Checked native packages under the Actions run's Artifacts; no release is created or updated. Set release_tag to the current Cargo version with a leading v. |
-| Manually run **Smart Gate VST3** with `build_only: true` | One Windows VST3 zip under that run's Artifacts. It does not build or replace the desktop packages. |
-| Push a `smart-gate-v*` tag, or run **Smart Gate VST3** with `build_only` off | A draft GitHub release containing that zip. Desktop `v*` tags stay on the desktop workflow. |
 | Deliberately push a `v*` version tag | Checks and packages four platforms, then prepares one draft after all package jobs succeed. Its stable/prerelease status follows the version tag. |
 | Publish the verified draft | Public release assets and the README-download update workflow. |
 

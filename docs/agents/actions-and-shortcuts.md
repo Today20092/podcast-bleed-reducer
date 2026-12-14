@@ -1,7 +1,5 @@
 # Actions and shortcuts
 
-The standalone FL probe uses a separate egui editor and cannot dispatch desktop Iced actions. Its waveform navigation commands are declared once in `plugins/fl-probe/src/session_editor.rs` (`Navigation::control`/`navigate`), shared by buttons, focused keyboard handling and the context menu. The probe source is in this repository under `plugins/fl-probe`, outside the desktop Cargo workspace, so desktop checks do not build it. See [product boundaries](../plugin-products.md) for its role. The Smart Gate VST3 is another separate program: its window is JUCE code in `plugins/juce-gate` and uses neither this registry nor the probe's editor. The probe's source/range canvas gestures, navigator and Follow mode are local viewport editing controls; they do not seek the host, modify source audio or register global desktop shortcuts. Host transport remains in the DAW. Customizable plugin shortcuts are not currently provided.
-
 New user commands must be registered before they can be attached to a button.
 
 1. Add one entry to `commands!` in [shortcuts.rs](../../src/shortcuts.rs), supplying its stable identifier, name, activation context and default bindings. Use `[]` when no default is appropriate. Never rename an existing identifier: it is a saved-preferences key.

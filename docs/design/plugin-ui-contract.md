@@ -1,5 +1,7 @@
 # CleanSlate plugin UI contract
 
+> Paused on 2026-12-14. This page is a record, not a current plan. See [paused plugins](../product-workspaces.md).
+
 Design-only delivery for [ticket 90](../../.scratch/offline-supervised-editor/issues/90-plugin-ui-design-contract.md), 2026-10-26. No plugin implementation, host acceptance or measured presentation improvement is claimed. [Product boundaries](../plugin-products.md) and the accepted migration specification remain authoritative. [Reference ledger](../research/plugin-reference-ledger.md) distinguishes static vendor evidence from runtime unknowns.
 
 ## Direction and review artifacts

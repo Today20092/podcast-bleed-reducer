@@ -1,7 +1,7 @@
 # Persistent plugin Session capture and offline analysis
 
-Status: claimed
-Assignee: Codex
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Type: task
 Blocked by: none
 Related: 67, 78, 79

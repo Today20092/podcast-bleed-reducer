@@ -10,8 +10,8 @@ work ran today: coordinator preflight was below fixed memory requirements.
 See [resumption](../../../docs/research/implement-spec-resumption-2026-10-30.md).
 Status remains claimed; no broader acceptance is newly checked.
 
-Status: claimed
-Assignee: Codex
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Readiness: ready-for-agent
 Type: task
 Blocked by: 96, 102

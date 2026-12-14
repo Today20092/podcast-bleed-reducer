@@ -1,5 +1,7 @@
 # CleanSlate Smart Gate
 
+> Development is paused as of 2026-12-14. The 0.1.0 preview stays available as it is, with no planned updates. See [paused plugins](product-workspaces.md).
+
 CleanSlate Smart Gate is a separate Windows VST3 for one microphone. It listens for speech and turns the channel down when nobody is talking. The desktop app stays the tool for a finished multitrack podcast. This plug-in is the live gate.
 
 Preview version 0.1.0. It does not inherit the desktop app's stable 1.0.0 workflow or saved-project promise.
@@ -14,9 +16,9 @@ This preview loads in a host that supports 64-bit VST3 on Windows, such as FL St
 
 Download `CleanSlate-Smart-Gate-0.1.0-windows-x64-vst3.zip` and its `.sha256` file from the [Smart Gate 0.1.0 release](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/smart-gate-v0.1.0), published on 2026-11-01. Smart Gate has its own `smart-gate-v` releases, separate from the desktop app's `v` releases.
 
-The [Smart Gate VST3 workflow](../.github/workflows/smart-gate-vst3.yml) builds that zip. Maintainers can run it with **build_only** on to get an unpublished test build as an Actions artifact. A `smart-gate-v*` tag prepares a draft release, and publishing the draft is a separate step that needs the owner's authorization. See [release channels](releasing.md#release-channels).
+The [Smart Gate VST3 workflow](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/.github/workflows/smart-gate-vst3.yml) built that zip. It left `main` when development paused.
 
-The zip contains `CleanSlate Smart Gate.vst3`, the speech-detector DLL beside the plug-in binary, the GNU AGPL-3.0, and the Silero and ONNX notices. This preview is released under the AGPL-3.0 because the window is built with JUCE. The desktop app in this repository stays MIT. Source for the plug-in is this repository.
+The zip contains `CleanSlate Smart Gate.vst3`, the speech-detector DLL beside the plug-in binary, the GNU AGPL-3.0, and the Silero and ONNX notices. This preview is released under the AGPL-3.0 because the window is built with JUCE. The desktop app in this repository stays MIT. Source for the plug-in is this repository, at the `smart-gate-v0.1.0` tag.
 
 Copy the `.vst3` bundle to `C:\Program Files\Common Files\VST3`, then rescan plug-ins in the host. Remove the plug-in from the host before replacing the bundle. A host that already has it open keeps the previous file locked.
 
@@ -108,6 +110,6 @@ The desktop app takes the speech score and then learns which person owns each mi
 
 ## Where the code lives
 
-The preview stays in this repository. `plugins/gate-detector` runs the shared model, `plugins/smart-gate` applies the gain, and `plugins/juce-gate` is the VST3 window. Build the Rust library first, then the VST3, and copy `cleanslate_smart_gate.dll` into `CleanSlate Smart Gate.vst3/Contents/x86_64-win/` next to the plug-in binary. The Windows workflow does those steps.
+The source is kept at the tag [`archive/plugins-2026-12-14`](https://github.com/Today20092/podcast-bleed-reducer/tree/archive/plugins-2026-12-14), not on `main`. `plugins/gate-detector` runs the shared model, `plugins/smart-gate` applies the gain, and `plugins/juce-gate` is the VST3 window. Build the Rust library first, then the VST3, and copy `cleanslate_smart_gate.dll` into `CleanSlate Smart Gate.vst3/Contents/x86_64-win/` next to the plug-in binary. The archived Windows workflow does those steps.
 
 Older notes in `plugins/smart-gate/README.md` and [the product split](plugin-products.md) describe earlier CLAP and probe work. They are not the control layout of this VST3.

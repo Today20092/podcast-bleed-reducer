@@ -1,5 +1,7 @@
 # Offline supervised editor implementation sequence
 
+2026-12-14 OWNER DECISION, plugins paused: Smart Gate and Podcast are set aside to be rethought. Tickets 75, 76, 78, 80, 81, 82, 83, 85, 86, 93, 94, 103, 114, 115, 116 and 117 are deferred, and the plugin source left `main`. This supersedes every plugin entry below. [Paused plugins](../../docs/product-workspaces.md) lists the restore tag, branches and how to resume. Active work is the desktop app: 22, 72, 74, 100 and 109.
+
 2026-10-31 Smart Gate draft completion plan (ticket planning, not execution):
 
 1. Existing93: finish the actual detector/worker/audio foundation.

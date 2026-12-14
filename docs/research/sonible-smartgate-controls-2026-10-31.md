@@ -107,9 +107,9 @@ independent detectors and applies one linked gain. It has no peer microphone
 ownership, session training, external sidechain or user detector EQ. The fixed
 anti-alias FIR is not an adjustable detection filter. Zero added audio delay and
 zero reported host latency do not mean zero detection/decision delay.
-[Detector source](../../plugins/gate-detector/src/lib.rs),
-[worker](../../plugins/smart-gate/src/worker.rs),
-[gain policy](../../plugins/smart-gate/src/gain.rs).
+[Detector source](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/gate-detector/src/lib.rs),
+[worker](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/smart-gate/src/worker.rs),
+[gain policy](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/smart-gate/src/gain.rs).
 
 Other engineering constants remain opening score **0.10**, closing score
 **0.01**, **300 ms** last-strong-activity hold, approximately **250 ms** closing

@@ -1,5 +1,7 @@
 # CleanSlate products and plugin workspaces
 
+> Paused on 2026-12-14. This page is a record, not a current plan. See [paused plugins](product-workspaces.md).
+
 The current user guide is [Smart Gate](smart-gate.md). That preview is the JUCE Windows VST3 in `plugins/juce-gate`, version 0.1.0. It stays in this repository because it compiles the shared Silero model. The sections below are the product split accepted on 2026-10-25. Their CLAP, VST2, and separate-worktree notes are earlier targets, not the preview download. The `development` branch they were written against was retired on 2026-11-21; the source locations below are current, and [product workspaces](product-workspaces.md) has the details.
 
 Accepted by the owner on 2026-10-25. This separates the previous combined Session/Live Mic product direction. The [active map](../.scratch/offline-supervised-migration/map.md) remains the authoritative roadmap.

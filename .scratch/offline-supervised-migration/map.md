@@ -1,5 +1,7 @@
 # Plan the offline supervised CleanSlate migration
 
+2026-12-14 OWNER DECISION, plugins paused: Smart Gate and Podcast are set aside to be rethought. Tickets 75, 76, 78, 80, 81, 82, 83, 85, 86, 93, 94, 103, 114, 115, 116 and 117 are deferred, and the plugin source left `main`. This supersedes every plugin entry below. [Paused plugins](../../docs/product-workspaces.md) lists the restore tag, branches and how to resume. Active work is the desktop app: 22, 72, 74, 100 and 109.
+
 2026-10-31 OWNER GUI CORRECTION: the owner rejects GUI117's first visual pass
 as below the FabFilter target. Continue117 in its existing workspace: make the
 native editor resizable, add an internal product title/toolbar, replace stock

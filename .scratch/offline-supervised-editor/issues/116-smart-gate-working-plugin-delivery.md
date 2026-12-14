@@ -1,6 +1,7 @@
 # Verify and deliver the working Smart Gate VST3/CLAP build
 
-Status: open
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Readiness: needs-triage
 Type: task
 Blocked by: 115

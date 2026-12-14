@@ -1,7 +1,7 @@
 # FL Studio grouped plugin delivery prototype
 
-Status: claimed
-Assignee: Codex
+Status: deferred
+Deferred: plugins paused by the owner on 2026-12-14; see [paused plugins](../../../docs/product-workspaces.md)
 Type: prototype
 Blocked by: none
 Related: 67
@@ -35,7 +35,7 @@ Artifacts (both 1,186,304 bytes, same DLL content):
 - `C:/Users/User/Documents/podcast-automix-rust-gui/dist/fl-probe/CleanSlate FL Probe.vst3/Contents/x86_64-win/CleanSlate FL Probe.vst3` (install the whole outer `.vst3` directory)
 - SHA-256 for each: `d83262707e58be573d8a85552f168a3139b3f8291dc2fad2ff2c925949a52fb2`.
 - Build source DLL: `%LOCALAPPDATA%/CleanSlate/BuildCache/debug/cleanslate_fl_probe.dll`; packaged copies above preserve the tested build.
-- Setup and evidence interpretation: [README](../../../plugins/fl-probe/README.md).
+- Setup and evidence interpretation: [README](https://github.com/Today20092/podcast-bleed-reducer/blob/archive/plugins-2026-12-14/plugins/fl-probe/README.md).
 
 Checks: three unit tests pass; strict plugin Clippy and formatting pass. The synthetic CLAP ABI host loads two actual instances, changes group/member parameters through the host API, and passes 288 bit-exact stereo blocks with separate and in-place buffers at 44.1/48 kHz, realtime/offline modes, lengths 1–1024, resets/seeks, stopped transport, negative position and absent transport. The DLL exports `GetPluginFactory`; VST3 processing was not host-tested. Eight finalized CLAP CSVs each contain 36 rows, zero dropped/omitted events and no I/O failure. Their statuses distinguish serial skew, matching blocks, reset epochs and missing timestamps. Framework debug allocation checks are enabled. No recordings are captured or logged.
 
