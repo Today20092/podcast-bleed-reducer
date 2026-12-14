@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
       # Docs-only PRs skip the four-platform build.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           predicate-quantifier: every
