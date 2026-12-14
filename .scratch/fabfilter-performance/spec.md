@@ -9,7 +9,7 @@ Base: `7be3fe319689fe7bb7a5fdb46025f7a2ae9264d0` on the existing isolated GUI re
 
 ## Accepted scope
 
-The owner requested one ticket for each P1–P8 proposal in [the investigation](../../docs/research/fabfilter-performance-investigation-2026-10-21.md), followed by implementation of all tickets using to-tickets and implement-spec. This authorizes the eight scopes, including their explicit measurement-dependent decisions. It does not authorize speculative changes when an optimization's condition is absent, or closing an inconclusive investigation as if its acceptance checks passed.
+The owner requested one ticket for each P1–P8 proposal in [the investigation](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/fabfilter-performance-investigation-2026-10-21.md), followed by implementation of all tickets using to-tickets and implement-spec. This authorizes the eight scopes, including their explicit measurement-dependent decisions. It does not authorize speculative changes when an optimization's condition is absent, or closing an inconclusive investigation as if its acceptance checks passed.
 
 Existing acoustic/source/timebase/editor contracts remain in [the accepted architecture](../offline-supervised-migration/spec.md) and ADR-0006. Preserve source validation, cancellation, native rates, stale-result rejection, manual-edit authority, exact preview/export envelope parity and safe publication. No language/renderer replacement, processing-quality modes, audio algorithm change, dependency upgrade, release promotion or merge to development is included.
 

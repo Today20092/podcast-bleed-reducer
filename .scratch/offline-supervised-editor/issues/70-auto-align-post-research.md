@@ -21,7 +21,7 @@ Use the reverse-engineer-anything skill on the installed Auto-Align Post VST3 an
 
 Claimed on the existing checkout before writing research artifacts. Existing unrelated working-tree changes remain outside this task. No installer execution is required because the installed VST3 is available.
 
-Completed the bounded research in the [report](../../../docs/research/auto-align-post-2.3.4-2026-10-22.md). The installed DLL is version 2.3.4, SHA-256 `1b3c52650e4e307f5c9b61a2d75c9bcee464d8d292f45553504b3774ee621c5f`. Retained PE-resource evidence and an explicit native-failure/entropy ledger live in `.scratch/auto-align-post-research/`.
+Completed the bounded research in the [report](https://github.com/Today20092/cleanslate-private-research/blob/main/docs/research/auto-align-post-2.3.4-2026-10-22.md). The installed DLL is version 2.3.4, SHA-256 `1b3c52650e4e307f5c9b61a2d75c9bcee464d8d292f45553504b3774ee621c5f`. Retained PE-resource evidence and an explicit native-failure/entropy ledger live in `.scratch/auto-align-post-research/`.
 
 Default Ghidra analysis timed out after 330 seconds. A distinct temporary CLI profile with a longer deadline and reduced analyzers failed with Windows resource error 1450. No native function chain or exact proprietary estimator/filter equations were recovered. No engine or client configuration was changed permanently, and no additional software was installed. Sessions/processes were cleaned up.
 
