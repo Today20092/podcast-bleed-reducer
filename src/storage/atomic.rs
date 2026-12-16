@@ -68,8 +68,9 @@ impl AtomicOutput {
             .as_nanos();
         let staging = loop {
             let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // A killed process leaves this folder behind, so its name tells the user what it is.
             let path = parent.join(format!(
-                ".{name}.{}.{nonce}.{sequence}.tmp",
+                ".{name}.unfinished-export-safe-to-delete.{}.{nonce}.{sequence}.tmp",
                 std::process::id()
             ));
             match fs::create_dir(&path) {
@@ -186,6 +187,8 @@ mod tests {
         fs::write(destination.join("accepted.wav"), b"keep").unwrap();
         let output = AtomicOutput::new(&destination).unwrap();
         let staging = output.staging.clone();
+        let staging_name = staging.file_name().unwrap().to_str().unwrap();
+        assert!(staging_name.starts_with(".delivery.unfinished-export-safe-to-delete."));
         fs::write(output.path("new.wav"), b"unfinished").unwrap();
         let error = output
             .sync_with(|_| Err(std::io::ErrorKind::StorageFull.into()))
