@@ -10,7 +10,9 @@ Each track uses 0.8/0.2 ownership hysteresis. Intermediate estimates retain the 
 
 Manual gain edits remain authoritative above regenerated automatic envelopes. Automatic fades use finite quintic S-shaped curves with exact endpoints and zero endpoint slope and curvature. Manual points retain linear interpolation. The live minimum-gap control operates during gain generation and cannot erase explicit human absence. The shared effective-envelope evaluator supplies display, audition and final native-rate rendering.
 
-A source-aware versioned project binds references, manual edits and results to the recording. Analyze is explicit after label changes; gain changes update immediately without retraining. Stale analysis blocks final export. Source validation, cancellation, safe output publication and source preservation remain required.
+A source-aware versioned project binds references, manual edits and results to the recording. Gain changes update immediately without retraining. Stale analysis blocks final export. Source validation, cancellation, safe output publication and source preservation remain required.
+
+Amendment, 2026-12-16 (guided analysis 03): analysis now runs in the background without a request once every speaker has a usable solo example and room tone exists, and again about 600 ms after the examples change. An edit cancels the run it supersedes, and only a result matching the current examples installs. The last completed preview stays audible meanwhile, export stays blocked while the result is stale, running or failed, and a cancelled or failed run waits for another edit. Auto-update can be turned off for the session, and Analyze or Re-analyze remains available. Label-independent evidence is prepared as soon as synchronized sources open.
 
 Nemotron is removed from the application, GUI, dependencies and package. No diarization download, transcript or voice-identity embedding is required. Acoustic analysis runs locally with the included speech detector.
 

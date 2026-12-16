@@ -20,6 +20,8 @@ use std::{
 
 /// Sound edits arrive continuously while a control is dragged.
 pub(crate) const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
+/// Quiet time after the last example edit before analysis runs by itself.
+const AUTO_DEBOUNCE: Duration = Duration::from_millis(600);
 
 pub(crate) type AnalysisTimings = [(&'static str, f64); 6];
 
@@ -99,6 +101,13 @@ pub(crate) struct AnalysisSession {
     checking: Option<ExampleCheck>,
     /// The examples last checked, and what the check said about them unless it failed.
     checked: Option<(Vec<ReferenceLabel>, Option<ReferenceReadiness>)>,
+    /// When to consider running analysis without being asked.
+    auto_at: Option<Instant>,
+    /// These examples were already analyzed, or the user cancelled; wait for an edit.
+    settled: bool,
+    auto_paused: bool,
+    /// An edit or another job is in progress; automatic analysis waits.
+    auto_held: bool,
     pub(crate) preview: Option<AnalysisPreview>,
     pub(crate) result: Option<Arc<EditorAnalysisResult>>,
     pub(crate) effective: Option<Arc<EffectiveEnvelopes>>,
@@ -269,10 +278,55 @@ impl AnalysisSession {
                 self.rejected_examples = report.failed_labels.clone();
             }
             self.checked = Some((std::mem::take(&mut check.labels), report));
+            // Opened or freshly prepared examples have no edit to debounce.
+            self.auto_at.get_or_insert_with(Instant::now);
+        }
+    }
+
+    pub(crate) fn auto_update(&self) -> bool {
+        !self.auto_paused
+    }
+
+    pub(crate) fn set_auto_update(&mut self, on: bool) {
+        self.auto_paused = !on;
+        self.auto_at = on.then(Instant::now);
+    }
+
+    pub(crate) fn hold_auto(&mut self, held: bool) {
+        self.auto_held = held;
+    }
+
+    /// Automatic analysis is scheduled and nothing else keeps the window polling.
+    pub(crate) fn awaits_auto(&self) -> bool {
+        self.auto_at.is_some()
+    }
+
+    fn launch_auto(&mut self, project: &Project) {
+        if self.auto_held
+            || self.checking.is_some()
+            || self.auto_at.is_none_or(|due| Instant::now() < due)
+        {
+            return;
+        }
+        self.auto_at = None;
+        let examples_ready = self.checked.as_ref().is_some_and(|(labels, report)| {
+            labels == project.reference_labels()
+                && report.as_ref().is_some_and(ReferenceReadiness::ready)
+        });
+        if !self.auto_paused
+            && !self.settled
+            && examples_ready
+            && project.pending_source_reviews().is_empty()
+            && project.sources.iter().all(|source| source.available)
+            && EditorAnalysisIdentity::capture(project).is_ok()
+        {
+            self.request_analysis(project);
         }
     }
 
     fn forget_examples(&mut self) {
+        self.settled = false;
+        self.auto_at = None;
         self.audio = None;
         self.checking = None;
         self.checked = None;
@@ -336,9 +390,16 @@ impl AnalysisSession {
         self.requested = false;
         self.generation = self.generation.wrapping_add(1);
         self.due = None;
+        self.settled = false;
+        self.auto_at = Some(Instant::now() + AUTO_DEBOUNCE);
+        // Its examples are out of date; the worker returns with its fixed evidence.
+        if let Some(running) = &self.running {
+            running.cancel();
+        }
     }
 
     pub(crate) fn cancel(&mut self) {
+        self.settled = true;
         self.generation = self.generation.wrapping_add(1);
         self.requested = false;
         self.due = None;
@@ -414,6 +475,7 @@ impl AnalysisSession {
         match self.spawn(project, false) {
             Ok((run, _)) => {
                 self.prepared = Some(self.source_generation);
+                self.settled = true;
                 self.timings = None;
                 self.running = Some(run);
                 self.error = None;
@@ -512,6 +574,13 @@ impl AnalysisSession {
         self.finish_preparation();
         self.finish_check();
         self.check_examples(project);
+        #[cfg(test)]
+        let automatic = self.auto_prepare;
+        #[cfg(not(test))]
+        let automatic = true;
+        if automatic {
+            self.launch_auto(project);
+        }
         let installed = self.finish(Some(&mut *project));
         let launched = self.launch(project);
         installed.or(launched)
@@ -1011,6 +1080,72 @@ mod tests {
         assert!(session.rejected_examples().is_empty());
         session.reset(Some(&project));
         assert!(session.example_report().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn examples_start_and_update_analysis_without_a_request() {
+        let (root, mut project, _audio) = fixture::session();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        let idle = |session: &mut AnalysisSession, project: &mut Project| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut installed = 0;
+            while session.is_preparing()
+                || session.is_checking()
+                || session.awaits_auto()
+                || session.is_busy()
+            {
+                installed += usize::from(
+                    session.poll(Some(&mut *project)) == Some(AnalysisUpdate::Installed),
+                );
+                assert!(Instant::now() < deadline, "{:?}", session.error);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            installed
+        };
+        assert_eq!(idle(&mut session, &mut project), 1);
+        assert!(session.is_current(&project));
+
+        // Rapid edits coalesce into one run, and export stays blocked meanwhile.
+        for start in [6, 7] {
+            project
+                .add_reference_label(
+                    TimeRange::new(
+                        start * TICKS_PER_SECOND / 4,
+                        (start + 1) * TICKS_PER_SECOND / 4,
+                    )
+                    .unwrap(),
+                    vec![],
+                    &[],
+                )
+                .unwrap();
+            session.mark_stale();
+            session.poll(Some(&mut project));
+            assert!(session.running().is_none(), "debounced");
+            assert!(session.current_snapshot(&project, false).is_err());
+            assert!(session.preview.is_some(), "the last preview stays");
+        }
+        assert_eq!(idle(&mut session, &mut project), 1);
+        assert!(session.current_snapshot(&project, false).is_ok());
+
+        // Paused: edits leave the preview stale until resumed.
+        session.set_auto_update(false);
+        let added = project.reference_labels().last().unwrap().id;
+        project.remove_reference_label(added).unwrap();
+        session.mark_stale();
+        assert_eq!(idle(&mut session, &mut project), 0);
+        assert!(session.stale && !session.is_current(&project));
+        session.set_auto_update(true);
+        assert_eq!(idle(&mut session, &mut project), 1);
+
+        // A cancelled run is not restarted until the examples change.
+        project.undo_reference_labels().unwrap();
+        session.mark_stale();
+        session.cancel();
+        assert_eq!(idle(&mut session, &mut project), 0);
+        assert!(session.stale);
         std::fs::remove_dir_all(root).unwrap();
     }
 

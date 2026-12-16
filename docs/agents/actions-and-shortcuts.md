@@ -25,7 +25,7 @@ The `legacy_buttons!` declaration in [app.rs](../../src/app.rs) is the individua
 | `ApplyShortcut`, `CaptureShortcut`, `RestoreAllShortcuts`, `RestoreShortcut`, `UnbindShortcut` | Current Settings/capture operation with an explicit registered-command argument. |
 | `CancelChannels`, `ConfirmChannels`, `CancelExportDialog`, `ExportDestination`, `SubmitExport` | Current import/export dialog navigation and confirmation. |
 | `CloseHelp`, `DismissReferenceMenu`, `KeyboardShortcuts`, `Menu`, `Settings`, `About`, `OpenLink`, `CopyVersion` | Current menu/dialog navigation or its explicit built-in link/diagnostic operation. |
-| `ContextReference`, `RemoveReference`, `PlayExample`, `ShowExample` | A current label identity/range/speaker set is required; preserve stale-item checks. |
+| `ContextReference`, `MarkExample`, `RemoveReference`, `PlayExample`, `ShowExample` | A current label identity/range/speaker set is required; preserve stale-item checks. |
 | `DeleteRegion`, `GainAction`, `InsertGainPoint`, `ProtectSelection` | A current validated track/range/gain selection is required. |
 | `RebindSource`, `Relink`, `SoloTrack` | Explicit current source/track argument and bounds/identity checks. |
 | `RemoveImport`, `RetryImport` | Explicit pending-import identity. |
@@ -34,7 +34,7 @@ The `legacy_buttons!` declaration in [app.rs](../../src/app.rs) is the individua
 | `Audition`, `Stop`, `Previous`, `Original`, `Processed`, `Removed` | Legacy transport/listening routes, including reference-loop differences. |
 | `UndoGain`, `RedoGain`, `DeleteGain`, `UndoReferences`, `RedoReferences` | Existing registered keyboard actions with legacy button routes; preserve distinct editing contexts. |
 
-Non-button editing controls also retain explicit exemptions: `UnlockOnZoom` is a Settings preference; `ImportChannel` and `ImportChannelName` edit the current import choice; `TrackName` and `SoundText` edit text; `GainTool` and `ReplaceGainConstraints` change the editing mode/policy; `SuppliedAlignment` confirms source setup; `ReferenceSpeaker` edits the current labeling popup. `ExportLayout` and `ExportEncoding` select current export values. `Attenuation`, `OpenTime`, `CloseTime`, `MinimumGap` and `MonitorGain` are continuous/precise values with their existing input ownership. Timeline/example/gain canvas gestures carry the current source, range or point identity and retain their existing validation rather than becoming arbitrary global commands.
+Non-button editing controls also retain explicit exemptions: `UnlockOnZoom` is a Settings preference; `AutoUpdate` is a session checkbox for automatic analysis; `ImportChannel` and `ImportChannelName` edit the current import choice; `TrackName` and `SoundText` edit text; `GainTool` and `ReplaceGainConstraints` change the editing mode/policy; `SuppliedAlignment` confirms source setup; `ReferenceSpeaker` edits the current labeling popup. `ExportLayout` and `ExportEncoding` select current export values. `Attenuation`, `OpenTime`, `CloseTime`, `MinimumGap` and `MonitorGain` are continuous/precise values with their existing input ownership. Timeline/example/gain canvas gestures carry the current source, range or point identity and retain their existing validation rather than becoming arbitrary global commands.
 
 Any new non-button actionable control must likewise choose a registered action or add an individually justified editing/navigation exemption here. Parameterized commands must resolve and validate the current item at activation time; never persist a transient item index as a global shortcut.
 
