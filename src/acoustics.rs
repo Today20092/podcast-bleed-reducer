@@ -38,7 +38,7 @@ pub struct AcousticTransfer {
     pub reason: Option<String>,
 }
 #[derive(Debug)]
-struct FixedAcoustics {
+pub(crate) struct FixedAcoustics {
     key: String,
     band: SpeechBandFacts,
     tracks: Vec<TrackId>,
@@ -231,6 +231,46 @@ impl AcousticEvidenceCache {
         }
         Ok(result)
     }
+    /// Label-independent facts, reused when complete for these sources, else read from `audio`.
+    /// Nothing is installed: the caller verifies the payloads after the read first.
+    pub(crate) fn fixed_evidence(
+        &self,
+        project: &Project,
+        audio: &[PreparedAnalysisAudio],
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Arc<FixedAcoustics>, RenderBlocker> {
+        let key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
+        );
+        if let Some(fixed) = &self.fixed
+            && fixed.key == key
+        {
+            return Ok(fixed.clone());
+        }
+        Ok(Arc::new(FixedAcoustics {
+            key,
+            band: SpeechBandFacts::prepare_analysis_tracks(audio, cancelled)?,
+            tracks: project
+                .sources
+                .iter()
+                .map(|source| source.track_id)
+                .collect(),
+            duration: project
+                .sources
+                .iter()
+                .map(|source| source.metadata.grid.duration())
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .min()
+                .unwrap_or(0),
+        }))
+    }
+    pub(crate) fn install_fixed(&mut self, fixed: Arc<FixedAcoustics>) {
+        if self.fixed.as_ref().is_none_or(|old| old.key != fixed.key) {
+            self.stats.fixed_preparations += 1;
+        }
+        self.fixed = Some(fixed);
+    }
     /// Drops evidence that was read from audio which later failed verification.
     pub(crate) fn discard(&mut self) {
         self.fixed = None;
@@ -253,32 +293,7 @@ impl AcousticEvidenceCache {
                 readiness.issues.join("; ")
             )));
         }
-        let key = crate::storage::json_sha256(
-            &serde_json::json!({"recipe":ACOUSTIC_RECIPE,"sources":audio.iter().map(|copy|(&copy.identity,copy.audio_sha256())).collect::<Vec<_>>(),"tracks":project.sources.iter().map(|source|source.track_id).collect::<Vec<_>>() }),
-        );
-        let fixed = if let Some(fixed) = &self.fixed
-            && fixed.key == key
-        {
-            fixed.clone()
-        } else {
-            Arc::new(FixedAcoustics {
-                key,
-                band: SpeechBandFacts::prepare_analysis_tracks(audio, cancelled)?,
-                tracks: project
-                    .sources
-                    .iter()
-                    .map(|source| source.track_id)
-                    .collect(),
-                duration: project
-                    .sources
-                    .iter()
-                    .map(|source| source.metadata.grid.duration())
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .min()
-                    .unwrap_or(0),
-            })
-        };
+        let fixed = self.fixed_evidence(project, audio, cancelled)?;
         let derived_key = crate::storage::json_sha256(
             &serde_json::json!({"fixed":fixed.key,"labels":project.reference_labels(),"speakers":project.sources.iter().map(|source|(source.track_id,source.speaker_id)).collect::<Vec<_>>() }),
         );
@@ -441,11 +456,8 @@ impl AcousticEvidenceCache {
             floors,
             transfers,
         });
-        if self.fixed.as_ref().is_none_or(|old| old.key != fixed.key) {
-            self.stats.fixed_preparations += 1;
-        }
+        self.install_fixed(fixed);
         self.stats.reference_fits += 1;
-        self.fixed = Some(fixed);
         self.derived = Some(result.clone());
         Ok((result, true))
     }

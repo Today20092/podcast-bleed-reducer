@@ -6,7 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+Status: claimed
+Assignee: t3/e9f62d75
 
 ## UX & Behavioral Contract
 
@@ -25,3 +26,5 @@
 - [ ] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
+
+- 2026-12-16: t3/e9f62d75 took over the claim from t3/e2faaae7, whose session is no longer running (no active thread), on the owner's instruction that this ticket is top priority. Ported `884fbf2` from `feat/precompute-fixed-evidence` and that checkout's uncommitted `src/app.rs` edit onto current `main`; the old checkout and branch are unchanged.

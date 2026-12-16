@@ -136,6 +136,23 @@ impl EditorAnalysisWorker {
         self.analyze_with_feedback(project, cache, progress, cancel, &|_| {})
     }
 
+    /// Prepares the label-independent evidence of the current sources, the 16 kHz analysis
+    /// copies, acoustic facts and speech detection, so a later Analyze of the same sources
+    /// starts from them. Needs no examples; a cancelled or failed run installs nothing.
+    pub fn prepare_fixed_evidence(
+        &mut self,
+        project: &Project,
+        cache: &Path,
+        cancel: &AtomicBool,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<(), RenderBlocker> {
+        EditorAnalysisIdentity::capture(project)?;
+        let stamps = validate_sources(project, cancel, feedback)?;
+        let audio = prepare_source_audio(project, &stamps, cache, cancel, feedback)?;
+        self.ownership
+            .prepare_fixed(project, &audio, Some(cancel), feedback)
+    }
+
     /// Reports observed work; recording-time progress is not a wall-clock ETA.
     pub fn analyze_with_feedback(
         &mut self,
@@ -146,58 +163,14 @@ impl EditorAnalysisWorker {
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         self.examples_rejected = false;
-        crate::storage::check_cancelled(Some(cancel))?;
-        feedback("Checking source audio integrity");
         let mut timings = EditorAnalysisTimings::default();
         let stage = std::time::Instant::now();
         let snapshot = EditorAnalysisIdentity::capture(project)?;
-        let stamps = project.source_stamps()?;
-        project
-            .validate_sources_cancellable(Some(cancel))
-            .map_err(|e| RenderBlocker(e.to_string()))?;
+        let stamps = validate_sources(project, cancel, feedback)?;
         timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         progress.store(5, Ordering::Relaxed);
         let stage = std::time::Instant::now();
-        let tracks = project.sources.len();
-        let label = format!("Preparing/checking analysis audio · {tracks} tracks");
-        feedback(&label);
-        // Tracks decode together; their average is the position in the recording.
-        let decoded_seconds = AtomicU64::new(0);
-        let total = project
-            .sources
-            .iter()
-            .map(|source| source.metadata.grid)
-            .map(|grid| grid.frame_count / u64::from(grid.sample_rate.max(1)))
-            .max()
-            .unwrap_or(0);
-        let sources: Vec<_> = project.sources.iter().zip(&stamps).collect();
-        let audio = crate::parallel::try_map(sources, |(source, stamp)| {
-            let mut counted = 0;
-            crate::analysis_audio::prepare_fingerprinted_source_in(
-                &source.audio_source(),
-                (&source.fingerprint, stamp),
-                &cache.join("audio"),
-                crate::ANALYSIS_SAMPLE_RATE,
-                Some(cancel),
-                &mut |rate, frames| {
-                    let seconds = frames / u64::from(rate.max(1));
-                    if seconds > counted {
-                        let added = seconds - counted;
-                        counted = seconds;
-                        let position = (decoded_seconds.fetch_add(added, Ordering::Relaxed)
-                            + added)
-                            / tracks as u64;
-                        feedback(&format!(
-                            "{label} · decoded {:02}:{:02} / {:02}:{:02}",
-                            position / 60,
-                            position % 60,
-                            total / 60,
-                            total % 60
-                        ));
-                    }
-                },
-            )
-        })?;
+        let audio = prepare_source_audio(project, &stamps, cache, cancel, feedback)?;
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");
@@ -316,6 +289,69 @@ impl EditorAnalysisWorker {
         progress.store(95, Ordering::Relaxed);
         Ok(result)
     }
+}
+
+/// Source validation precedes every read of analysis copies keyed by the source fingerprints.
+fn validate_sources(
+    project: &Project,
+    cancel: &AtomicBool,
+    feedback: &(dyn Fn(&str) + Sync),
+) -> Result<Vec<crate::SourceStamp>, RenderBlocker> {
+    crate::storage::check_cancelled(Some(cancel))?;
+    feedback("Checking source audio integrity");
+    let stamps = project.source_stamps()?;
+    project
+        .validate_sources_cancellable(Some(cancel))
+        .map_err(|e| RenderBlocker(e.to_string()))?;
+    Ok(stamps)
+}
+
+fn prepare_source_audio(
+    project: &Project,
+    stamps: &[crate::SourceStamp],
+    cache: &Path,
+    cancel: &AtomicBool,
+    feedback: &(dyn Fn(&str) + Sync),
+) -> Result<Vec<crate::PreparedAnalysisAudio>, RenderBlocker> {
+    let tracks = project.sources.len();
+    let label = format!("Preparing/checking analysis audio · {tracks} tracks");
+    feedback(&label);
+    // Tracks decode together; their average is the position in the recording.
+    let decoded_seconds = AtomicU64::new(0);
+    let total = project
+        .sources
+        .iter()
+        .map(|source| source.metadata.grid)
+        .map(|grid| grid.frame_count / u64::from(grid.sample_rate.max(1)))
+        .max()
+        .unwrap_or(0);
+    let sources: Vec<_> = project.sources.iter().zip(stamps).collect();
+    crate::parallel::try_map(sources, |(source, stamp)| {
+        let mut counted = 0;
+        crate::analysis_audio::prepare_fingerprinted_source_in(
+            &source.audio_source(),
+            (&source.fingerprint, stamp),
+            &cache.join("audio"),
+            crate::ANALYSIS_SAMPLE_RATE,
+            Some(cancel),
+            &mut |rate, frames| {
+                let seconds = frames / u64::from(rate.max(1));
+                if seconds > counted {
+                    let added = seconds - counted;
+                    counted = seconds;
+                    let position = (decoded_seconds.fetch_add(added, Ordering::Relaxed) + added)
+                        / tracks as u64;
+                    feedback(&format!(
+                        "{label} · decoded {:02}:{:02} / {:02}:{:02}",
+                        position / 60,
+                        position % 60,
+                        total / 60,
+                        total % 60
+                    ));
+                }
+            },
+        )
+    })
 }
 
 pub fn project_fade_settings(project: &Project) -> Result<crate::GainFadeSettings, RenderBlocker> {

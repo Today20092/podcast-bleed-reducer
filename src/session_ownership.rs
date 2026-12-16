@@ -28,6 +28,7 @@ const MAX_FEATURES: usize = 3 + 5 * 7;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct OwnershipCacheStats {
     pub fixed_vad_preparations: u64,
+    pub fixed_acoustic_preparations: u64,
     pub model_fits: u64,
     pub probability_passes: u64,
 }
@@ -254,7 +255,80 @@ pub struct SessionOwnershipCache {
 }
 impl SessionOwnershipCache {
     pub fn stats(&self) -> OwnershipCacheStats {
-        self.stats
+        OwnershipCacheStats {
+            fixed_acoustic_preparations: self.acoustics.stats().fixed_preparations,
+            ..self.stats
+        }
+    }
+    /// Reads the label-independent evidence of `audio` ahead of Analyze. Evidence is installed
+    /// only after the payloads verify again, so a cancelled or failed run leaves the cache as it was.
+    pub(crate) fn prepare_fixed(
+        &mut self,
+        project: &Project,
+        audio: &[PreparedAnalysisAudio],
+        cancelled: Option<&AtomicBool>,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<(), RenderBlocker> {
+        crate::storage::check_cancelled(cancelled)?;
+        verify_payloads(audio, cancelled)?;
+        feedback("Measuring acoustic relationships between tracks");
+        let acoustics = self.acoustics.fixed_evidence(project, audio, cancelled)?;
+        let vad = self.fixed_vad(audio, cancelled, feedback)?;
+        verify_payloads(audio, cancelled)?;
+        crate::storage::check_cancelled(cancelled)?;
+        self.acoustics.install_fixed(acoustics);
+        self.install_vad(vad);
+        Ok(())
+    }
+    fn fixed_vad(
+        &self,
+        audio: &[PreparedAnalysisAudio],
+        cancelled: Option<&AtomicBool>,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<Arc<FixedVad>, RenderBlocker> {
+        let key = crate::storage::json_sha256(
+            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
+        );
+        if let Some(vad) = &self.vad
+            && vad.key == key
+        {
+            return Ok(vad.clone());
+        }
+        let count = audio
+            .iter()
+            .map(|a| a.identity.frame_count)
+            .max()
+            .unwrap_or(0)
+            .checked_mul(3)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
+        let facts = crate::vad::prepare_analysis_tracks(
+            audio,
+            count,
+            &AtomicU8::new(0),
+            cancelled,
+            feedback,
+        )?;
+        if facts
+            .probabilities
+            .iter()
+            .flatten()
+            .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
+        {
+            return Err(RenderBlocker(
+                "Fixed VAD contains invalid probability evidence.".into(),
+            ));
+        }
+        Ok(Arc::new(FixedVad {
+            key,
+            probabilities: facts.probabilities,
+        }))
+    }
+    fn install_vad(&mut self, vad: Arc<FixedVad>) {
+        if self.vad.as_ref().is_none_or(|old| old.key != vad.key) {
+            self.stats.fixed_vad_preparations += 1;
+        }
+        self.vad = Some(vad);
     }
     pub fn last_completed(&self) -> Option<&Arc<SessionOwnership>> {
         self.accepted.as_ref()
@@ -321,47 +395,9 @@ impl SessionOwnershipCache {
         {
             return Ok(accepted.clone());
         }
-        let vad_key = crate::storage::json_sha256(
-            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
-        );
-        let vad = if let Some(vad) = &self.vad
-            && vad.key == vad_key
-        {
-            vad.clone()
-        } else {
-            let count = audio
-                .iter()
-                .map(|a| a.identity.frame_count)
-                .max()
-                .unwrap_or(0)
-                .checked_mul(3)
-                .and_then(|count| usize::try_from(count).ok())
-                .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
-            let facts = crate::vad::prepare_analysis_tracks(
-                audio,
-                count,
-                &AtomicU8::new(0),
-                cancelled,
-                feedback,
-            )?;
-            if facts
-                .probabilities
-                .iter()
-                .flatten()
-                .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
-            {
-                return Err(RenderBlocker(
-                    "Fixed VAD contains invalid probability evidence.".into(),
-                ));
-            }
-            let vad = Arc::new(FixedVad {
-                key: vad_key.clone(),
-                probabilities: facts.probabilities,
-            });
-            self.vad = Some(vad.clone());
-            self.stats.fixed_vad_preparations += 1;
-            vad
-        };
+        let vad = self.fixed_vad(audio, cancelled, feedback)?;
+        self.install_vad(vad.clone());
+        let vad_key = vad.key.clone();
         feedback("Learning speaker activity from your examples");
         let (truth, anchors) = truth_frames(project)?;
         let selected: Vec<_> = project

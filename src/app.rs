@@ -6772,6 +6772,10 @@ impl CleanSlateApp {
             export: self.analysis.can_render(project),
             original_playback: crate::original_envelopes(project).is_ok(),
         };
+        // A source load may replace these sources; preparation resumes once it settles.
+        if self.imports.loading().is_none() {
+            self.analysis.prepare(project);
+        }
     }
 
     fn submit_export(&mut self) {
@@ -7815,6 +7819,8 @@ impl CleanSlateApp {
     }
     fn refuse_busy_close(&mut self) -> bool {
         self.collect_saves(true);
+        // Nobody waits for background preparation; Analyze can redo it after reopening.
+        self.analysis.stop_preparation();
         let busy = self.close_workers_busy();
         if busy {
             self.update_status("The application is still working. Wait for analysis, export, import and update work to finish, or use their Cancel controls and wait for completion before closing/restarting.".into());
@@ -9543,7 +9549,8 @@ impl CleanSlateApp {
     fn poll_interval(&self) -> Duration {
         if self.analysis.awaits_debounce() {
             crate::analysis_session::EDIT_DEBOUNCE
-        } else if self.analysis.is_busy() || self.imports.is_busy() {
+        } else if self.analysis.is_busy() || self.analysis.is_preparing() || self.imports.is_busy()
+        {
             Duration::from_millis(50)
         } else {
             Duration::from_millis(100)
@@ -9581,6 +9588,7 @@ impl CleanSlateApp {
         let processing = if self.export.is_busy()
             || self.imports.is_busy()
             || self.analysis.is_busy()
+            || self.analysis.is_preparing()
             || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
             || self.preference_saves.is_busy()
@@ -11636,6 +11644,13 @@ impl CleanSlateApp {
             inspector_header = inspector_header.push(
                 text(self.next_action())
                     .size(14)
+                    .color(self.appearance.colors().muted),
+            );
+        }
+        if let Some(stage) = self.analysis.preparation_stage() {
+            inspector_header = inspector_header.push(
+                text(format!("Getting ready to analyze: {stage}"))
+                    .size(13)
                     .color(self.appearance.colors().muted),
             );
         }
