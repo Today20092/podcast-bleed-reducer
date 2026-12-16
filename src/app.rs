@@ -4705,12 +4705,19 @@ mod tests {
         let _ = app.update(Message::InvokeAction(Command::SavePreset));
         app.collect_saves(true);
         assert_eq!(stored_sound("Room"), Some(start.into()));
-        let _ = app.update(Message::Attenuation(-30.0));
+        // The dialog is modal, so the sound changes here through Apply preset.
+        let _ = app.update(Message::PresetSelected("Strong".into()));
+        let _ = app.update(Message::InvokeAction(Command::ApplyPreset));
         let changed = crate::SoundSettings::from(app.preview_parameters);
+        assert_ne!(Some(changed), Some(start.into()));
         // A duplicate name, an update, a rename onto another name and a delete each ask first;
         // cancelling leaves the stored collection unchanged.
         let _ = app.update(Message::PresetName("ROOM".into()));
-        for command in [Command::SavePreset, Command::UpdatePreset, Command::DeletePreset] {
+        for command in [
+            Command::SavePreset,
+            Command::UpdatePreset,
+            Command::DeletePreset,
+        ] {
             let _ = app.update(Message::PresetSelected("Room".into()));
             let _ = app.update(Message::InvokeAction(command));
             assert!(app.dialog_open, "{command:?} asks first");
@@ -4730,7 +4737,8 @@ mod tests {
         assert!(!app.dialog_open);
         assert_eq!(stored_sound("Studio"), Some(changed));
         assert_eq!(stored_sound("Room"), None);
-        let _ = app.update(Message::Attenuation(-6.0));
+        let _ = app.update(Message::PresetSelected("Gentle".into()));
+        let _ = app.update(Message::InvokeAction(Command::ApplyPreset));
         let _ = app.update(Message::PresetName("Other".into()));
         let _ = app.update(Message::InvokeAction(Command::SavePreset));
         app.collect_saves(true);
@@ -4760,13 +4768,23 @@ mod tests {
         ))));
         app.collect_saves(true);
         assert_eq!(stored_sound("Studio"), None);
-        assert_eq!(stored_sound("Other").map(|s| s.attenuation_db), Some(-6.0));
+        assert_eq!(stored_sound("Other").map(|s| s.attenuation_db), Some(-12.0));
         assert_eq!(app.project.as_ref().unwrap().parameters(), applied);
         let _ = app.update(Message::InvokeAction(Command::ClosePresets));
         let _ = app.update(Message::InvokeAction(Command::UndoSound));
         assert_eq!(app.project.as_ref().unwrap().parameters(), before);
         let _ = app.update(Message::InvokeAction(Command::RedoSound));
         assert_eq!(app.project.as_ref().unwrap().parameters(), applied);
+        // Keyboard selection: Up/Down move through the list (Default, Gentle, Strong, …).
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        let _ = app.update(Message::InvokeAction(Command::SoundPresets));
+        for key in [Named::ArrowDown, Named::ArrowDown, Named::ArrowUp] {
+            let _ = app.update(Message::KeyPressed(Key::Named(key), Modifiers::default()));
+        }
+        let _ = app.update(Message::InvokeAction(Command::ApplyPreset));
+        let gentle = app.project.as_ref().unwrap().parameters();
+        assert_eq!(gentle.attenuation_db, -12.0);
+        assert_eq!(gentle.mute, applied.mute);
         drop(app);
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -6882,7 +6900,15 @@ impl CleanSlateApp {
             Ok(()) => {
                 self.messages = project
                     .save_destination()
-                    .map(|path| format!("Project saved to {}", path.display()))
+                    .map(|path| {
+                        // Canonical Windows paths carry a `\\?\` prefix; show plain drive paths.
+                        let path = path.to_string_lossy();
+                        let shown = path
+                            .strip_prefix(r"\\?\")
+                            .filter(|p| p.as_bytes().get(1) == Some(&b':'))
+                            .unwrap_or(&path);
+                        format!("Project saved to {shown}")
+                    })
                     .into_iter()
                     .collect();
                 if let Some(warning) = project.save_warning() {
@@ -8063,6 +8089,14 @@ impl CleanSlateApp {
                     }
                     keyboard::Key::Named(keyboard::key::Named::Tab) => {
                         return crate::gui_controls::focus_next(modifiers.shift());
+                    }
+                    keyboard::Key::Named(
+                        named @ (keyboard::key::Named::ArrowUp | keyboard::key::Named::ArrowDown),
+                    ) => {
+                        if let Some(dialog) = &mut self.preset_dialog {
+                            dialog.step(*named == keyboard::key::Named::ArrowDown);
+                        }
+                        return Task::none();
                     }
                     _ => return Task::none(),
                 }

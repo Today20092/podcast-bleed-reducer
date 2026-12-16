@@ -285,10 +285,12 @@ impl Presets {
     pub(crate) fn is_custom(&self, value: &str) -> bool {
         self.custom.iter().any(|p| p.name == value)
     }
-    pub(crate) fn contains_name(&self, value: &str) -> bool {
-        self.names()
+    /// Whether a custom preset already uses this name. Factory names are not replaceable:
+    /// `store` and `rename` reject them without asking.
+    pub(crate) fn contains_custom_name(&self, value: &str) -> bool {
+        self.custom
             .iter()
-            .any(|n| n.to_lowercase() == value.trim().to_lowercase())
+            .any(|p| p.name.to_lowercase() == value.trim().to_lowercase())
     }
     pub(crate) fn store(
         &mut self,
