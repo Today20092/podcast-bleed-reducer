@@ -161,6 +161,11 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
         playLabel.textContent = 'Loading';
         try {
           ctx = new AudioContext();
+          // Resume inside the tap: Safari only unlocks audio during a user gesture.
+          void ctx.resume();
+          // iOS mutes Web Audio on the silent switch unless the session says this is playback (Safari 17+).
+          const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+          if (session) session.type = 'playback';
           buffers = await Promise.all(
             MODES.map(async (m) => {
               const response = await fetch(`${play.dataset.clip}${m}.m4a`);
