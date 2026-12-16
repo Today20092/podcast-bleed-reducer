@@ -7,7 +7,7 @@ use crate::{
     timebase::{Rounding, SourceTimebase, TimePosition, TimeRange},
 };
 use crossbeam_queue::ArrayQueue;
-use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -270,7 +270,7 @@ fn preparation_output_rate() -> Result<u32, RenderBlocker> {
             .ok_or_else(|| RenderBlocker("audio output unavailable: no default device".into()))?;
         device
             .default_output_config()
-            .map(|config| config.sample_rate().0)
+            .map(|config| config.sample_rate())
             .map_err(|error| {
                 RenderBlocker(format!("audio output configuration unavailable: {error}"))
             })
@@ -694,7 +694,7 @@ struct AuditionSource {
     persistent: bool,
     command_generation: usize,
     loop_start: Option<usize>,
-    sample_rate: u32,
+    sample_rate: rodio::SampleRate,
     block: Option<PlaybackBlock>,
     controls: Arc<Controls>,
     end: usize,
@@ -820,7 +820,7 @@ impl AuditionSource {
             persistent: false,
             command_generation: 0,
             loop_start: controls.loop_start(),
-            sample_rate,
+            sample_rate: rodio::SampleRate::new(sample_rate).expect("validated playback grid"),
             block: None,
             end,
             position: controls.position.load(Ordering::Relaxed),
@@ -939,7 +939,7 @@ impl AuditionSource {
             if self.mode != AuditionMode::Original
                 && let Some(envelope) = self.envelopes.get(track)
                 && let Err(error) = envelope.apply(
-                    self.sample_rate,
+                    self.sample_rate.get(),
                     self.position as u64,
                     &mut gains[..count],
                     &mut self.cursors[track],
@@ -1028,22 +1028,22 @@ impl Source for AuditionSource {
             Some(self.end.saturating_sub(self.position))
         }
     }
-    fn channels(&self) -> u16 {
-        1
+    fn channels(&self) -> rodio::ChannelCount {
+        rodio::ChannelCount::MIN
     }
-    fn sample_rate(&self) -> u32 {
+    fn sample_rate(&self) -> rodio::SampleRate {
         self.sample_rate
     }
     fn total_duration(&self) -> Option<Duration> {
         Some(Duration::from_secs_f64(
-            self.current_span_len()? as f64 / self.sample_rate as f64,
+            self.current_span_len()? as f64 / f64::from(self.sample_rate.get()),
         ))
     }
 }
 
 #[derive(PartialEq, Eq)]
 struct OutputConfiguration {
-    name: String,
+    device: rodio::cpal::DeviceId,
     rate: u32,
     channels: u16,
     format: rodio::cpal::SampleFormat,
@@ -1058,17 +1058,17 @@ fn output_configuration() -> Result<OutputConfiguration, RenderBlocker> {
         RenderBlocker(format!("audio output configuration unavailable: {error}"))
     })?;
     Ok(OutputConfiguration {
-        name: device
-            .name()
+        device: device
+            .id()
             .map_err(|error| RenderBlocker(format!("audio output unavailable: {error}")))?,
-        rate: config.sample_rate().0,
+        rate: config.sample_rate(),
         channels: config.channels(),
         format: config.sample_format(),
     })
 }
 
 pub(crate) struct AuditionOutput {
-    stream: OutputStream,
+    stream: MixerDeviceSink,
     configuration: OutputConfiguration,
     failed: Arc<AtomicBool>,
 }
@@ -1078,7 +1078,7 @@ pub(crate) struct LiveAudition {
     grid: SourceTimebase,
     output: Rc<AuditionOutput>,
     prepared: PreparedAudio,
-    player: Sink,
+    player: Player,
     controls: Arc<Controls>,
     _worker: PlaybackWorker,
 }
@@ -1113,15 +1113,17 @@ impl LiveAudition {
             count_playback_work(1);
             let failed = Arc::new(AtomicBool::new(false));
             let error_flag = Arc::clone(&failed);
-            let mut stream = OutputStreamBuilder::from_default_device()
+            let rate = rodio::SampleRate::new(prepared.sample_rate)
+                .ok_or_else(|| RenderBlocker("prepared audio has no sample rate".into()))?;
+            let mut stream = DeviceSinkBuilder::from_default_device()
                 .map(|builder| {
                     builder
-                        .with_sample_rate(prepared.sample_rate)
+                        .with_sample_rate(rate)
                         .with_error_callback(move |_| {
                             error_flag.store(true, Ordering::Release);
                         })
                 })
-                .and_then(OutputStreamBuilder::open_stream)
+                .and_then(DeviceSinkBuilder::open_stream)
                 .map_err(|error| {
                     RenderBlocker(format!(
                         "audio output unavailable; check device and press Play to retry: {error}"
@@ -1135,7 +1137,7 @@ impl LiveAudition {
             }));
         }
         let output = Rc::clone(output.as_ref().expect("available output"));
-        let player = Sink::connect_new(output.stream.mixer());
+        let player = Player::connect_new(output.stream.mixer());
         let end = end.min(prepared.frame_count());
         let controls = Arc::new(Controls::new(mode, monitor, start.min(end), envelopes)?);
         controls.set_solo(solo);
@@ -1340,7 +1342,7 @@ mod tests {
     fn native_restart_reclaims_envelopes_outside_sample_production() {
         use rodio::cpal::traits::{DeviceTrait, HostTrait};
         let device = rodio::cpal::default_host().default_output_device().unwrap();
-        let rate = device.default_output_config().unwrap().sample_rate().0;
+        let rate = device.default_output_config().unwrap().sample_rate();
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/import/mono96000.wav");
         let prepared =
@@ -1408,7 +1410,7 @@ mod tests {
         let inside = FREED_IN_SAMPLE.load(Ordering::Relaxed);
         println!(
             "NATIVE_RESTART device={:?} rate={rate} freed=true freed_in_sample={inside}",
-            device.name()
+            device.id()
         );
         assert!(
             !inside,
@@ -1429,8 +1431,8 @@ mod tests {
             .collect::<Vec<_>>();
         use rodio::cpal::traits::{DeviceTrait, HostTrait};
         let device = rodio::cpal::default_host().default_output_device().unwrap();
-        let rate = device.default_output_config().unwrap().sample_rate().0;
-        println!("DEVICE {:?} rate={rate}", device.name());
+        let rate = device.default_output_config().unwrap().sample_rate();
+        println!("DEVICE {:?} rate={rate}", device.id());
         let timer = std::time::Instant::now();
         let prepared =
             PreparedAudio::prepare_sources_for_rate(&inputs, None, rate, &AtomicBool::new(false))
