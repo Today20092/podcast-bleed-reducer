@@ -44,6 +44,13 @@ impl SourceStamp {
         Self::read(&self.path).is_ok_and(|now| now == *self)
     }
 
+    /// The stamp of this file renamed to `path`, if its size and modification time held.
+    pub(crate) fn moved(&self, path: &Path) -> Option<Self> {
+        Self::read(path)
+            .ok()
+            .filter(|moved| (moved.bytes, moved.modified_nanos) == (self.bytes, self.modified_nanos))
+    }
+
     pub(crate) fn read_source(source: &crate::AudioSource) -> Result<Self, RenderBlocker> {
         let mut stamp = Self::read(&source.path)?;
         stamp.channel = source.channel;

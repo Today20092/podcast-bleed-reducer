@@ -983,11 +983,20 @@ mod tests {
                 .starts_with(working.join("renders"))
         );
         assert_eq!(std::fs::read(&blocked).unwrap(), b"retain existing file");
+        let rendered = app.project.as_ref().unwrap().render_record().unwrap().report.clone();
         app.export_current();
         let delivery = super::available_export_path(&destination);
         app.export.dialog.as_mut().unwrap().destination = Some(delivery.clone());
         app.submit_export();
+        assert!(
+            app.export.is_saving() && !app.export.is_rendering(),
+            "a render that still matches is delivered without rendering again"
+        );
         finish(&mut app);
+        assert_eq!(
+            app.project.as_ref().unwrap().render_record().unwrap().report,
+            rendered
+        );
         assert!(
             app.messages[0].starts_with("WAV files saved"),
             "{:?}",
@@ -6583,7 +6592,12 @@ impl CleanSlateApp {
             return;
         }
         self.export.dialog = None;
-        self.prepare_render(Some((destination, settings)));
+        // The render state already says whether the accepted render still matches the project.
+        if self.export_ready() {
+            self.deliver((destination, settings));
+        } else {
+            self.prepare_render(Some((destination, settings)));
+        }
     }
 
     fn prepare_render(&mut self, then: Option<Delivery>) {

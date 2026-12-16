@@ -13,6 +13,8 @@ pub(crate) use hash::{
     fingerprint_cancellable, fingerprint_progress, json_sha256, json_stream_sha256, sha256_digest,
     sha256_hex,
 };
+#[cfg(test)]
+pub(crate) use hash::HASHED;
 pub(crate) use paths::{is_local_project, new_project, root, working_directory};
 pub(crate) use reader::{SourceReader, context};
 pub use source_stamp::SourceStamp;

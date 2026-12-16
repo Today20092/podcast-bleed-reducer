@@ -78,11 +78,18 @@ pub struct PreparedSupervisedRender {
     record: RenderRecord,
     /// The private report and audio, stamped once all were complete.
     files: Vec<SourceStamp>,
+    /// The sources, stamped before they were hashed.
+    sources: Vec<SourceStamp>,
 }
 pub struct PublishedSupervisedRender {
     record: RenderRecord,
+    verified: Vec<SourceStamp>,
 }
 impl PublishedSupervisedRender {
+    /// Sources and rendered audio this render hashed, as stamped before or after hashing.
+    pub(crate) fn verified(&self) -> &[SourceStamp] {
+        &self.verified
+    }
     pub fn report_path(&self) -> &Path {
         &self.record.report
     }
@@ -118,6 +125,7 @@ pub fn prepare_render(
     if SupervisedRenderSnapshot::capture(project, analysis, effective)? != *snapshot {
         return Err(RenderBlocker("Final render snapshot changed.".into()));
     }
+    let sources = project.source_stamps()?;
     project.validate_sources_cancellable(cancelled)?;
     if destination.exists() && fs::read_dir(destination)?.next().is_some() {
         return Err(RenderBlocker("output directory is not empty".into()));
@@ -211,6 +219,7 @@ pub fn prepare_render(
     Ok(PreparedSupervisedRender {
         output,
         files: stamps,
+        sources,
         record: RenderRecord {
             snapshot: snapshot.clone(),
             report: destination.join("report.json"),
@@ -248,8 +257,15 @@ impl PreparedSupervisedRender {
         }
         crate::storage::check_cancelled(cancelled)?;
         self.output.commit()?;
+        let directory = self.record.report.parent().unwrap_or(Path::new("."));
+        let rendered = self.files.iter().zip(&self.record.files);
+        let verified = rendered
+            .filter_map(|(stamp, file)| stamp.moved(&directory.join(&file.name)))
+            .chain(self.sources)
+            .collect();
         Ok(PublishedSupervisedRender {
             record: self.record,
+            verified,
         })
     }
 }

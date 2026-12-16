@@ -26,6 +26,11 @@ pub(crate) fn json_stream_sha256(value: &impl serde::Serialize) -> io::Result<St
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// Every file hashed so far, for tests that count reads.
+#[cfg(test)]
+pub(crate) static HASHED: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
 pub(crate) fn fingerprint_cancellable(
     path: &Path,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
@@ -38,6 +43,11 @@ pub(crate) fn fingerprint_progress(
     cancelled: Option<&std::sync::atomic::AtomicBool>,
     mut progress: impl FnMut(u64, u64),
 ) -> io::Result<String> {
+    #[cfg(test)]
+    HASHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.into());
     let mut hash = Sha256::new();
     let mut file = SourceReader::open(path)?;
     let total = file.len();

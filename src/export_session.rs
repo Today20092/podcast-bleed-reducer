@@ -5,7 +5,7 @@
 //! current.
 use crate::{
     ExportSettings, Project, PublishedSupervisedRender, RenderBlocker, RenderGeneration,
-    RenderState, SupervisedRenderSnapshot, analysis_session::CurrentAnalysis,
+    RenderState, SourceStamp, SupervisedRenderSnapshot, analysis_session::CurrentAnalysis,
 };
 use std::{
     path::PathBuf,
@@ -64,6 +64,8 @@ pub(crate) struct ExportSession {
     generation: Arc<RenderGeneration>,
     rendering: Option<Rendering>,
     saving: Option<Saving>,
+    /// Files the accepted render hashed, so the delivery it hands over need not hash them again.
+    verified: Vec<SourceStamp>,
 }
 
 impl ExportSession {
@@ -93,6 +95,7 @@ impl ExportSession {
 
     /// Ask both workers to stop. They still report, so the window learns the outcome.
     pub(crate) fn cancel(&mut self) {
+        self.verified.clear();
         if let Some(rendering) = &mut self.rendering {
             rendering.then = None;
             rendering.cancelled.store(true, Ordering::Relaxed);
@@ -114,6 +117,7 @@ impl ExportSession {
             effective,
             snapshot,
         } = current;
+        self.verified.clear();
         let project = project.clone();
         let gate = self.generation.clone();
         let generation = gate.current();
@@ -172,17 +176,19 @@ impl ExportSession {
         let project = project.clone();
         let gate = self.generation.clone();
         let generation = gate.current();
+        let verified = std::mem::take(&mut self.verified);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancelled.clone();
         let (sender, result) = mpsc::channel();
         crate::worker_lifetime::spawn("cleanslate-export", move || {
             let completed = (|| {
                 project.flush_recovery()?;
-                crate::prepare_export_in_order(
+                crate::delivery::prepare_verified_export(
                     &project,
                     &destination,
                     settings,
                     &source_order,
+                    &verified,
                     Some(&worker_cancel),
                 )?
                 .publish(&project, &gate, generation, Some(&worker_cancel))?;
@@ -226,14 +232,20 @@ impl ExportSession {
                     "Settings changed during WAV preparation. Previous output is still available."
                         .into()
                 }
-                Some(project) => match artifact.accept(project) {
-                    Err(error) => format!("WAV preparation failed validation: {error}"),
-                    Ok(()) => {
-                        self.check_prepared(project);
-                        deliver = rendering.then.take();
-                        "WAV files prepared · ready to save".into()
+                Some(project) => {
+                    let verified = artifact.verified().to_vec();
+                    match artifact.accept(project) {
+                        Err(error) => format!("WAV preparation failed validation: {error}"),
+                        Ok(()) => {
+                            self.check_prepared(project);
+                            deliver = rendering.then.take();
+                            if deliver.is_some() {
+                                self.verified = verified;
+                            }
+                            "WAV files prepared · ready to save".into()
+                        }
                     }
-                },
+                }
             },
         };
         Some(ExportUpdate { message, deliver })
@@ -327,9 +339,16 @@ mod tests {
         }
     }
 
+    fn hashes(path: &std::path::Path) -> usize {
+        let hashed = crate::storage::HASHED.lock().unwrap();
+        hashed.iter().filter(|hashed| *hashed == path).count()
+    }
+
     #[test]
     fn a_render_hands_over_its_delivery_and_saves_the_files() {
         let (root, mut project, analysis) = analyzed();
+        let sources: Vec<_> = project.source_paths();
+        let before: Vec<_> = sources.iter().map(|path| hashes(path)).collect();
         let mut session = ExportSession::default();
         assert!(!session.is_ready(&project));
         let destination = root.join("delivery");
@@ -356,6 +375,17 @@ mod tests {
             update.message
         );
         assert!(destination.is_dir() && !session.is_busy());
+
+        // The render hashed every source and rendered file; its delivery hashes none again.
+        for (path, before) in sources.iter().zip(before) {
+            assert_eq!(hashes(path), before + 1, "{}", path.display());
+        }
+        let record = project.render_record().unwrap();
+        let rendered = record.report.parent().unwrap();
+        for file in &record.files {
+            // The render hashed it at its staging path, so the published path shows delivery's.
+            assert_eq!(hashes(&rendered.join(&file.name)), 0, "{}", file.name);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -109,7 +109,7 @@ pub fn prepare_export(
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedExport, RenderBlocker> {
     project.validate_sources_cancellable(cancelled)?;
-    let plan = delivery_plan(project, cancelled, ExportLayout::SeparateMono)?;
+    let plan = delivery_plan(project, &[], cancelled, ExportLayout::SeparateMono)?;
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
     let names = try_map(&plan.files, |file| {
@@ -243,6 +243,19 @@ pub fn prepare_export_in_order(
     source_order: &[usize],
     cancelled: Option<&AtomicBool>,
 ) -> Result<PreparedExport, RenderBlocker> {
+    prepare_verified_export(project, destination, settings, source_order, &[], cancelled)
+}
+
+/// Like [`prepare_export_in_order`], but a source or rendered file whose stamp is in `verified`
+/// is not hashed or decoded again: the render that hashed it moments ago proved it.
+pub(crate) fn prepare_verified_export(
+    project: &Project,
+    destination: &Path,
+    settings: ExportSettings,
+    source_order: &[usize],
+    verified: &[SourceStamp],
+    cancelled: Option<&AtomicBool>,
+) -> Result<PreparedExport, RenderBlocker> {
     if source_order.len() != project.sources.len()
         || source_order
             .iter()
@@ -253,9 +266,16 @@ pub fn prepare_export_in_order(
             "Export order must include every accepted track exactly once.".into(),
         ));
     }
-    project.validate_sources_cancellable(cancelled)?;
+    if !project
+        .source_stamps()?
+        .iter()
+        .all(|stamp| verified.contains(stamp))
+        || project.validate_interactive_sources().is_err()
+    {
+        project.validate_sources_cancellable(cancelled)?;
+    }
     settings.validate_layout(project)?;
-    let plan = delivery_plan(project, cancelled, settings.layout)?;
+    let plan = delivery_plan(project, verified, cancelled, settings.layout)?;
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
     let ordered = source_order
@@ -343,11 +363,12 @@ pub fn export(
 }
 pub fn validate_export(project: &Project) -> Result<(), RenderBlocker> {
     project.validate_sources()?;
-    delivery_plan(project, None, ExportLayout::SeparateMono).map(|_| ())
+    delivery_plan(project, &[], None, ExportLayout::SeparateMono).map(|_| ())
 }
 
 fn delivery_plan(
     project: &Project,
+    verified: &[SourceStamp],
     cancelled: Option<&AtomicBool>,
     layout: ExportLayout,
 ) -> Result<DeliveryPlan, RenderBlocker> {
@@ -379,7 +400,10 @@ fn delivery_plan(
         for file in &record.files {
             inputs.push(SourceStamp::read(&directory.join(&file.name))?);
         }
-        try_map(&record.files, |file| {
+        try_map(record.files.iter().zip(&inputs[1..]), |(file, stamp)| {
+            if verified.contains(stamp) {
+                return Ok(());
+            }
             let path = directory.join(&file.name);
             if crate::storage::fingerprint_cancellable(&path, cancelled)? != file.sha256
                 || crate::SourceMetadata::read_cancellable(&path, cancelled)? != file.metadata
@@ -441,7 +465,12 @@ fn delivery_plan(
             Ok(identity.parent().unwrap_or(Path::new(".")).join(rendered))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    validate_cancellable(&rendered, cancelled)?;
+    if inputs[1..].iter().all(|stamp| verified.contains(stamp)) {
+        let metadata: Vec<_> = record.files.iter().map(|file| file.metadata).collect();
+        crate::audio_io::validate_source_metadata(&metadata)?;
+    } else {
+        validate_cancellable(&rendered, cancelled)?;
+    }
     let files = names
         .into_iter()
         .zip(rendered)
