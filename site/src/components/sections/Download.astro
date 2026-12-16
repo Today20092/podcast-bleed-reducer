@@ -55,8 +55,9 @@ const version = release?.tag.replace(/^v/, '') ?? '';
 
     <div class="notes">
       <p>
-        On a Mac, open the Apple menu and choose About This Mac: it shows either an Apple chip or an Intel processor. If
-        Linux cannot mount the AppImage, run it with <code>--appimage-extract-and-run</code>.
+        Mac packages need Apple silicon; v1.0.0 is the last release for Intel Macs. Windows and Linux packages after
+        v1.0.0 need an x86-64-v3 processor (AVX2, about 2015 or newer). If Linux cannot mount the AppImage, run it with
+        <code>--appimage-extract-and-run</code>.
       </p>
       <p>
         Windows packages are unsigned. Mac packages are ad-hoc signed and not notarized, so your system may ask you to

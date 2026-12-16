@@ -101,7 +101,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
   }
 
   // Point the main button straight at the Windows package. Macs and Linux stay on the list:
-  // browsers cannot reliably report Apple silicon vs Intel, or ARM vs x86-64 Linux
+  // browsers report Apple silicon Macs as Intel, and cannot tell ARM from x86-64 Linux
   // (Chromium's reduced user agent always says "Linux x86_64").
   const button = document.querySelector<HTMLAnchorElement>('[data-hero-download]')!;
   const downloads = JSON.parse(button.dataset.downloads ?? '{}') as Record<string, { url: string; platform: string }>;

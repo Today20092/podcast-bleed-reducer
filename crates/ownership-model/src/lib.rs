@@ -75,7 +75,7 @@ impl OwnershipModel {
     /// Require 1–64 dimensions, at most 8192 rows, at least three rows per class and a varying
     /// feature. Every value must be finite with magnitude at most `1e6`. Invalid shapes,
     /// settings, cancellation or a failed numerical fit return an error.
-    /// See the [editor feature recipe](https://github.com/Today20092/podcast-bleed-reducer/blob/development/docs/supervised-ownership-models.md#feature-recipe-and-operation-order)
+    /// See the [editor feature recipe](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/supervised-ownership-models.md#feature-recipe-and-operation-order)
     /// for the application's ordering and unit transforms; this trainer is recipe-agnostic.
     pub fn train(
         feature_names: Vec<String>,
