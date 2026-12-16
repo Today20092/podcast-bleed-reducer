@@ -1,0 +1,47 @@
+---
+import { Image } from 'astro:assets';
+import editor from '@/assets/editor-overview.png';
+import { docs } from '@/data/site';
+---
+
+<section class="band" id="editor" aria-labelledby="editor-title">
+  <div class="wrap">
+    <h2 class="band-title" id="editor-title">Hear it, then fix what it missed</h2>
+    <p class="band-lede">
+      Every microphone gets its own lane. Shading marks where the volume goes down, and the curve shows by how much. If
+      CleanSlate gets a moment wrong, add an example and analyze again, protect a range of speech, or draw the gain
+      yourself. Your manual edits stay in place when you analyze again.
+    </p>
+  </div>
+  <figure class="wrap shot">
+    <Image
+      src={editor}
+      widths={[800, 1400, 2000]}
+      sizes="(min-width: 76rem) 76rem, 100vw"
+      alt="The CleanSlate editor with three microphone lanes. Waveforms show speech; red shading and a gain curve mark where each microphone is turned down. A side panel holds speaker examples and dials for attenuation and fades, and the bottom bar switches between Original, Processed and Removed."
+      loading="lazy"
+    />
+    <figcaption>
+      The editor after Analyze, captured during alpha.7. Version 1.0.0 has a newer menu and icon controls. Percentages
+      estimate speaker activity, not volume. <a href={docs('docs/editor-workflow.md')}>Read the usage guide</a>.
+    </figcaption>
+  </figure>
+</section>
+
+<style>
+  .shot {
+    margin-top: clamp(2rem, 4vw, 3rem);
+  }
+  .shot :global(img) {
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    box-shadow: var(--shadow);
+  }
+  figcaption {
+    margin-top: 0.9rem;
+    max-width: 75ch;
+    font-size: 0.9rem;
+    color: var(--muted-foreground);
+  }
+</style>
