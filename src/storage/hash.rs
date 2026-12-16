@@ -30,9 +30,20 @@ pub(crate) fn json_sha256(value: &serde_json::Value) -> String {
 
 /// The digest of `value` as compact JSON, without holding the text in memory.
 pub(crate) fn json_stream_sha256(value: &impl serde::Serialize) -> io::Result<String> {
-    let mut hash = Sha256::new();
+    // sha2 0.11 hashers no longer implement `io::Write`.
+    struct HashWriter(Sha256);
+    impl io::Write for HashWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut hash = HashWriter(Sha256::new());
     serde_json::to_writer(&mut hash, value)?;
-    Ok(hex(hash.finalize()))
+    Ok(hex(hash.0.finalize()))
 }
 
 pub(crate) fn fingerprint_cancellable(
