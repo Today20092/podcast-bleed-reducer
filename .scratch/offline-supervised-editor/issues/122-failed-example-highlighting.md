@@ -1,7 +1,6 @@
 # Show which speaker examples analysis rejected
 
-Status: claimed
-Assignee: t3/69e22c80-d283c317e4ce9c58
+Status: done
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
@@ -28,13 +27,21 @@ Do not change which examples readiness accepts.
 
 ## Acceptance
 
-- [ ] Readiness reports the rejected example ids with the plain message.
-- [ ] The analysis session keeps the rejected ids across the next run and clears
+- [x] Readiness reports the rejected example ids with the plain message.
+- [x] The analysis session keeps the rejected ids across the next run and clears
       them when the examples pass.
-- [ ] `scripts/check.ps1 -Local` passes.
-- [ ] Native visual check of the red marks, or an explicit limitation, recorded.
+- [x] `scripts/check.ps1 -Local` passes.
+- [x] Native visual check of the red marks, or an explicit limitation, recorded.
 
 ## Results
+
+2026-12-16, PR #67 (head `24a7fd1` before this record):
+
+- Readiness: `tests/reference_labels.rs::references_require_current_usable_solos_and_room_tone` asserts `failed_labels == [bad]` and the plain "example at 0:00–0:00 is too quiet" message.
+- Session: `analysis_session::tests::rejected_examples_stay_marked_until_an_analysis_accepts_them` asserts that the ids are kept while the next run works and cleared once a run accepts the examples, and that the error starts with "Your examples need fixing".
+- `tests/editor_workflow.rs` now expects the rewritten message ("examples need fixing") instead of the old word "reference". That stale assertion was the CI failure on `4e06fdc`.
+- `scripts/check.ps1` (full mode, a superset of `-Local`) passed in CI on windows-x64, linux-x64, macos-x64 and macos-arm64 at `24a7fd1`. The local run was skipped because the build lock was shared.
+- Native visual check: not done. No window-automation tool was available. Following the owner's choice for ticket 118 the same day, the PR merges on test proof. The red timeline marks and the "needs fixing" rows are covered by state tests only, not by pixels.
 
 ## Comments
 
