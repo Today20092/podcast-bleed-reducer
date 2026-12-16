@@ -1,7 +1,8 @@
 # Fix the native restart envelope reclamation timeout
 
-Status: open
-Readiness: needs-triage
+Status: claimed
+Assignee: t3/a75dd5a9
+Readiness: ready-for-agent
 Type: bug
 Blocked by: none
 Related: fabfilter-performance/03
