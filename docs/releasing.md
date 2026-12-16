@@ -41,11 +41,13 @@ and need glibc 2.39+ (Ubuntu 24.04 or newer); v1.0.0 is the last release for Ubu
 
 The desktop app has been stable since 1.0.0, which the owner accepted on 2026-10-22.
 
-Stable means we recommend and maintain the documented workflow: import synchronized microphone tracks, provide speaker examples, analyze, audition and edit gain, save the project, and export processed audio. It does not promise perfect detection on every recording. Keep listening review, aligned-input requirements, known sound limitations, signing status and platform-specific testing evidence visible. Package CI success and hands-on desktop/audio qualification are separate evidence. Formal independent comparisons and whole-session benchmarks remain unestablished.
+Stable means we recommend and maintain the documented workflow: import synchronized microphone tracks, provide speaker examples, analyze, audition, save the project, and export processed audio. It does not promise perfect detection on every recording. Keep listening review, aligned-input requirements, known sound limitations, signing status and platform-specific testing evidence visible. Package CI success and hands-on desktop/audio qualification are separate evidence. Formal independent comparisons and whole-session benchmarks remain unestablished.
 
 ### Choose a version
 
-Use [Semantic Versioning 2.0.0](https://semver.org/). For this desktop application, the public compatibility contract is the documented workflow and supported inputs/exports, existing saved projects, speaker examples, manual gain edits and persisted preferences. Preserve these across compatible updates; migrate stored data safely when its representation changes. Internal format or implementation changes alone do not require a major version when compatibility is preserved. Compatibility does not promise identical reanalysis results after a documented algorithm fix or improvement; preserve saved human edits and explain consequential sound changes.
+Use [Semantic Versioning 2.0.0](https://semver.org/). For this desktop application, the public compatibility contract is the documented workflow and supported inputs/exports, existing saved projects, speaker examples and persisted preferences. Preserve these across compatible updates; migrate stored data safely when its representation changes. Internal format or implementation changes alone do not require a major version when compatibility is preserved. Compatibility does not promise identical reanalysis results after a documented algorithm fix or improvement; preserve saved speaker examples and explain consequential sound changes.
+
+**Open decision for the next release:** on 2026-12-16 the owner removed gain editing, which 1.0.0 and 1.1.0 saved in projects. The table below makes that an incompatible change. The owner must choose the next version before release preparation; no version was changed. Its release notes need the [recovery steps](effective-envelopes.md#projects-with-manual-gain-edits).
 
 | Change | Version after 1.0.0 | Selection rule |
 | --- | --- | --- |

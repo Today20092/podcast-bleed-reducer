@@ -1,4 +1,4 @@
-param([string]$Project, [switch]$Follow, [string]$AnalysisCache, [int]$Width = 1900, [switch]$Cached, [switch]$Compare)
+param([string]$Project, [switch]$Follow, [string]$AnalysisCache, [int]$Width = 1900, [switch]$Cached)
 $ErrorActionPreference = 'Stop'
 $panRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $Project) { $Project = Join-Path $panRoot 'test-audio/quick-test-10min/261005-quick-test.cleanslate' }
@@ -13,10 +13,6 @@ if ($AnalysisCache) {
 if ($Cached) {
     if (-not $AnalysisCache) { throw '-Cached requires -AnalysisCache.' }
     $panProbeArguments += '--cached'
-}
-if ($Compare) {
-    if (-not $AnalysisCache -or $Cached) { throw '-Compare requires -AnalysisCache and excludes -Cached.' }
-    $panProbeArguments += '--compare'
 }
 # Cargo selects matching renderer artifacts; newest retained rlibs can belong to different feature sets.
 & cargo run --manifest-path (Join-Path $panRoot 'Cargo.toml') --example pan-drawing-probe @($panSettings.CargoArguments) -- @panProbeArguments

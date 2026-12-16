@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 pub(crate) enum Context {
     Workspace,
     Labels,
-    Gain,
     Popup,
     Project,
     Updates,
@@ -18,7 +17,6 @@ impl Context {
         match self {
             Self::Workspace => 3,
             Self::Labels => 1,
-            Self::Gain => 2,
             Self::Popup => 4,
             Self::Project => 7,
             Self::Updates => 8,
@@ -29,8 +27,7 @@ impl Context {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace (no popup, dialog or text entry)",
-            Self::Labels => "Workspace · gain editing off",
-            Self::Gain => "Workspace · gain editing on",
+            Self::Labels => "Workspace · speaker examples",
             Self::Popup => "Who is talking? popup",
             Self::Project => "Workspace or speaker popup (no text entry)",
             Self::Updates => "Updates dialog",
@@ -102,13 +99,6 @@ commands! {
     RedoSound => ("Redo sound change", Workspace, []),
     UndoLabels => ("Undo labels", Labels, ["Cmd+z"]),
     RedoLabels => ("Redo labels", Labels, ["Cmd+Shift+z", "Cmd+y"]),
-    UndoGain => ("Undo gain", Gain, ["Cmd+z"]),
-    RedoGain => ("Redo gain", Gain, ["Cmd+Shift+z", "Cmd+y"]),
-    DeleteGain => ("Delete selected manual gain edit", Gain, ["Delete"]),
-    Earlier => ("Move selected point earlier", Gain, ["ArrowLeft"]),
-    Later => ("Move selected point later", Gain, ["ArrowRight"]),
-    Louder => ("Increase selected point gain", Gain, ["ArrowUp"]),
-    Quieter => ("Decrease selected point gain", Gain, ["ArrowDown"]),
     SaveExample => ("Save example", Popup, ["s"]),
     ClearSpeakers => ("Clear speakers", Popup, ["r"]),
     Loop => ("Pause / resume loop", Popup, ["Space"]),

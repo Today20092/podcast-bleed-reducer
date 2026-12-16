@@ -1,5 +1,5 @@
 //! Performance measurements reuse the accepted editor and effective-envelope pipeline.
-use crate::{EditorAnalysisResult, Project, RenderBlocker};
+use crate::{Project, RenderBlocker};
 use std::{sync::atomic::AtomicBool, time::Instant};
 
 /// The cancellation timer's flag and timestamps are each written whole, so a panic elsewhere
@@ -170,11 +170,6 @@ pub fn benchmark_editor_project_command(
     let cold = worker.analyze(&project, cache, &progress, &cancel)?;
     let cold_analysis_ms = start.elapsed().as_secs_f64() * 1000.0;
     let cold_stats = worker.stats();
-    let gain = benchmark_editor_gain_edits(&project, &cold, iterations, &cancel)?;
-    let gain_stats = worker.stats();
-    if gain_stats != cold_stats {
-        return Err("Gain benchmark unexpectedly reanalyzed.".into());
-    }
     let start = Instant::now();
     let warm = worker.analyze(&project, cache, &progress, &cancel)?;
     let warm_analysis_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -223,7 +218,7 @@ pub fn benchmark_editor_project_command(
     if std::fs::read(project.path())? != saved_project {
         return Err("Project changed during benchmark.".into());
     }
-    let report = serde_json::json!({"version":1,"measurement_kind":"actual-acoustic-editor-pipeline","quality_claim":"performance only; no independent quality or listening approval","project_load_ms":project_load_ms,"cold_analysis_ms":cold_analysis_ms,"cold_stages_ms":cold.timings,"warm_analysis_ms":warm_analysis_ms,"warm_stages_ms":warm.timings,"gain_edits":gain,"cold_stats":cold_stats,"warm_stats":warm_stats,"fitted_models":cold.ownership.models.as_ref().map_or(0,|m|m.models.len()),"cache_before_bytes":cache_before_bytes,"cache_after_bytes":cache_bytes(cache)?,"pre_canceled_job_ms":cancellation_ms,"pre_canceled_job_retained_accepted":retained,"sources":project.sources.iter().map(|s|serde_json::json!({"track":s.track_id,"fingerprint":s.fingerprint,"grid":s.metadata.grid})).collect::<Vec<_>>(),"recipe":cold.recipe,"saved_project_unchanged":true,"inflight_cancellation_measured":false,"peak_process_memory_measured":false});
+    let report = serde_json::json!({"version":1,"measurement_kind":"actual-acoustic-editor-pipeline","quality_claim":"performance only; no independent quality or listening approval","project_load_ms":project_load_ms,"cold_analysis_ms":cold_analysis_ms,"cold_stages_ms":cold.timings,"warm_analysis_ms":warm_analysis_ms,"warm_stages_ms":warm.timings,"cold_stats":cold_stats,"warm_stats":warm_stats,"fitted_models":cold.ownership.models.as_ref().map_or(0,|m|m.models.len()),"cache_before_bytes":cache_before_bytes,"cache_after_bytes":cache_bytes(cache)?,"pre_canceled_job_ms":cancellation_ms,"pre_canceled_job_retained_accepted":retained,"sources":project.sources.iter().map(|s|serde_json::json!({"track":s.track_id,"fingerprint":s.fingerprint,"grid":s.metadata.grid})).collect::<Vec<_>>(),"recipe":cold.recipe,"saved_project_unchanged":true,"inflight_cancellation_measured":false,"peak_process_memory_measured":false});
     let mut report = report;
     report["cold_application_cache"] = serde_json::json!(cache_before_bytes == 0);
     report["first_run_cache_state"] = serde_json::json!(if cache_before_bytes == 0 {
@@ -286,7 +281,7 @@ fn contention_summary(mut samples: Vec<f64>, observed: u64) -> serde_json::Value
     })
 }
 
-/// Opt-in headless comparison; the editor's worker, gain drafts and playback consumer are real.
+/// Opt-in headless comparison; the editor's worker and playback consumer are real.
 fn benchmark_editor_contention(
     args: &[std::ffi::OsString],
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -362,22 +357,14 @@ fn benchmark_editor_contention(
                     |job| !job.is_finished(),
                 ) {
                     let work = Instant::now();
-                    let draft = project.region_gain_edit(
-                        project.sources[0].track_id,
-                        range,
-                        crate::GainRegionAction::Attenuate(if observed.is_multiple_of(2) {
-                            0.25
-                        } else {
-                            0.5
-                        }),
-                    )?;
-                    let preview = envelopes.preview_edit(
-                        &project,
-                        &baseline.temporal,
-                        settings,
-                        &draft,
-                        Some(&cancel),
-                    )?;
+                    let mut edited = settings;
+                    edited.attenuation = if observed.is_multiple_of(2) {
+                        0.25
+                    } else {
+                        0.5
+                    };
+                    let preview =
+                        envelopes.update(&project, &baseline.temporal, edited, Some(&cancel))?;
                     std::hint::black_box(preview.envelopes[0].gain_at_time(range.end / 2));
                     playback.replace_envelopes(preview.envelopes.clone());
                     // Consume 20 ms at 48 kHz; stalled position means software starvation, not a device underrun.
@@ -457,7 +444,7 @@ fn benchmark_editor_contention(
         "standalone_track_seconds_per_second": track_seconds * 1000.0 / standalone_analysis_ms,
         "concurrent_track_seconds_per_second": track_seconds * 1000.0 / analysis_ms,
         "foreground_baseline": phases[0], "foreground_during_analysis": phases[1],
-        "foreground_boundary": "transient gain draft, shared effective envelope, playback delivery and 960 software output samples; completion includes wake lateness after a 20 ms rest; no catch-up",
+        "foreground_boundary": "attenuation change, shared effective envelope, playback delivery and 960 software output samples; completion includes wake lateness after a 20 ms rest; no catch-up",
         "sample_limit": 4096, "percentiles": "nearest rank; most recent retained observations",
         "cache_state": "separate initially empty application caches; OS and shared playback caches are not flushed; standalone analysis runs first",
         "analysis_result_matches_baseline": true, "saved_project_unchanged": true,
@@ -470,67 +457,4 @@ fn benchmark_editor_contention(
         .open(output)?;
     serde_json::to_writer_pretty(file, &report)?;
     Ok(())
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct GainEditTimings {
-    pub initial_composition_ms: f64,
-    pub runs_ms: Vec<f64>,
-    pub median_ms: f64,
-    pub p95_ms: f64,
-    pub automatic_builds: u64,
-}
-
-/// Exercise transient region gain drafts without saving edits or invoking an analysis worker.
-pub fn benchmark_editor_gain_edits(
-    project: &Project,
-    analysis: &EditorAnalysisResult,
-    iterations: usize,
-    cancel: &AtomicBool,
-) -> Result<GainEditTimings, RenderBlocker> {
-    if iterations == 0 || iterations > 10000 || !analysis.snapshot.matches(project) {
-        return Err(RenderBlocker(
-            "Benchmark requires current analysis and 1–10000 iterations.".into(),
-        ));
-    }
-    crate::storage::check_cancelled(Some(cancel))?;
-    let mut cache = crate::EffectiveEnvelopeCache::default();
-    let settings = crate::project_fade_settings(project)?;
-    let start = Instant::now();
-    cache.update(project, &analysis.temporal, settings, Some(cancel))?;
-    let initial_composition_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let source = project
-        .sources
-        .first()
-        .ok_or_else(|| RenderBlocker("No benchmark sources.".into()))?;
-    let end = source
-        .metadata
-        .grid
-        .duration()?
-        .min(crate::TICKS_PER_SECOND);
-    let range = crate::TimeRange::new(0, end)?;
-    let mut runs_ms = Vec::with_capacity(iterations);
-    for iteration in 0..iterations {
-        crate::storage::check_cancelled(Some(cancel))?;
-        let start = Instant::now();
-        let draft = project.region_gain_edit(
-            source.track_id,
-            range,
-            crate::GainRegionAction::Attenuate(if iteration % 2 == 0 { 0.25 } else { 0.5 }),
-        )?;
-        let preview =
-            cache.preview_edit(project, &analysis.temporal, settings, &draft, Some(cancel))?;
-        // Evaluate the same source-time curve used by drawing, playback and delivery.
-        let _ = preview.envelopes[0].gain_at_time(end / 2);
-        runs_ms.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    let mut sorted = runs_ms.clone();
-    sorted.sort_by(f64::total_cmp);
-    Ok(GainEditTimings {
-        initial_composition_ms,
-        median_ms: sorted[sorted.len() / 2],
-        p95_ms: sorted[(sorted.len() * 95).div_ceil(100) - 1],
-        runs_ms,
-        automatic_builds: cache.automatic_builds(),
-    })
 }
