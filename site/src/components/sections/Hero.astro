@@ -1,0 +1,316 @@
+---
+import { buildLanes, COLUMNS } from '@/lib/demo-lanes';
+import type { Download, Release } from '@/lib/releases';
+import { site } from '@/data/site';
+
+interface Props {
+  release: Release | undefined;
+  downloads: Download[];
+}
+
+const { release, downloads } = Astro.props;
+const version = release?.tag.replace(/^v/, '') ?? '';
+const lanes = buildLanes();
+const names = ['Mic 1 · Host', 'Mic 2 · Guest', 'Mic 3 · Guest'];
+const ticks = Array.from({ length: 9 }, (_, i) => `0:${String(i * 5).padStart(2, '0')}`);
+const modes = [
+  { value: 'original', label: 'Original', caption: 'Original: each microphone also picks up the other speakers, as a quieter copy of their voice. That copy is bleed.' },
+  { value: 'processed', label: 'Processed', caption: 'Processed: each microphone is turned down while its own speaker is silent, with smooth fades into the gaps.' },
+  { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out. Listening to it tells you whether any wanted speech went missing.' },
+];
+const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').map((d) => [d.os, d]));
+---
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap intro">
+    <h1 id="hero-title">Turn down microphone bleed.</h1>
+    <p class="lede">
+      CleanSlate learns who is speaking on each microphone from a few examples you mark. Then it turns each microphone
+      down while its own person is quiet. Free, open source and offline, for Windows, macOS and Linux.
+    </p>
+  </div>
+
+  <div class="wrap console" data-mode="original">
+    <figure class="timeline">
+      <div class="ruler" aria-hidden="true">
+        {ticks.map((t) => <span>{t}</span>)}
+      </div>
+      {
+        lanes.map((lane, i) => (
+          <div class="lane">
+            <p class="lane-name mono">{names[i]}</p>
+            <svg viewBox={`0 0 ${COLUMNS} 100`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <g class="reduced">
+                {lane.reduced.map(([s, e]) => <rect x={s} y="0" width={e - s} height="100" />)}
+              </g>
+              <path class="speech" d={lane.speech} />
+              <path class="bleed" d={lane.bleed} />
+              <path class="bleed-processed" d={lane.bleedProcessed} />
+              <path class="bleed-removed" d={lane.bleedRemoved} />
+              <polyline class="gain" points={lane.gain} />
+            </svg>
+          </div>
+        ))
+      }
+      <figcaption>
+        <span class="caption" aria-live="polite">{modes[0].caption}</span>
+        <span class="synthetic">Illustration with synthetic waveforms.</span>
+      </figcaption>
+    </figure>
+
+    <div class="transport">
+      <div class="actions">
+        <a
+          class="button primary"
+          href="#download"
+          data-hero-download
+          data-downloads={JSON.stringify(direct)}
+          data-version={version}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+          <span data-label>Download CleanSlate {version}</span>
+        </a>
+        <a class="button" href={site.demoUrl}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l13-8Z"></path></svg>
+          Watch the 7-minute demo
+        </a>
+      </div>
+      <fieldset class="modes">
+        <legend>Show</legend>
+        {
+          modes.map((m, i) => (
+            <label>
+              <input type="radio" name="mode" value={m.value} data-caption={m.caption} checked={i === 0} />
+              <span>{m.label}</span>
+            </label>
+          ))
+        }
+      </fieldset>
+    </div>
+  </div>
+</section>
+
+<script>
+  const console_ = document.querySelector<HTMLElement>('.console')!;
+  const caption = console_.querySelector('.caption')!;
+  for (const input of console_.querySelectorAll<HTMLInputElement>('input[name="mode"]')) {
+    input.addEventListener('change', () => {
+      console_.dataset.mode = input.value;
+      caption.textContent = input.dataset.caption ?? '';
+    });
+  }
+
+  // Point the main button straight at the Windows package. Macs and Linux stay on the list:
+  // browsers cannot reliably report Apple silicon vs Intel, or ARM vs x86-64 Linux
+  // (Chromium's reduced user agent always says "Linux x86_64").
+  const button = document.querySelector<HTMLAnchorElement>('[data-hero-download]')!;
+  const downloads = JSON.parse(button.dataset.downloads ?? '{}') as Record<string, { url: string; platform: string }>;
+  const ua = navigator.userAgent;
+  const match = /Windows/.test(ua) ? downloads.windows : undefined;
+  if (match) {
+    button.href = match.url;
+    button.querySelector('[data-label]')!.textContent = `Download for ${match.platform} · ${button.dataset.version}`;
+  }
+</script>
+
+<style>
+  .hero {
+    padding-block: clamp(2.5rem, 5vw, 4rem) clamp(3rem, 6vw, 4.5rem);
+  }
+  .intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 1.5rem 4rem;
+  }
+  @media (max-width: 56rem) {
+    .intro {
+      grid-template-columns: 1fr;
+    }
+  }
+  h1 {
+    font-size: clamp(2.6rem, 6vw, 5rem);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    max-width: 13ch;
+  }
+  .lede {
+    max-width: 52ch;
+    margin: 0;
+    font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+    color: var(--muted-foreground);
+  }
+  .console {
+    margin-top: clamp(2rem, 4vw, 2.75rem);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .timeline {
+    margin: 0;
+  }
+  .ruler {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.55rem 1rem 0.4rem;
+    border-bottom: 1px solid var(--rule);
+    font: 500 0.72rem/1 var(--font-mono);
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 40rem) {
+    .ruler span:nth-child(even) {
+      display: none;
+    }
+  }
+  .lane {
+    position: relative;
+    border-bottom: 1px solid var(--rule);
+    background: var(--background);
+  }
+  .lane-name {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.75rem;
+    z-index: 1;
+    margin: 0;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    background: color-mix(in oklch, var(--surface) 85%, transparent);
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  .lane svg {
+    display: block;
+    width: 100%;
+    height: clamp(4.25rem, 8vw, 5.25rem);
+  }
+  .speech,
+  [class^='bleed'] {
+    fill: none;
+    stroke: var(--speech);
+    stroke-width: 0.5;
+    transition: opacity 450ms var(--ease-out);
+  }
+  .bleed-removed {
+    stroke: var(--removed);
+  }
+  .reduced rect {
+    fill: var(--removed-wash);
+  }
+  /* Each mode shows its own precomputed bars; switching crossfades them. */
+  .bleed-processed,
+  .bleed-removed,
+  .reduced,
+  .gain {
+    opacity: 0;
+    transition: opacity 450ms var(--ease-out);
+  }
+  .gain {
+    fill: none;
+    stroke: var(--removed);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+  }
+  [data-mode='processed'] .bleed,
+  [data-mode='removed'] .bleed,
+  [data-mode='removed'] .speech {
+    opacity: 0;
+  }
+  [data-mode='processed'] .bleed-processed,
+  [data-mode='processed'] .reduced,
+  [data-mode='processed'] .gain,
+  [data-mode='removed'] .bleed-removed,
+  [data-mode='removed'] .reduced {
+    opacity: 1;
+  }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1.5rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.95rem;
+  }
+  .caption {
+    max-width: 70ch;
+  }
+  .synthetic {
+    color: var(--muted-foreground);
+    font-size: 0.85rem;
+  }
+  .transport {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem;
+    border-top: 1px solid var(--rule);
+    background: var(--surface-raised);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .modes {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .modes legend {
+    float: left;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--muted-foreground);
+  }
+  .modes label {
+    position: relative;
+  }
+  .modes input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .modes span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.9rem;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    font-weight: 600;
+    font-size: 0.95rem;
+    background: var(--background);
+  }
+  .modes input:checked + span {
+    border-color: var(--foreground);
+    background: var(--foreground);
+    color: var(--background);
+  }
+  .modes input:focus-visible + span {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+  .modes label:has(input:not(:checked)):hover span {
+    border-color: var(--foreground);
+  }
+  @media (max-width: 30rem) {
+    .modes {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .modes legend {
+      width: 100%;
+    }
+  }
+</style>

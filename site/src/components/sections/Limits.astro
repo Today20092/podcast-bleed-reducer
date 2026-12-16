@@ -1,0 +1,60 @@
+---
+import { docs } from '@/data/site';
+
+const limits = [
+  {
+    title: 'Tracks must already line up',
+    body: 'Import tracks that are already synchronized, one dedicated microphone per person. CleanSlate does not align them for you.',
+  },
+  {
+    title: 'Listen before you export',
+    body: 'The analysis gives estimates, not guarantees. Listen to the Removed audio in particular. Quiet overlapping speech needs good examples.',
+  },
+  {
+    title: 'It does one job',
+    body: 'CleanSlate reduces bleed. Do the rest of your production in the audio editor you already use.',
+  },
+];
+---
+
+<section class="band" id="limits" aria-labelledby="limits-title">
+  <div class="wrap">
+    <h2 class="band-title" id="limits-title">Before you start</h2>
+    <ul>
+      {
+        limits.map((l) => (
+          <li>
+            <h3>{l.title}</h3>
+            <p>{l.body}</p>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="more">
+      No independent quality benchmarks exist yet. See the <a href={docs('README.md#defaults-and-limits')}
+        >defaults and limits</a
+      > for details.
+    </p>
+  </div>
+</section>
+
+<style>
+  ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 2rem 3rem;
+    margin: 2rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  h3 {
+    font-size: 1.25rem;
+  }
+  li p {
+    margin: 0.5rem 0 0;
+    color: var(--muted-foreground);
+  }
+  .more {
+    margin: 2rem 0 0;
+  }
+</style>
