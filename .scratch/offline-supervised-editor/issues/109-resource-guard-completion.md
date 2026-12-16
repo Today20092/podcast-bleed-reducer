@@ -1,7 +1,7 @@
 # Restore bounded resource-guard completion
 
 Status: claimed
-Assignee: Claude implement-spec 2026-12-11
+Assignee: t3/74c4c064
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
