@@ -108,8 +108,13 @@ pub struct EditorAnalysisWorker {
     ownership: crate::SessionOwnershipCache,
     temporal: crate::TemporalOwnershipCache,
     accepted: Option<Arc<EditorAnalysisResult>>,
+    rejected_examples: Vec<u64>,
 }
 impl EditorAnalysisWorker {
+    /// Examples the last readiness check rejected; empty once they pass.
+    pub fn rejected_examples(&self) -> &[u64] {
+        &self.rejected_examples
+    }
     pub fn last_completed(&self) -> Option<&Arc<EditorAnalysisResult>> {
         self.accepted.as_ref()
     }
@@ -192,12 +197,21 @@ impl EditorAnalysisWorker {
         feedback("Checking speaker and room-tone examples");
         let readiness = crate::reference_readiness(project, &audio, Some(cancel))?;
         timings.reference_readiness_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        self.rejected_examples = readiness.failed_labels.clone();
         if !readiness.ready() {
+            let mut problems = readiness.issues.clone();
+            for speaker in &readiness.missing_speakers {
+                problems.push(format!(
+                    "Speaker {0} has no usable solo example. Select a range where only Speaker {0} talks and save it with only Speaker {0} ticked.",
+                    speaker.0
+                ));
+            }
+            if !readiness.room_tone {
+                problems.push("Room tone is missing on at least one track. Select a range where nobody talks and save it with no speaker ticked.".into());
+            }
             return Err(RenderBlocker(format!(
-                "Required references need correction: missing solo speakers {:?}; room tone usable: {}; {}",
-                readiness.missing_speakers,
-                readiness.room_tone,
-                readiness.issues.join("; ")
+                "Your examples need fixing (problem examples are red on the timeline):\n• {}",
+                problems.join("\n• ")
             )));
         }
         self.analyze_evidence(

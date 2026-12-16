@@ -93,6 +93,8 @@ pub(crate) struct AnalysisSession {
     generation: u64,
     source_generation: u64,
     worker: EditorAnalysisWorker,
+    /// Examples the last finished analysis rejected; kept while the next one runs.
+    rejected_examples: Vec<u64>,
     cache: EffectiveEnvelopeCache,
 }
 
@@ -116,6 +118,10 @@ impl AnalysisSession {
         self.source_generation
     }
 
+    pub(crate) fn rejected_examples(&self) -> &[u64] {
+        &self.rejected_examples
+    }
+
     pub(crate) fn envelopes(&self) -> Option<Arc<[GainEnvelope]>> {
         self.effective.as_ref().map(|e| e.envelopes.clone())
     }
@@ -128,6 +134,7 @@ impl AnalysisSession {
         });
         self.requested = false;
         self.draft = None;
+        self.rejected_examples.clear();
         self.clear_results();
         self.cache = EffectiveEnvelopeCache::default();
         self.source_generation += 1;
@@ -319,6 +326,7 @@ impl AnalysisSession {
             return None;
         };
         if run.source_generation == self.source_generation {
+            self.rejected_examples = worker.rejected_examples().to_vec();
             self.worker = worker;
         }
         let project = project.filter(|project| !superseded && run.snapshot.matches(project))?;
@@ -569,6 +577,36 @@ mod tests {
 
         session.sources_added();
         assert!(session.stale && session.preview.is_none() && session.envelopes().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejected_examples_stay_marked_until_an_analysis_accepts_them() {
+        let (root, mut project, _audio) = fixture::session();
+        // Speaker 0 is silent from 0.25 to 0.5 seconds.
+        let quiet = project
+            .add_reference_label(
+                TimeRange::new(TICKS_PER_SECOND / 4, TICKS_PER_SECOND / 2).unwrap(),
+                vec![project.sources[0].speaker_id],
+                &[],
+            )
+            .unwrap();
+        let mut session = AnalysisSession::default();
+        session.request_analysis(&project);
+        settle(&mut session, &mut project);
+        assert_eq!(session.rejected_examples(), [quiet]);
+        let error = session.error.clone().unwrap();
+        assert!(
+            error.starts_with("Your examples need fixing") && error.contains("0:00–0:00"),
+            "{error}"
+        );
+
+        project.remove_reference_label(quiet).unwrap();
+        session.mark_stale();
+        session.request_analysis(&project);
+        assert_eq!(session.rejected_examples(), [quiet], "kept while the next run works");
+        settle(&mut session, &mut project);
+        assert!(session.rejected_examples().is_empty() && session.error.is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 

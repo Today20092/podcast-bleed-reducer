@@ -92,6 +92,7 @@ pub(crate) struct TimelineCanvas<'a, Message> {
     examples: &'a [crate::ReferenceLabel],
     selected_example: Option<u64>,
     example_draft: Option<crate::TimeRange>,
+    failed_examples: &'a [u64],
     on_example: Option<Box<dyn Fn(ExampleEvent) -> Message + 'a>>,
 }
 
@@ -118,6 +119,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             examples: &[],
             selected_example: None,
             example_draft: None,
+            failed_examples: &[],
             on_example: None,
         }
     }
@@ -142,6 +144,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             examples: &[],
             selected_example: None,
             example_draft: None,
+            failed_examples: &[],
             on_example: None,
         }
     }
@@ -169,6 +172,12 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         self.selected_example = selected;
         self.example_draft = draft;
         self.on_example = Some(Box::new(on_example));
+        self
+    }
+
+    /// Examples the last analysis rejected, drawn in the error color.
+    pub fn with_failed_examples(mut self, failed: &'a [u64]) -> Self {
+        self.failed_examples = failed;
         self
     }
 
@@ -247,6 +256,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             examples: self.examples.to_vec(),
             selected: self.selected_example,
             draft: self.example_draft,
+            failed: self.failed_examples.to_vec(),
         }
     }
 
@@ -258,6 +268,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             && key.examples == self.examples
             && key.selected == self.selected_example
             && key.draft == self.example_draft
+            && key.failed == self.failed_examples
     }
 
     fn draw_attenuation(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
@@ -410,7 +421,9 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             if right < 0.0 || left > width {
                 continue;
             }
-            let color = if selected {
+            let color = if self.failed_examples.contains(&label.id) {
+                colors.error
+            } else if selected {
                 colors.selected_label
             } else {
                 colors.label
@@ -531,6 +544,7 @@ struct LabelKey {
     examples: Vec<crate::ReferenceLabel>,
     selected: Option<u64>,
     draft: Option<crate::TimeRange>,
+    failed: Vec<u64>,
 }
 
 pub(crate) type View = (f64, f64, TimePosition);

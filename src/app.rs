@@ -10264,7 +10264,13 @@ impl CleanSlateApp {
                 examples = examples.push(
                     container(
                         column![
-                            text(example_speakers(label)).size(14),
+                            if self.analysis.rejected_examples().contains(&label.id) {
+                                text(format!("{} · needs fixing", example_speakers(label)))
+                                    .size(14)
+                                    .color(self.appearance.colors().error)
+                            } else {
+                                text(example_speakers(label)).size(14)
+                            },
                             text(format!(
                                 "{}–{} · {:.2} seconds",
                                 example_time(label.range.start),
@@ -10636,6 +10642,7 @@ impl CleanSlateApp {
             self.example_draft,
             Message::Example,
         )
+        .with_failed_examples(self.analysis.rejected_examples())
         .with_selection(move |start, end, point| {
             Message::CompleteTrackSelection(index, start, end, point)
         })
@@ -11183,10 +11190,41 @@ impl CleanSlateApp {
             .spacing(6)
             .into()
         } else if let Some(error) = &self.analysis.error {
-            text(format!("Preview failed: {error}"))
-                .size(14)
-                .color(self.appearance.colors().error)
-                .into()
+            let mut failed = column![
+                text(format!("Preview failed: {error}"))
+                    .size(14)
+                    .color(self.appearance.colors().error)
+            ]
+            .spacing(6);
+            let rejected = self.analysis.rejected_examples();
+            for label in self.project.iter().flat_map(|project| {
+                project
+                    .reference_labels()
+                    .iter()
+                    .filter(|label| rejected.contains(&label.id))
+            }) {
+                failed = failed.push(
+                    row![
+                        text(format!(
+                            "{} · {}–{}",
+                            example_speakers(label),
+                            example_time(label.range.start),
+                            example_time(label.range.end)
+                        ))
+                        .size(14)
+                        .width(Fill),
+                        button(text("Show").size(14))
+                            .style(button::text)
+                            .on_press(LegacyButton::ShowExample(label.id)),
+                        button(text("Delete").size(14))
+                            .style(button::text)
+                            .on_press(LegacyButton::RemoveReference(label.id)),
+                    ]
+                    .spacing(5)
+                    .align_y(iced::Alignment::Center),
+                );
+            }
+            failed.into()
         } else if setup_required {
             inspector_heading("Sources need review")
                 .color(self.appearance.colors().warning)
