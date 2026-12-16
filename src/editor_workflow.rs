@@ -109,11 +109,16 @@ pub struct EditorAnalysisWorker {
     temporal: crate::TemporalOwnershipCache,
     accepted: Option<Arc<EditorAnalysisResult>>,
     rejected_examples: Vec<u64>,
+    examples_rejected: bool,
 }
 impl EditorAnalysisWorker {
     /// Examples the last readiness check rejected; empty once they pass.
     pub fn rejected_examples(&self) -> &[u64] {
         &self.rejected_examples
+    }
+    /// Whether the last run stopped because the examples need fixing.
+    pub fn examples_rejected(&self) -> bool {
+        self.examples_rejected
     }
     pub fn last_completed(&self) -> Option<&Arc<EditorAnalysisResult>> {
         self.accepted.as_ref()
@@ -140,6 +145,7 @@ impl EditorAnalysisWorker {
         cancel: &AtomicBool,
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
+        self.examples_rejected = false;
         crate::storage::check_cancelled(Some(cancel))?;
         feedback("Checking source audio integrity");
         let mut timings = EditorAnalysisTimings::default();
@@ -199,6 +205,7 @@ impl EditorAnalysisWorker {
         timings.reference_readiness_ms = stage.elapsed().as_secs_f64() * 1000.0;
         self.rejected_examples = readiness.failed_labels.clone();
         if !readiness.ready() {
+            self.examples_rejected = true;
             let mut problems = readiness.issues.clone();
             for speaker in &readiness.missing_speakers {
                 problems.push(format!(

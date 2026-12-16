@@ -276,10 +276,15 @@ impl AnalysisSession {
                     },
                 )
                 .map_err(|e| {
-                    format!(
-                        "Analysis failed (working folder '{}'): {e}",
-                        cache_directory.display()
-                    )
+                    // The folder helps diagnose storage failures, not example feedback.
+                    if worker.examples_rejected() {
+                        e.to_string()
+                    } else {
+                        format!(
+                            "Analysis failed (working folder '{}'): {e}",
+                            cache_directory.display()
+                        )
+                    }
                 });
             let _ = sender.send((completed, worker));
         })
