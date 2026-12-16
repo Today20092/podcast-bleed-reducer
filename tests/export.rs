@@ -243,7 +243,9 @@ fn accepts_empty_folder_but_rejects_collisions_without_partial_output() {
 fn blocks_stale_render_and_cancellation_without_partial_output() {
     let dir = temp_dir();
     let mut project = current_project(&dir);
-    project.protect_range(0, 1).unwrap();
+    let mut parameters = project.parameters();
+    parameters.attenuation_db -= 1.0;
+    project.set_parameters(parameters).unwrap();
     assert!(export(&project, &dir.join("stale"), None).is_err());
     assert!(!dir.join("stale").exists());
 

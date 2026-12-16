@@ -27,9 +27,8 @@ Node wording is unchanged apart from line wrapping. The attenuation diagram abbr
 | Fades, compressed gaps and ignored gaps | [fades-and-gaps.html](fades-and-gaps.html) | [fades-and-gaps.svg](fades-and-gaps.svg) | [Effective envelopes](../effective-envelopes.md) |
 | Solo, overlap and room-tone labels | [speaker-label-examples.html](speaker-label-examples.html) | [speaker-label-examples.svg](speaker-label-examples.svg) | [Ownership guide](../ownership-explained.md#1-you-supply-examples) |
 | Direct speech and microphone bleed | [microphone-bleed.html](microphone-bleed.html) | [microphone-bleed.svg](microphone-bleed.svg) | [Acoustic evidence](../acoustic-evidence.md#a-simple-example) |
-| Automatic, manual, protected and applied gain | [gain-composition.html](gain-composition.html) | [gain-composition.svg](gain-composition.svg) | [Effective envelopes](../effective-envelopes.md) |
 
-These figures use clearly marked illustrative settings and synthetic waveform envelopes. They are not recording measurements, model results, GUI screenshots or listening-quality evidence. The existing README visuals remain unchanged. The static composition figure completes the gain-layer explanation; an interactive companion is deferred because the aligned timelines and text equivalent teach this fixed contract without another delivery system.
+These figures use clearly marked illustrative settings and synthetic waveform envelopes. They are not recording measurements, model results, GUI screenshots or listening-quality evidence. The existing README visuals remain unchanged.
 
 The fade figure uses three aligned line plots with identical time and linear-gain scales. The label figure uses three waveform panels with explicit speaker selections. The bleed figure combines a small acoustic-path diagram with two aligned waveform strips. Continuous curves are sampled densely to preserve their shape, rather than reduced to the milestone points used for ordinary trend charts.
 
@@ -38,8 +37,6 @@ The fade figure uses three aligned line plots with identical time and linear-gai
 A local validation probe sampled `AutomaticEnvelope::from_ownership` and `gain_at_time` for long, short and ignored automatic gaps. It sampled 48 kHz source-time envelopes every 4 ms, checked exact preserved gain and attenuation endpoints, and checked the smootherstep midpoint and quarter point. The figure plots the first 2400 ms of each case. Every one of its 1803 points was compared with this output after coordinate rounding. The probe is not part of this documentation-only change.
 
 The synthetic ownership evidence checks gain mechanics; it does not test real-recording detection. The explicit-room-tone exception is additionally covered by the existing effective-envelope test. When the evaluator contract changes, resample it using the settings in the figure's text equivalent, update the HTML polyline coordinates, then regenerate the SVG with the export helper below.
-
-The composition figure uses the exact 48 kHz/32 ms-frame scenario in `tests/effective_envelopes.rs::touching_manual_constraints_have_explicit_right_endpoint_ownership_and_exact_bounds`: automatic gain 0.125, manual spans [56,60) and [60,64) frames, then protection [64,68). The first manual span is linear 0.5 toward 0.25, the next is constant 0.75, and protection is 1.00. The production evaluator returns 0.75, 1.00 and 0.125 at frames 60, 64 and 68. The separate manual-point persistence/reanalysis regression verifies the linear midpoint and retained edits. Both existing regressions passed again on 2026-10-20; the diagram introduces no application behavior.
 
 ## Design
 

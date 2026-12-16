@@ -5,7 +5,7 @@
 //! asks for transitions; it never decides which result is current.
 use crate::{
     AnalysisPreview, AutomixParameters, EditorAnalysisIdentity, EditorAnalysisResult,
-    EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope, GainPointDrag,
+    EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope,
     PreparedAnalysisAudio, Project, ReferenceLabel, ReferenceReadiness, RenderBlocker, SourceStamp,
     SupervisedRenderSnapshot,
 };
@@ -619,40 +619,6 @@ impl AnalysisSession {
         }
     }
 
-    /// Show an uncommitted gain drag. Returns whether the envelopes changed.
-    pub(crate) fn preview_gain_drag(&mut self, project: &Project, drag: &GainPointDrag) -> bool {
-        let (Some(analysis), Some(shown)) = (&self.result, &self.effective) else {
-            return false;
-        };
-        let Some((index, source)) = project
-            .sources
-            .iter()
-            .enumerate()
-            .find(|(_, source)| source.track_id == drag.track())
-        else {
-            return false;
-        };
-        let result = project
-            .validate_dragged_gain(drag.draft())
-            .map_err(crate::RenderBlocker::from)
-            .and_then(|()| shown.with_track_draft(index, source, &drag.draft().constraints));
-        match result {
-            Ok(effective) => {
-                if let Some(preview) = &mut self.preview {
-                    preview.envelopes = effective.envelopes.clone();
-                } else {
-                    self.preview = Some(analysis.preview(project, &effective));
-                }
-                self.effective = Some(effective);
-                true
-            }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                false
-            }
-        }
-    }
-
     /// Whether the installed analysis and envelopes describe the project's current sources.
     pub(crate) fn can_render(&self, project: &Project) -> bool {
         !self.stale
@@ -850,56 +816,6 @@ mod tests {
         );
         settle(&mut session, &mut project);
         assert!(session.rejected_examples().is_empty() && session.error.is_none());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn dragging_gain_rebuilds_only_its_track_until_the_commit() {
-        let (root, mut project, _audio) = fixture::session();
-        let mut session = AnalysisSession::default();
-        session.request_analysis(&project);
-        settle(&mut session, &mut project);
-        let track = project.sources[0].track_id;
-        let range = TimeRange::new(TICKS_PER_SECOND, 2 * TICKS_PER_SECOND).unwrap();
-        let edit = project
-            .region_gain_edit(track, range, crate::GainRegionAction::Attenuate(0.5))
-            .unwrap();
-        project.commit_gain_edit(edit).unwrap();
-        assert!(session.rebuild(&project));
-        let installed = session.effective.clone().unwrap();
-        let saved = std::fs::read(project.path()).unwrap();
-
-        let mut drag = GainPointDrag::begin(&project, track, 1, 0).unwrap();
-        for step in 1..=50 {
-            drag.move_to(TICKS_PER_SECOND + step, 0.5 - step as f32 / 100.0)
-                .unwrap();
-            assert!(session.preview_gain_drag(&project, &drag));
-        }
-        let shown = session.effective.clone().unwrap();
-        assert_ne!(shown.envelopes[0], installed.envelopes[0]);
-        for (before, after) in installed
-            .envelopes
-            .iter()
-            .zip(shown.envelopes.iter())
-            .skip(1)
-        {
-            assert!(Arc::ptr_eq(
-                before.effective.as_ref().unwrap(),
-                after.effective.as_ref().unwrap()
-            ));
-        }
-        assert!(session.current_snapshot(&project, false).is_err());
-        assert_eq!(std::fs::read(project.path()).unwrap(), saved);
-
-        project.commit_gain_edit(drag.finish()).unwrap();
-        assert!(session.rebuild(&project));
-        assert_eq!(
-            session.effective.as_ref().unwrap().envelopes,
-            shown.envelopes
-        );
-        assert!(session.is_current(&project));
-        assert!(project.undo_gain_edit().unwrap());
-        assert_eq!(project.manual_gain_edits()[0].points[0].gain, 0.5);
         std::fs::remove_dir_all(root).unwrap();
     }
 

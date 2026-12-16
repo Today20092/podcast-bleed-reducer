@@ -1,13 +1,8 @@
 //! The durable session aggregate: sources, human decisions and current-result identity.
-mod constraints;
 mod persistence;
 mod recovery;
 mod references;
 
-pub use constraints::{
-    BoundProtection, EnvelopePoint, GainConstraints, GainEditDraft, GainPointDrag,
-    GainRegionAction, ManualGainEdit, ManualInterpolation, Protection,
-};
 pub use references::{ReferenceLabel, ReferenceReadiness, SpeakerMapping, reference_readiness};
 
 use crate::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
@@ -161,18 +156,20 @@ pub struct Project {
     #[serde(skip)]
     reference_history: UndoStack<Vec<ReferenceLabel>>,
     #[serde(skip)]
-    gain_history: UndoStack<GainConstraints>,
-    #[serde(skip)]
     sound_history: UndoStack<AutomixParameters>,
-    manual_edits: Vec<ManualGainEdit>,
-    bound_protections: Vec<BoundProtection>,
+    /// Manual gain edits and protections from older releases, never applied. The fields stay
+    /// in the format, always saved empty, so those releases can still open the project.
+    #[serde(default)]
+    manual_edits: Vec<serde_json::Value>,
+    #[serde(default)]
+    bound_protections: Vec<serde_json::Value>,
+    #[serde(skip)]
+    removed_gain_edits: bool,
     pending_rebind: Vec<TrackId>,
     parameters: AutomixParameters,
     ownership_enabled: bool,
     #[serde(skip)]
     ownership: OwnershipSettings,
-    #[serde(skip)]
-    protections: Vec<Protection>,
     #[serde(skip)]
     runtime_order: Vec<TrackId>,
     #[serde(skip)]
@@ -244,15 +241,14 @@ impl Project {
             references: vec![],
             next_reference_id: 1,
             reference_history: UndoStack::default(),
-            gain_history: UndoStack::default(),
             sound_history: UndoStack::default(),
             manual_edits: vec![],
             bound_protections: vec![],
+            removed_gain_edits: false,
             pending_rebind: vec![],
             parameters: AutomixParameters::default(),
             ownership_enabled: true,
             ownership: OwnershipSettings::default(),
-            protections: vec![],
             runtime_order: vec![],
             calibration_notice: None,
             review_states: BTreeMap::new(),
@@ -296,15 +292,7 @@ impl Project {
             })
             .collect()
     }
-    fn binding_current(&self, binding: &SourceBinding) -> bool {
-        self.source(binding.track).is_ok_and(|s| {
-            s.available
-                && s.fingerprint == binding.fingerprint
-                && !self.pending_rebind.contains(&s.track_id)
-                && s.stamp_is_current()
-        })
-    }
-    /// Tracks `binding_current` would accept now, reading each source's stamp once.
+    /// Available, reviewed and unchanged tracks, reading each source's stamp once.
     fn current_tracks(&self) -> Vec<(TrackId, &str)> {
         self.sources
             .iter()
@@ -409,7 +397,6 @@ impl Project {
         }
         self.parameters.validate().map_err(io_error)?;
         self.validate_references()?;
-        self.validate_constraints(&self.manual_edits, &self.bound_protections)?;
         if let Some(recipe) = &self.analysis_recipe
             && (recipe.decoder.is_empty()
                 || recipe.resampler.is_empty()
@@ -433,31 +420,6 @@ impl Project {
     fn rebuild_runtime(&mut self) -> io::Result<()> {
         self.runtime_order = self.sources.iter().map(|s| s.track_id).collect();
         let current = self.current_tracks();
-        let protections = self
-            .bound_protections
-            .iter()
-            .filter(|p| all_current(&current, &p.sources))
-            .flat_map(|p| {
-                let tracks: Vec<_> = if p.track.is_none() && p.sources.len() == self.sources.len() {
-                    vec![None]
-                } else {
-                    p.sources
-                        .iter()
-                        .filter(|binding| p.track.is_none_or(|id| id == binding.track))
-                        .map(|binding| {
-                            self.sources
-                                .iter()
-                                .position(|source| source.track_id == binding.track)
-                        })
-                        .collect()
-                };
-                tracks.into_iter().map(|track| Protection {
-                    track,
-                    start: p.range.start,
-                    end: p.range.end,
-                })
-            })
-            .collect();
         let ready = self.sources.iter().all(|s| s.available) && self.pending_rebind.is_empty();
         let mut examples = vec![];
         if ready {
@@ -493,7 +455,6 @@ impl Project {
                 }
             }
         }
-        self.protections = protections;
         self.ownership = OwnershipSettings {
             enabled: self.ownership_enabled,
             examples,
@@ -570,7 +531,6 @@ impl Project {
             &self.sources,
             self.supplied_alignment,
             &self.references,
-            self.gain_constraints(),
             self.parameters,
             &self.analysis_recipe,
             &self.result,
@@ -920,18 +880,6 @@ impl Project {
                     }
                 }
             }
-            for protection in &mut next.bound_protections {
-                for binding in &mut protection.sources {
-                    if binding.track == track {
-                        binding.fingerprint = fingerprint.clone();
-                    }
-                }
-            }
-            for edit in &mut next.manual_edits {
-                if edit.source.track == track {
-                    edit.source.fingerprint = fingerprint.clone();
-                }
-            }
             next.pending_rebind.retain(|&id| id != track);
             next.invalidate("Source decisions rebound after explicit review; Analyze is required.");
             Ok(())
@@ -1139,33 +1087,10 @@ mod tests {
         Project::create(root.join("session.cleanslate"), sources.to_vec()).unwrap()
     }
 
-    fn edits(project: &Project, gain: f32, count: u64) -> Vec<ManualGainEdit> {
-        (0..count)
-            .map(|index| ManualGainEdit {
-                id: index + 1,
-                source: project.bindings()[0].clone(),
-                points: vec![
-                    EnvelopePoint {
-                        time: index * 100,
-                        gain,
-                    },
-                    EnvelopePoint {
-                        time: index * 100 + 50,
-                        gain: 0.1,
-                    },
-                ],
-                interpolation: ManualInterpolation::Linear,
-            })
-            .collect()
-    }
-
     #[test]
     fn content_identity_keeps_the_digest_saved_by_earlier_versions() {
         let root = crate::audio_io::multichannel_tests::root();
         let mut project = project(&root);
-        project
-            .replace_manual_gain_edits(edits(&project, 0.3, 3))
-            .unwrap();
         project
             .add_reference_label(
                 TimeRange::new(0, TICKS_PER_SECOND).unwrap(),
@@ -1198,9 +1123,6 @@ mod tests {
         for start in 0..8 {
             let start = start * TICKS_PER_SECOND / 8;
             project
-                .protect_range(start, start + TICKS_PER_SECOND / 8)
-                .unwrap();
-            project
                 .add_reference_label(
                     TimeRange::new(start, start + TICKS_PER_SECOND / 2).unwrap(),
                     vec![],
@@ -1211,7 +1133,6 @@ mod tests {
         STAMP_CHECKS.with(|count| count.set(0));
         project.rebuild_runtime().unwrap();
         assert_eq!(STAMP_CHECKS.with(std::cell::Cell::get), 2);
-        assert_eq!(project.protections.len(), 8);
         assert!(!project.ownership.examples.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1241,10 +1162,9 @@ mod tests {
             parameters.attenuation_db = -10.0 - step as f32;
             project.set_parameters(parameters).unwrap();
         }
-        let mut broken = edits(&project, 0.5, 1);
-        broken[0].points.truncate(1);
-        assert!(project.replace_manual_gain_edits(broken).is_err());
-        assert!(project.manual_gain_edits().is_empty());
+        let mut broken = project.parameters();
+        broken.attenuation_db = f32::NAN;
+        assert!(project.set_parameters(broken).is_err());
         project.flush_recovery().unwrap();
         let saved = Project::open(project.path()).unwrap();
         assert_eq!(saved.parameters().attenuation_db, -29.0);

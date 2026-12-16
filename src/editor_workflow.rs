@@ -8,12 +8,11 @@ use std::{
     },
 };
 
-/// Current automatic and manual gain, ready to draw and audition.
+/// Current automatic gain, ready to draw and audition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalysisPreview {
     pub stems: Vec<std::path::PathBuf>,
     pub envelopes: Arc<[crate::GainEnvelope]>,
-    pub protections: Vec<crate::Protection>,
     pub parameters: crate::AutomixParameters,
 }
 
@@ -431,7 +430,6 @@ impl EditorAnalysisResult {
         crate::AnalysisPreview {
             stems: project.source_paths(),
             envelopes: effective.envelopes.clone(),
-            protections: project.protections().to_vec(),
             parameters: project.parameters(),
         }
     }

@@ -18,3 +18,11 @@ pub use prepared_analysis::{
     JointDiagnostics, LegacyPreview, PreviewCache, PreviewCacheStats, preview_stage,
 };
 pub use review::{Comparison, ReportedDecision, ReviewRegion, ReviewWorkspace};
+
+/// A range this detector leaves at unity. The editor has no protections.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Protection {
+    pub track: Option<usize>,
+    pub start: crate::TimePosition,
+    pub end: crate::TimePosition,
+}
