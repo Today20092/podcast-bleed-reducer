@@ -1,7 +1,7 @@
 # Let users choose project save locations and reuse parameter presets
 
 Status: claimed
-Assignee: t3/a58c6834
+Assignee: t3/1b1ae493
 Readiness: ready-for-agent
 Type: feature
 Blocked by: 02, 41, 51, 63 (all done at specification acceptance)
@@ -131,3 +131,5 @@ Default mirrors `AutomixParameters::default()` in `src/engine.rs`; Gentle and St
 Remaining unchecked items need native desktop interaction (no computer-use tool was available to this agent), so the ticket stays claimed: (1) reproduce the save workflow in the GUI and record the build; (2) first-save/repeated-save/Save As through menu, toolbar and shortcut, with native chooser cancellation, overwrite rejection and permission/disk failures; (3) native preset dialog checks — cancelled confirmation (code returns before any mutation, `src/app/presets.rs:89`, but this is not observed natively), restart persistence through the dialog; (4) keyboard use, supported themes, compact layout and visible error messages. Owner or a computer-use-enabled agent must run these; nothing here claims them.
 
 2026-12-16 — Reclaimed by t3/a58c6834 on branch `feat/project-save-presets-ticket-100` from `9b3b513`. The earlier Codex and 2026-12-11 sessions are gone and left no reservation, so `scripts/ticket.ps1` reported a Markdown-only claim it cannot hand off or release. The reservation was written with the script's own coordination functions and confirmed by `ticket.ps1 claim`. Branch `codex/ticket-100-2026-12-11` held no code missing from main: only the 2026-12-11 note above (copied here) and ticket 103/109 resource-guard commits outside this ticket.
+
+2026-12-16 — Handed off from t3/a58c6834 to t3/1b1ae493 with `scripts/ticket.ps1 handoff`/`claim` on branch `feat/finish-project-save-presets`. The t3/a58c6834 session was cut off by a session restart before any acceptance work; its only commit is the reclaim note above. This session finishes the native acceptance items.
