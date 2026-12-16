@@ -1,6 +1,7 @@
 # Make WAV export completion and failures visible
 
-Status: open
+Status: claimed
+Assignee: t3/8c0c9961-136266a53b0c44fb
 Readiness: ready-for-agent
 Type: task
 Blocked by: 28, 51
