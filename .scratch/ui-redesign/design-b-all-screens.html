@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CleanSlate B: every screen</title>
+<style>
+:root{--text:#f1f3f8;--mute:#8a93a8;--line:#ffffff14;--accent:#7fb2ff;--gold:#ffd479;--s1:#43e0cc;--s2:#ffb45e;--s3:#c79bff;--room:#8b96ac;--bad:#ff7d87;--ok:#6fe3a0}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#07080b;color:var(--text);font:13px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{background:linear-gradient(#2a303d,#20252f);border:1px solid var(--line);border-radius:9px;padding:6px 13px;cursor:pointer;box-shadow:inset 0 1px #ffffff0d,0 1px 2px #0006;white-space:nowrap}
+button:hover{filter:brightness(1.2)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.p{background:linear-gradient(#9cc5ff,#6c9ff2);color:#08132b;font-weight:600;border-color:#b9d6ff55;box-shadow:0 0 18px #6c9ff255}
+.g{background:none;border-color:transparent;box-shadow:none;color:#b4bccd}
+.d{color:var(--bad)}
+button:disabled{opacity:.4}
+nav{padding:8px;display:grid;gap:6px}
+nav div{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+nav span{color:var(--mute);width:62px;font-size:11px;text-transform:uppercase}
+nav button{padding:3px 9px;font-size:12px}
+nav button[aria-pressed=true]{background:#f1f3f8;color:#111}
+#fit{overflow:hidden;width:100%}
+#stage{width:1280px;height:800px;transform-origin:0 0;position:relative;display:flex;flex-direction:column;background:radial-gradient(1200px 500px at 50% -10%,#1d2435,#0d0f15 70%);border-radius:14px;overflow:hidden}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);background:#ffffff05}
+.logo{width:22px;height:22px;border-radius:7px;background:conic-gradient(from 210deg,var(--s1),var(--accent),var(--s3),var(--s1));box-shadow:0 0 14px #7fb2ff66}
+.title{font-size:15px;font-weight:600}
+.sp{flex:1}.m{color:var(--mute)}.row{display:flex;align-items:center;gap:10px}.col{display:flex;flex-direction:column;gap:10px}
+.steps{display:flex;background:#0007;border:1px solid var(--line);border-radius:30px;padding:3px}
+.steps span{padding:4px 18px;border-radius:30px;color:var(--mute)}
+.steps .on{background:linear-gradient(#323b50,#272e3f);color:#fff;box-shadow:0 0 12px #7fb2ff33}
+.tracks{flex:1;display:flex;flex-direction:column;gap:6px;padding:8px 12px;min-height:0}
+.ruler{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;padding:0 8px}
+.track{flex:1;position:relative;border-radius:12px;background:linear-gradient(#141822,#10131b);border:1px solid var(--line);min-height:0;overflow:hidden}
+.th{position:absolute;inset:7px 10px auto;display:flex;gap:8px;align-items:center;z-index:3}
+.dot{width:9px;height:9px;border-radius:9px;background:var(--c);box-shadow:0 0 9px var(--c)}
+.track>svg{position:absolute;left:0;top:34px;width:100%;height:calc(100% - 38px)}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:30px;padding:2px 10px;font-size:12px;background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);box-shadow:none}
+.chip.need{border-style:dashed;background:none}
+.ex{position:absolute;top:34px;bottom:4px;border:1.5px solid var(--c);border-radius:6px;background:color-mix(in srgb,var(--c) 16%,transparent);z-index:2}
+.cut{position:absolute;top:34px;bottom:4px;background:linear-gradient(#ff5d6c2b,#ff5d6c0d)}
+.head{position:absolute;left:47%;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 10px #fff;z-index:2}
+.follow{position:absolute;left:48%;top:6px;width:112px;font-size:11px;z-index:4}
+.follow i{display:block;height:5px;border-radius:5px;background:#ffffff1a;overflow:hidden}.follow b{display:block;height:100%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.dock{margin:0 12px;border-radius:16px;display:flex;align-items:center;justify-content:center;gap:30px;padding:8px 18px;background:linear-gradient(#222836,#161a24);border:1px solid var(--line);box-shadow:0 10px 30px #0008,inset 0 1px #ffffff10}
+.dial{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:70px;font-size:11px;color:var(--mute)}.dial b{font-size:13px;color:var(--text)}
+.transport{display:flex;align-items:center;gap:10px;padding:8px 16px}
+.seg{display:inline-flex;background:#0007;border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
+.seg span{padding:4px 12px;border-radius:8px;color:var(--mute)}.seg .on{background:#333d55;color:#fff}
+.vol{width:120px;height:4px;border-radius:4px;background:linear-gradient(90deg,var(--accent) 70%,#ffffff22 70%)}
+.ov{position:absolute;inset:0;background:#04050acc;display:grid;place-items:center;z-index:9}
+.win{width:460px;max-height:760px;background:linear-gradient(#1f2431,#151923);border:1px solid #ffffff1f;border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:12px;box-shadow:0 30px 80px #000c,inset 0 1px #ffffff14}
+.win h1{font-size:19px;font-weight:600}
+h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.card{background:#00000040;border:1px solid var(--line);border-radius:11px;padding:9px 12px}
+input[type=text]{flex:1;background:#0008;border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-width:0}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+.pop{position:absolute;z-index:8;background:#242a38;border:1px solid #ffffff26;border-radius:12px;padding:8px;box-shadow:0 16px 40px #000b;display:flex;flex-direction:column;gap:2px;min-width:180px}
+.pop button{text-align:left}
+.prog{height:5px;border-radius:5px;background:#ffffff14;overflow:hidden}.prog b{display:block;height:100%;background:linear-gradient(90deg,var(--s1),var(--accent));box-shadow:0 0 12px var(--accent)}
+.toast{display:flex;gap:12px;align-items:center;margin:8px 12px 0;padding:8px 14px;border-radius:11px;background:#1b2130;border:1px solid var(--line)}
+kbd{font:600 11px "Segoe UI",sans-serif;background:#0008;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px}
+</style></head><body>
+<nav id="nav" aria-label="Screens"></nav>
+<div id="fit"><div id="stage"></div></div>
+<script>
+const G={Start:["Welcome","Import window","Loading"],Edit:["Marking","Who is talking?","Example clicked","All examples","Analyzing","Listening","Gain editing","Source problem"],Export:["Export","Exporting","Exported"],More:["Menu","Project files","Presets","Settings","Shortcuts","Help","About","Purchase","Updates","Confirm close"]};
+let cur="Marking";
+const C=["var(--s1)","var(--s2)","var(--s3)"],N=["Speaker 1","Speaker 2","Speaker 3"];
+const env=(s,x)=>Math.sin(x/19+s*2.1)+Math.sin(x/8+s)>.55;
+function wave(s,cut){let p="",q="";for(let x=0;x<420;x++){const h=env(s,x)?9+36*Math.abs(Math.sin(x*1.7+s)*Math.sin(x/5)):1+Math.abs(Math.sin(x*3))*1.5;p+=`M${x*3} ${50-h}V${50+h}`}
+if(cut){let y0;for(let x=0;x<=420;x+=2){const t=[-6,-3,0,3,6].reduce((a,o)=>a+env(s,x+o),0)/5;q+=(x?"L":"M")+x*3+" "+(88-76*t)}}return [p,q]}
+function track(i,o){const [p,q]=wave(i+1,o.cut),c=C[i];const have=o.all||i===0;
+return `<div class="track" style="--c:${c}"><div class="th"><span class="dot"></span><b>${N[i]}</b>${o.load?`<span class="m">Tr${i+5}</span>`:o.bad&&i===1?`<span class="chip" style="--c:var(--bad)">File not found</span><button>Relink</button>`:have?`<button class="chip">✓ ${o.all?2:1} example${o.all?"s":""}</button>`:`<button class="chip need">+ Mark a solo moment</button>`}<span class="sp"></span>${o.load?'<button class="g" aria-label="Remove track">✕</button>':o.gain?'<button>Preserve</button><button>Attenuate</button>':'<button class="g">Solo</button>'}</div>
+<svg viewBox="0 0 1260 100" preserveAspectRatio="none" aria-hidden="true" style="opacity:${o.load||(o.bad&&i===1)?.2:1}"><path d="${p}" stroke="${c}" stroke-width="2" fill="none" opacity=".85"/>${q?`<path d="${q}V0H0Z" fill="#ff5d6c" opacity=".12"/><path d="${q}" stroke="var(--gold)" stroke-width="6" opacity=".18" fill="none" vector-effect="non-scaling-stroke"/><path d="${q}" stroke="var(--gold)" stroke-width="1.8" fill="none" vector-effect="non-scaling-stroke"/>`:""}</svg>
+${!o.load&&have?`<div class="ex" style="left:${13+i*14}%;width:5%"></div>`:""}
+${o.gain&&i===0?`<div class="ex" style="--c:var(--accent);left:40%;width:18%"></div>${[40,45,53,58].map((l,k)=>`<div style="position:absolute;left:${l}%;top:${k%3?45:70}%;width:11px;height:11px;border-radius:9px;background:#fff;box-shadow:0 0 10px var(--gold);z-index:5"></div>`).join("")}`:""}
+${o.meter?`<div class="follow">${i?"Inactive · 9%":"Active · 100%"}<i><b style="width:${i?9:100}%"></b></i></div><div class="head"></div>`:""}</div>`}
+function dial(l,v,pos,z){const a=(-135+270*pos)*Math.PI/180,x=r=>32+r*Math.sin(a),y=r=>32-r*Math.cos(a);
+return `<div class="dial" role="slider" tabindex="0" aria-label="${l}" aria-valuetext="${v}"><svg width="${z}" height="${z}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="k" x2="0" y2="1"><stop stop-color="#465068"/><stop offset="1" stop-color="#1a1e29"/></linearGradient></defs><path d="M13 51A27 27 0 1 1 51 51" fill="none" stroke="#ffffff17" stroke-width="4" stroke-linecap="round"/><path d="M13 51A27 27 0 ${270*pos>180?1:0} 1 ${x(27)} ${y(27)}" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" style="filter:drop-shadow(0 0 4px var(--accent))"/><circle cx="32" cy="32" r="20" fill="url(#k)" stroke="#000" stroke-width="1.5"/><path d="M${x(7)} ${y(7)}L${x(17)} ${y(17)}" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg><b>${v}</b>${l}</div>`}
+const steps=n=>`<div class="steps">${["Mark","Listen","Export"].map((s,i)=>`<span class="${i===n?"on":""}">${s}</span>`).join("")}</div>`;
+const bar=(o)=>`<div class="bar"><span class="logo"></span><span class="title">${o.empty?"CleanSlate":"Episode 12"}</span>${o.empty?"":'<span class="m">Saved</span>'}<span class="sp"></span>${o.empty?"":steps(o.step||0)}<span class="sp"></span>${o.empty?'<button class="g">Open project</button>':'<button class="g">Import</button>'}<button class="g">☰ Menu</button>${o.empty?"":`<button class="p" ${o.step?"":"disabled"}>Export</button>`}</div>`;
+const dock=o=>`<div class="dock"><button class="chip ${o.all?"":"need"}" style="--c:var(--room)">${o.all?"✓ Room tone":"+ Room tone"}</button>${dial("Reduce","−18 dB",.62,70)}${dial("Fade to full","50 ms",.12,52)}${dial("Fade to reduced","500 ms",.32,52)}${dial("Ignore gaps under","768 ms",.2,52)}<div class="col" style="gap:5px"><button>Presets</button><div class="row" style="gap:4px"><button class="g" aria-label="Undo">↶</button><button class="g" aria-label="Redo">↷</button><button class="g">Mute</button></div></div></div>`;
+const transport=o=>`<div class="transport"><button aria-label="Back to start">⏮</button><button class="p" aria-label="Play">▶</button><button aria-label="Stop">■</button><span style="font-size:17px">00:42.310</span><span class="sp"></span><div class="seg"><span class="${o.meter?"":"on"}">Original</span><span class="${o.meter?"on":""}">Processed</span><span>Removed</span></div><span class="sp"></span><div class="seg"><span class="on">Follow</span><span>Lock</span><span>Center</span><span>Meters</span></div><span class="vol" role="img" aria-label="Monitor −6 dB"></span></div>`;
+function editor(o={}){return bar(o)+(o.banner||"")+`<div class="tracks"><div class="ruler">${["0:00","2:00","4:00","6:00","8:00","10:00","12:00"].map(t=>`<span>${t}</span>`).join("")}</div>${[0,1,2].map(i=>track(i,o)).join("")}</div>${o.load?"":dock(o)+transport(o)}`}
+const win=(h,w)=>`<div class="ov"><div class="win" role="dialog" style="width:${w||460}px">${h}</div></div>`;
+const acts=(...b)=>`<div class="row" style="justify-content:flex-end;margin-top:6px">${b.join("")}</div>`;
+const B=(t,c)=>`<button class="${c||""}">${t}</button>`;
+const list=rows=>rows.map(([a,b])=>`<div class="row card"><span>${a}</span><span class="sp"></span>${b}</div>`).join("");
+const check=(t,on)=>`<label class="row"><input type="checkbox" ${on?"checked":""}>${t}</label>`;
+const base=o=>editor(o||{});
+const ready={all:1,cut:1,step:1};
+const S={
+"Welcome":()=>bar({empty:1})+`<div style="flex:1;display:grid;place-items:center;padding:30px"><div class="col" style="align-items:center;gap:16px;width:620px;padding:60px;border:1.5px dashed #7fb2ff66;border-radius:24px;background:#7fb2ff0a"><span class="logo" style="width:64px;height:64px;border-radius:18px"></span><div style="font-size:26px;font-weight:600">Drop your speaker tracks</div><div class="m">One file per mic, or one multichannel WAV</div>${B("Import tracks","p")}</div></div>`,
+"Import window":()=>bar({empty:1})+win(`<div><h1>Import 3 tracks</h1><div class="m">260914-T003.WAV</div></div>${["Tr5","Tr6","Tr7"].map((v,i)=>`<div class="row card" style="--c:${C[i]}"><input type="checkbox" checked aria-label="Channel ${i+1}"><span class="dot"></span><input type="text" value="${v}" aria-label="Name"><span class="m">Ch ${i+1}</span></div>`).join("")}${acts(B("Cancel","g"),B("Import","p"))}`),
+"Loading":()=>editor({load:1,banner:`<div class="toast"><span>Preparing 3 tracks</span><div class="prog" style="flex:1"><b style="width:16%"></b></div><span class="m">16%</span>${B("Cancel","g")}</div>`}),
+"Marking":()=>base({banner:`<div class="toast"><span class="dot" style="--c:var(--accent)"></span><span>Drag across a moment where only one person is talking</span><span class="sp"></span><span class="m">1 of 4</span></div>`}),
+"Who is talking?":()=>base()+`<div class="pop" style="left:560px;top:250px"><h2 style="padding:4px 8px">Who is talking?</h2>${N.map((n,i)=>`<button class="g row" style="--c:${C[i]}"><span class="dot"></span>${n}<span class="sp"></span><kbd>${i+1}</kbd></button>`).join("")}<button class="g row" style="--c:var(--room)"><span class="dot"></span>Room tone<span class="sp"></span><kbd>R</kbd></button>${B("Save example","p")}</div>`,
+"Example clicked":()=>base()+`<div class="pop" style="left:240px;top:185px"><div style="padding:4px 8px"><b>Speaker 1</b><div class="m">4:07.9 · 0.8 s</div></div>${B("▶  Play","g")}${B("Change speakers","g")}${B("Delete","g d")}</div>`,
+"All examples":()=>base({all:1})+win(`<div class="row"><h1>Examples</h1><span class="sp"></span><button class="g" aria-label="Close">✕</button></div>${list([...N,"Room tone"].map((n,i)=>[`<span class="row" style="--c:${C[i]||"var(--room)"}"><span class="dot"></span>${n}<span class="m">4:0${i+2} · 0.8 s</span></span>`,B("▶","g")+B("Show","g")+B("Delete","g d")]))}`,520),
+"Analyzing":()=>editor({all:1,banner:`<div class="toast"><span>Analyzing</span><span class="m">Speaker 2 of 3</span><div class="prog" style="flex:1"><b style="width:58%"></b></div><span class="m">0:12</span>${B("Cancel","g")}</div>`}),
+"Listening":()=>editor({...ready,meter:1}),
+"Gain editing":()=>editor({...ready,gain:1,banner:`<div class="toast"><b>Editing gain</b><span class="m">Speaker 1 · 4:51 – 6:58</span><span class="sp"></span>${B("Add point")}${B("Remove override","d")}${B("Undo","g")}${B("Redo","g")}${B("Done","p")}</div>`}),
+"Source problem":()=>editor({all:1,bad:1,banner:`<div class="toast" style="border-color:#ff7d8766"><span class="dot" style="--c:var(--bad)"></span><span>Speaker 2’s file moved. Relink it to continue.</span><span class="sp"></span>${B("Recheck files")}</div>`}),
+"Export":()=>editor(ready)+win(`<div><h1>Export audio</h1><div class="m">3 tracks · original sample rates</div></div><h2>Layout</h2><div class="seg"><span class="on">Separate WAV files</span><span>One multichannel WAV</span></div><h2>Format</h2><div class="seg"><span class="on">Keep source format</span><span>24-bit</span><span>32-bit float</span></div><div class="card m">About 618 MB · a new folder is created, originals stay untouched</div>${acts(B("Cancel","g"),B("Choose folder and export","p"))}`),
+"Exporting":()=>editor(ready)+win(`<h1>Saving WAV files</h1><div class="prog"><b style="width:64%"></b></div><div class="row m"><span>Speaker 2 of 3</span><span class="sp"></span>64%</div>${acts(B("Cancel","g"))}`,400),
+"Exported":()=>editor({...ready,step:2})+win(`<h1><span style="color:var(--ok)">✓</span> Export complete</h1><div class="card">CleanSlate export<div class="m">D:\\Podcasts\\Episode 12</div></div>${acts(B("Done","g"),B("Open folder","p"))}`,400),
+"Menu":()=>base({all:1})+`<div class="pop" style="right:16px;top:52px;min-width:290px">${[["New project",""],["Open project",""],["Save","Ctrl+S"],["Save as…","Ctrl+Shift+S"],["Project files",""],0,["Settings",""],["Keyboard shortcuts","Ctrl+/"],["Help","Alt+H"],0,["Check for updates",""],["Report a bug ↗",""],["GitHub ↗",""],["About",""],["Purchase CleanSlate",""]].map(r=>r?`<button class="g row">${r[0]}<span class="sp"></span><span class="m">${r[1]}</span></button>`:'<div style="border-top:1px solid var(--line);margin:4px"></div>').join("")}</div>`,
+"Project files":()=>base({all:1})+win(`<h1>Project files</h1><div class="card row"><span>D:\\Podcasts\\Episode 12.cleanslate</span><span class="sp"></span>${B("Copy path","g")}</div><h2>Audio · read only</h2>${list(N.map((n,i)=>[`<span class="row" style="--c:${C[i]}"><span class="dot"></span>${n}<span class="m">260914-T003.WAV · Ch ${i+1}</span></span>`,B("Relink","g")]))}${check("Tracks start at the same moment",1)}${acts(B("Recheck files","g"),B("Done","p"))}`,540),
+"Presets":()=>base({all:1})+win(`<h1>Sound presets</h1>${list([["Default","<span class='m'>in use</span>"],["Gentle",""],["Strong",""],["My studio",B("Rename","g")+B("Delete","g d")]])}<div class="row"><input type="text" placeholder="New preset name" aria-label="New preset name">${B("Save current")}</div>${acts(B("Close","g"),B("Apply","p"))}`),
+"Settings":()=>base({all:1})+win(`<h1>Settings</h1><h2>Appearance</h2><div class="seg"><span class="on">Dark</span><span>Light</span></div><h2>Timeline</h2>${check("Unlock playhead when zooming")}<h2>Keyboard</h2>${list([["Shortcuts",B("Customize")]])}${acts(B("Restore defaults","g"),B("Done","p"))}`),
+"Shortcuts":()=>base({all:1})+win(`<div class="row"><h1>Keyboard shortcuts</h1><span class="sp"></span><input type="text" placeholder="Search" aria-label="Search shortcuts" style="flex:0 0 200px"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${[["Play or stop","Space"],["Seek to start","Home"],["Monitor Original","1"],["Monitor Processed","2"],["Monitor Removed","3"],["Fit recording","F"],["Fit selection","Shift F"],["Center playhead","C"],["Playhead lock","L"],["Catch up","Shift C"],["Save project","Ctrl S"],["Undo","Ctrl Z"],["Save example","S"],["Clear speakers","R"],["Open menu","Alt M"],["All shortcuts","Ctrl /"]].map(([a,k])=>`<div class="row card"><span>${a}</span><span class="sp"></span><kbd>${k}</kbd></div>`).join("")}</div>${acts(B("Restore all defaults","g"),B("Done","p"))}`,620),
+"Help":()=>base({all:1})+win(`<h1>Help</h1>${[["1","Import","One track per mic"],["2","Mark","One solo example each, plus a quiet moment"],["3","Listen","Compare Original, Processed, Removed"],["4","Export","Originals are never changed"]].map(([n,a,b])=>`<div class="row card"><span class="logo" style="display:grid;place-items:center;color:#000;font-weight:700">${n}</span><div><b>${a}</b><div class="m">${b}</div></div></div>`).join("")}${acts(B("Keyboard shortcuts","g"),B("Close","p"))}`),
+"About":()=>base({all:1})+win(`<div class="col" style="align-items:center"><span class="logo" style="width:56px;height:56px;border-radius:16px"></span><h1>CleanSlate</h1><span class="m">Version 1.2.0 · Windows (x86_64)</span><span>Local, non-destructive podcast automixer</span><span class="m">MIT · © 2026 CleanSlate contributors<br>Icons: Lucide (ISC / MIT)</span></div>${acts(B("Copy version info","g"),B("Purchase","g"),B("Close","p"))}`,400),
+"Purchase":()=>base({all:1})+win(`<div><h1>Free to use. Yours to support.</h1><div class="m">Optional. Every feature stays free.</div></div>${B("Buy once on Ko-fi · choose an amount","p")}${B("GitHub Sponsors · once or monthly")}${B("View roadmap","g")}<div class="row">${check("Don’t show again")}<span class="sp"></span>${B("Continue","g")}</div><div class="m" style="font-size:11px">Opens your browser. No payment details enter CleanSlate.</div>`,420),
+"Updates":()=>base({all:1})+win(`<h1>Update available</h1><div class="card row"><span class="m">1.2.0</span><span>→</span><b>1.3.0</b><span class="sp"></span><span class="chip" style="--c:var(--ok)">Verified download</span></div><div class="prog"><b style="width:100%"></b></div>${check("Include test versions")}${acts(B("Later","g"),B("Manual download","g"),B("Restart and install","p"))}`),
+"Confirm close":()=>base({all:1})+win(`<h1>Save changes to Episode 12?</h1><div class="m">Your examples and sound edits aren’t saved yet.</div>${acts(B("Don’t save","g d"),B("Cancel","g"),B("Save","p"))}`,400)};
+document.getElementById("nav").innerHTML=Object.entries(G).map(([g,v])=>`<div><span>${g}</span>${v.map(n=>`<button data-n="${n}">${n}</button>`).join("")}</div>`).join("");
+const $=i=>document.getElementById(i);
+function fit(){const k=Math.min(1,$("fit").clientWidth/1280);$("stage").style.transform=`scale(${k})`;$("fit").style.height=800*k+"px"}
+function draw(){$("stage").innerHTML=S[cur]();document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.n===cur));fit()}
+$("nav").addEventListener("click",e=>{const b=e.target.closest("button");if(b){cur=b.dataset.n;draw()}});
+addEventListener("resize",fit);draw();
+</script></body></html>
