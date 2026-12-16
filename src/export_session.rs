@@ -61,6 +61,8 @@ pub(crate) struct ExportSession {
     pub dialog: Option<ExportDialog>,
     /// Why the prepared WAV files cannot be delivered.
     pub error: Option<String>,
+    /// How the last export the user asked for ended: its destination, or why it failed.
+    pub outcome: Option<Result<PathBuf, String>>,
     generation: Arc<RenderGeneration>,
     rendering: Option<Rendering>,
     saving: Option<Saving>,
@@ -199,11 +201,13 @@ impl ExportSession {
     /// Accept a finished render into `project`, or report a finished delivery.
     pub(crate) fn poll(&mut self, project: Option<&mut Project>) -> Option<ExportUpdate> {
         if let Some(saving) = &self.saving {
-            let message = match received(&saving.result, "Saving WAV files stopped unexpectedly")? {
+            let completed = received(&saving.result, "Saving WAV files stopped unexpectedly")?;
+            let message = match &completed {
                 Ok(destination) => format!("WAV files saved to {}", destination.display()),
                 Err(error) => format!("WAV files were not saved: {error}"),
             };
             self.saving = None;
+            self.outcome = Some(completed);
             return Some(ExportUpdate {
                 message,
                 deliver: None,
@@ -236,6 +240,9 @@ impl ExportSession {
                 },
             },
         };
+        if rendering.then.is_some() {
+            self.outcome = Some(Err(message.clone()));
+        }
         Some(ExportUpdate { message, deliver })
     }
 
