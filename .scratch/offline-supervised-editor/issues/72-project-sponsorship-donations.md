@@ -1,8 +1,8 @@
 # Make project sponsorship visible in the GUI and repository
 
-Status: claimed
-Assignee: Codex
-Implementation readiness: needs-info (savings stage; optional purchase stage accepted)
+Status: done
+Assignee: t3/delegated-64ada2f7
+Implementation readiness: ready-for-agent
 Type: feature
 Blocked by: none
 Related: 63, 71
@@ -30,14 +30,36 @@ The owner requested work on this ticket on 2026-10-23. Preparation is claimed; i
 ## Acceptance
 
 - [x] Verified destinations are recorded here; GUI, README, GitHub funding configuration and relevant help use consistent links and recipient identity. Owner-supplied Ko-fi plus existing funding metadata; public Sponsors page verified. Checkout not exercised.
-- [ ] Startup copy communicates free/open-source status and voluntary user support; Continue, dismissal, persisted suppression and Help reopening work with keyboard navigation, compact layouts and supported themes.
+- [x] Startup copy communicates free/open-source status and voluntary user support; Continue, dismissal, persisted suppression and Help reopening work with keyboard navigation, compact layouts and supported themes. Checked 2026-12-16 in Dark and Light at 1400×900 and 760×560; see Results.
 - [x] Unavailable/offline/browser-launch failure states leave the editor usable with clear feedback. No startup network request is required to show the message, and no payment data is handled by CleanSlate. Browser failure injection passed; real checkout remains untested.
 - [x] No donation gate or repeated prompt interrupts working sessions. The registered support action and any shortcut follow the existing command contract. Full-app free use and optional purchase wording are the accepted model.
-- [ ] Test preference persistence and the meaningful support-flow failure paths. Check destination consistency without making a payment; review rendered README/funding configuration and the GUI through the standard GUI development workflow.
-- [ ] Savings-stage baseline/formula, local storage and counting rules are documented and covered by small tests for repeat processing, failed/cancelled jobs, reopening and reset. Unsupported numeric savings claims are absent.
-- [ ] Record implementation, checks and remaining limits here; do not mark the entire ticket done while its savings stage remains outstanding.
+- [x] Test preference persistence and the meaningful support-flow failure paths. Check destination consistency without making a payment; review rendered README/funding configuration and the GUI through the standard GUI development workflow. Covered by tests and GitHub's parsed funding links on 2026-12-16; see Results.
+- [x] ~~Savings-stage baseline/formula, local storage and counting rules are documented and covered by small tests for repeat processing, failed/cancelled jobs, reopening and reset.~~ Moved to deferred [130](130-time-saved-feedback.md) by the owner on 2026-12-16; this ticket closes without it. Unsupported numeric savings claims are absent.
+- [x] Record implementation, checks and remaining limits here.
 
 ## Results
+
+2026-12-16, t3/delegated-64ada2f7: remaining acceptance met; ticket closed. The savings stage moved to [130](130-time-saved-feedback.md) by owner decision.
+
+Bugs found and fixed:
+
+- In a short window the purchase dialog scrolls, and keyboard selection moved to controls below the fold without scrolling them into view. Selecting a link or Don't show again now scrolls to the controls; selecting Continue scrolls back to the text.
+- Root cause underneath: the inactive `FocusScope` that keeps dialog controls out of Iced focus replaced every widget operation with `unfocus`, so no `snap_to` or `scroll_by` reached any app dialog. End, Page Up/Down and Home in the purchase dialog, About and Settings did nothing. `FocusScope` now forwards scroll, container, text and custom operations, and still unfocuses focusables and drops text-input operations (`src/gui_controls.rs`).
+
+Tests added:
+
+- `purchase_message_startup_follows_persisted_dismissal_across_restarts`: first launch shows the message with Don't show again preselected; Continue persists suppression; the next start stays quiet; Menu reopens it; clearing Don't show again with the keyboard and Escape shows it on the following start; an invalid value or malformed JSON never shows it at startup, reports an error and leaves the file unchanged. Startup preference loading moved into `CleanSlateApp::load_preferences` to make this testable.
+- `purchase_destinations_match_readme_and_github_funding`: the GUI Ko-fi and Sponsors URLs appear in README.md and `site/src/data/site.ts`, and `.github/FUNDING.yml` names the same accounts.
+- `inactive_scope_unfocuses_but_forwards_scrolling`.
+- Existing coverage kept: browser-launch failure, failed preference save, About keyboard reopening, invalid stored value.
+
+Destination consistency, without payment: GitHub's GraphQL `fundingLinks` for the repository return `KO_FI https://ko-fi.com/ayoubab1` and `GITHUB https://github.com/Today20092`, matching the GUI, README, website data and FUNDING.yml. No Ko-fi or Sponsors page was opened and nothing was paid.
+
+Hands-on check: executable built by `scripts/gui-dev.ps1 -BuildOnly` from `a08b14f` (later commits only reformat and change docs), SHA-256 `DA36CF033C97542541ED03FA02BC60255DD2A537C65441EF1D3973920120FC96`. Launched with a separate empty `LOCALAPPDATA` and no project, so no recording or owner project was used; keyboard input sent with SendKeys. In Dark and Light: first launch shows the message; Tab reaches Don't show again; at 760×560 Shift+Tab and Up/Down keep the selected control visible; Enter on Continue wrote `"hide_support_intro": true`; restart stayed quiet; Alt+M → Purchase CleanSlate reopened it; Up and Space cleared Don't show again and Escape wrote `false`; About → Tab Tab Enter reopened it; the next start showed it again. Thirty screenshots and the driver script are in `%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/ticket-72-a08b14f/` beside the tested executable.
+
+Checks: `scripts/check.ps1 -Local` passed: script fixtures, formatting, strict Clippy, 453 tests passed, 20 ignored. The first run failed once in `editor_workflow::timed_public_job_cancellation_retains_previous_completed_analysis` (the analysis finished before the timed cancel under load); it passed three isolated reruns and the full rerun. That timing test is unrelated to this change.
+
+Remaining limits: real checkout on Ko-fi or GitHub Sponsors is untested by design. In Dark, the unchecked checkbox box has low contrast; it is the shared Iced checkbox style, also used by Edit gain points, and is left for a separate styling change. Mac and Linux were not checked by hand.
 
 2026-10-23 owner acceptance: the development GUI was launched through the standard script using a separate project copy. The owner reviewed the purchase flow, accepted its appearance and requested a development commit. This accepts the shown UI; unperformed native matrix/checkout checks and the savings stage remain explicitly open.
 

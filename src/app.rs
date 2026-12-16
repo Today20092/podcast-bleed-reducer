@@ -5130,6 +5130,76 @@ mod app_menu_tests {
     }
 
     #[test]
+    fn purchase_message_startup_follows_persisted_dismissal_across_restarts() {
+        let dir = std::env::temp_dir().join(format!(
+            "cleanslate-purchase-startup-{}",
+            std::process::id()
+        ));
+        let path = dir.join("preferences.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = || {
+            let mut app = CleanSlateApp::default();
+            app.load_preferences(path.clone());
+            app
+        };
+        let enter = || {
+            Message::KeyPressed(
+                keyboard::Key::Named(keyboard::key::Named::Enter),
+                keyboard::Modifiers::empty(),
+            )
+        };
+        // First launch: shown, Don't show again preselected, Continue focused.
+        let mut app = start();
+        assert_eq!(app.app_dialog, Some(AppDialog::Support));
+        assert!(app.hide_support_intro && app.appearance_error.is_none());
+        let _ = app.update(enter());
+        app.collect_saves(true);
+        assert!(app.app_dialog.is_none());
+        // Second launch: suppressed; Menu reopens it and unchecking persists.
+        let mut app = start();
+        assert!(app.app_dialog.is_none());
+        let _ = app.update(menu_action(6));
+        for _ in 0..4 {
+            let _ = app.update(Message::KeyPressed(
+                keyboard::Key::Named(keyboard::key::Named::ArrowDown),
+                keyboard::Modifiers::empty(),
+            ));
+        }
+        let _ = app.update(enter());
+        assert!(!app.hide_support_intro);
+        let _ = app.update(Message::KeyPressed(
+            keyboard::Key::Named(keyboard::key::Named::Escape),
+            keyboard::Modifiers::empty(),
+        ));
+        app.collect_saves(true);
+        assert_eq!(start().app_dialog, Some(AppDialog::Support));
+        // Invalid or unreadable preferences never block startup with the message.
+        for invalid in [r#"{"hide_support_intro":1}"#, "{"] {
+            std::fs::write(&path, invalid).unwrap();
+            let app = start();
+            assert!(app.app_dialog.is_none());
+            assert!(app.appearance_error.is_some());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn purchase_destinations_match_readme_and_github_funding() {
+        let readme = include_str!("../README.md");
+        let funding = include_str!("../.github/FUNDING.yml");
+        let site = include_str!("../site/src/data/site.ts");
+        for link in [AppLink::Purchase, AppLink::Sponsor] {
+            assert!(readme.contains(link.url()), "{}", link.url());
+            assert!(site.contains(link.url()), "{}", link.url());
+        }
+        assert!(funding.contains("ko_fi: ayoubab1"));
+        assert!(funding.contains("github: [Today20092]"));
+        assert!(AppLink::Purchase.url().ends_with("/ayoubab1"));
+        assert!(AppLink::Sponsor.url().ends_with("/Today20092"));
+    }
+
+    #[test]
     fn version_copy_is_allowlisted_and_failures_stay_actionable() {
         assert_eq!(
             version_info("1.2.3", None, "windows", "x86_64"),
@@ -6165,20 +6235,7 @@ fn startup(project: Option<PathBuf>) -> CleanSlateApp {
         return app;
     }
     match appearance::preference_path() {
-        Ok(path) => {
-            (app.appearance, app.appearance_error) = appearance::load(&path);
-            let (shortcuts, unlock, error) = appearance::load_shortcuts(&path);
-            app.shortcuts = shortcuts;
-            app.unlock_playhead_when_zooming = unlock;
-            app.appearance_error = app.appearance_error.or(error);
-            let (hidden, error) = appearance::load_support_intro(&path);
-            app.appearance_error = app.appearance_error.or(error);
-            app.hide_support_intro = hidden.unwrap_or(true);
-            if hidden != Some(true) {
-                app.app_dialog = Some(AppDialog::Support);
-            }
-            app.preferences_path = Some(path);
-        }
+        Ok(path) => app.load_preferences(path),
         Err(error) => app.appearance_error = Some(error),
     }
     if let Some(path) = project {
@@ -7566,6 +7623,21 @@ impl CleanSlateApp {
     }
 
     /// Install finished preference and preset saves. With `wait`, return when all are written.
+    fn load_preferences(&mut self, path: PathBuf) {
+        (self.appearance, self.appearance_error) = appearance::load(&path);
+        let (shortcuts, unlock, error) = appearance::load_shortcuts(&path);
+        self.shortcuts = shortcuts;
+        self.unlock_playhead_when_zooming = unlock;
+        self.appearance_error = self.appearance_error.take().or(error);
+        let (hidden, error) = appearance::load_support_intro(&path);
+        self.appearance_error = self.appearance_error.take().or(error);
+        self.hide_support_intro = hidden.unwrap_or(true);
+        if hidden != Some(true) {
+            self.app_dialog = Some(AppDialog::Support);
+        }
+        self.preferences_path = Some(path);
+    }
+
     fn collect_saves(&mut self, wait: bool) {
         if let Some(error) = self.preference_saves.collect(wait) {
             self.appearance_error = Some(error);
@@ -8319,6 +8391,15 @@ impl CleanSlateApp {
                                 (self.support_selected + 4) % 5
                             } else {
                                 (self.support_selected + 1) % 5
+                            };
+                            // The links and checkbox end the scrolling body; keep the selection visible in compact windows.
+                            return if self.support_selected == 0 {
+                                iced::widget::operation::snap_to(
+                                    "app-dialog",
+                                    iced::widget::operation::RelativeOffset::START,
+                                )
+                            } else {
+                                iced::widget::operation::snap_to_end("app-dialog")
                             };
                         }
                         Named::Enter | Named::Space
