@@ -751,7 +751,7 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
     let error = worker
         .analyze(&project, &directory.join("cache"), &progress, &cancel)
         .unwrap_err();
-    assert!(error.to_string().contains("reference"));
+    assert!(error.to_string().contains("examples need fixing"));
     assert!(worker.last_completed().is_none());
     let snapshot = EditorAnalysisIdentity::capture(&project).unwrap();
     assert!(snapshot.matches(&project));

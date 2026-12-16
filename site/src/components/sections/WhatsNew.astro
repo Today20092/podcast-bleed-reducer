@@ -9,16 +9,17 @@ interface Props {
 
 const { releases, latest } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+// One sentence per release; the full notes stay one click away.
+const firstSentence = (text: string) => text.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? text;
 const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
 ---
 
 <section class="band" id="whats-new" aria-labelledby="new-title">
   <div class="wrap">
-    <h2 class="band-title" id="new-title">What's new</h2>
-    <p class="band-lede">
-      Every published release, newest first, with its new features, improvements and fixes. This list is rebuilt from
-      the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="new-title">What's new</h2>
+      <p class="band-lede">Every app release, newest first. From <a href={`${site.repoUrl}/releases`}>GitHub releases</a>.</p>
+    </header>
 
     <ol class="releases">
       {
@@ -37,8 +38,8 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
             </div>
             <div class="body">
               <h3>{r.title}</h3>
-              {r.summary && <p class="summary">{r.summary}</p>}
-              <details open={r === latest}>
+              {r.summary && <p class="summary">{firstSentence(r.summary)}</p>}
+              <details>
                 <summary>
                   <span class="when-closed">Show all changes</span>
                   <span class="when-open">Hide changes</span>
@@ -125,7 +126,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
   }
   .summary {
     margin: 0.75rem 0 0;
-    max-width: 70ch;
+    max-width: var(--measure);
   }
   details {
     margin-top: 1rem;
@@ -169,7 +170,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
     display: inline;
   }
   .notes {
-    max-width: 72ch;
+    max-width: var(--measure);
     margin-top: 1.25rem;
   }
   .notes :global(h3),
@@ -217,6 +218,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
     overflow-wrap: anywhere;
   }
   .source {
+    max-width: var(--measure);
     margin: 1.5rem 0 0;
     font-size: 0.95rem;
   }

@@ -19,22 +19,23 @@ const raw: ApiRelease[] = [
       asset('CleanSlate-1.0.0-windows-x64.zip'),
       asset('CleanSlate-1.0.0-windows-x64.zip.sha256'),
       asset('CleanSlate-1.0.0-linux-x64.AppImage'),
-      asset('Other-1.0.0-macos-x64.dmg'),
-      asset('Other-1.0.0-macos-x64.dmg.sha256'),
+      asset('Other-1.0.0-macos-arm64.dmg'),
+      asset('Other-1.0.0-macos-arm64.dmg.sha256'),
     ],
   }),
 ];
 
-test('keeps desktop and Smart Gate releases only, newest first, without drafts', () => {
+test('keeps desktop releases newest first, then Smart Gate, without drafts', () => {
   const releases = toReleases(raw);
-  assert.deepEqual(releases.map((r) => r.tag), ['smart-gate-v0.1.0', 'v1.0.0', 'v0.1.0-alpha.8']);
-  assert.deepEqual(releases.map((r) => r.product), ['Smart Gate', 'Desktop', 'Desktop']);
-  assert.equal(releases[1].channel, 'Stable');
-  assert.equal(releases[2].title, 'v0.1.0-alpha.8');
+  // The Smart Gate preview is newer than every desktop release but still sorts last.
+  assert.deepEqual(releases.map((r) => r.tag), ['v1.0.0', 'v0.1.0-alpha.8', 'smart-gate-v0.1.0']);
+  assert.deepEqual(releases.map((r) => r.product), ['Desktop', 'Desktop', 'Smart Gate']);
+  assert.equal(releases[0].channel, 'Stable');
+  assert.equal(releases[1].title, 'v0.1.0-alpha.8');
 });
 
 test('summarizes the first paragraph and keeps everything else in the notes', () => {
-  const [, stable, alpha] = toReleases(raw);
+  const [stable, alpha] = toReleases(raw);
   assert.equal(stable.summary, 'First stable release.');
   assert.doesNotMatch(stable.notesHtml, /CleanSlate 1\.0\.0|First/);
   assert.match(stable.notesHtml, /<h4>Changes<\/h4>/);

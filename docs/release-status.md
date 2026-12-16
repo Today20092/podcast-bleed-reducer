@@ -12,7 +12,7 @@ The helper only reads GitHub. Repository defaults to `gh repo view`; an explicit
 repository must use `OWNER/REPO` on github.com. It resolves `gh` once from PATH,
 then the standard Windows installation path.
 
-Each of the four platforms requires successful **Check and test**, **Build and
+Each of the three platforms requires successful **Check and test**, **Build and
 verify application package**, and **Save checked package** steps, a completed
 successful job, and a nonexpired artifact with the platform's name. Missing,
 skipped, cancelled and pending steps never count as successful. Cache saving is

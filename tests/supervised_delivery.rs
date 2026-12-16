@@ -212,8 +212,6 @@ fn mixed_native_exports_and_monitored_playback_share_the_effective_time_evaluato
 
 #[test]
 fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_publish() {
-    use sha2::Digest;
-
     let (root, mut project, audio) = fixture::session();
     let cancelled = std::sync::atomic::AtomicBool::new(false);
     let progress = std::sync::atomic::AtomicU8::new(0);
@@ -232,20 +230,17 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
     let snapshot =
         rust_app::SupervisedRenderSnapshot::capture(&project, &analysis, &effective).unwrap();
     let mut old_curve_snapshot = snapshot.clone();
-    old_curve_snapshot.sound_identity = format!(
-        "{:x}",
-        sha2::Sha256::digest(
-            serde_json::to_vec(&(
-                &project.sources,
-                project.supplied_alignment(),
-                project.reference_labels(),
-                project.gain_constraints(),
-                project.parameters(),
-                project.analysis_recipe(),
-                project.result(),
-            ))
-            .unwrap()
-        )
+    old_curve_snapshot.sound_identity = fixture::sha256_hex(
+        serde_json::to_vec(&(
+            &project.sources,
+            project.supplied_alignment(),
+            project.reference_labels(),
+            project.gain_constraints(),
+            project.parameters(),
+            project.analysis_recipe(),
+            project.result(),
+        ))
+        .unwrap(),
     );
     assert!(snapshot.matches(&project));
     assert!(!old_curve_snapshot.matches(&project));

@@ -28,25 +28,24 @@ export interface Release {
 export interface Download {
   platform: string;
   requirement: string;
-  os: 'windows' | 'mac-arm' | 'mac-intel' | 'linux';
+  os: 'windows' | 'mac-arm' | 'linux';
   file: string;
   url: string;
   sha256Url: string;
   sizeMb: number;
   howTo: string;
+  blocked: string; // what to do when the OS refuses to open an unsigned build
 }
 
 const PLATFORMS: Omit<Download, 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
-  { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Extract the whole ZIP, then open CleanSlate.exe. Keep the support files together.' },
-  { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications.' },
-  { os: 'mac-intel', platform: 'Mac, Intel', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications.' },
-  { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.35+ (Ubuntu 22.04 or newer)', howTo: 'Allow the AppImage to run as a program, then open it.' },
+  { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Unzip all files, then open CleanSlate.exe.', blocked: 'On “Windows protected your PC”, choose More info, then Run anyway.' },
+  { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Drag CleanSlate.app to Applications.', blocked: 'Right-click CleanSlate.app and choose Open.' },
+  { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.39+ (Ubuntu 24.04+)', howTo: 'Make the AppImage executable, then open it.', blocked: 'Run it with --appimage-extract-and-run.' },
 ];
 
 const SUFFIX: Record<Download['os'], string> = {
   windows: 'windows-x64.zip',
   'mac-arm': 'macos-arm64.dmg',
-  'mac-intel': 'macos-x64.dmg',
   linux: 'linux-x64.AppImage',
 };
 
@@ -95,7 +94,12 @@ function render(body: string, tag: string): { summary: string; notesHtml: string
 export function toReleases(raw: ApiRelease[]): Release[] {
   return raw
     .filter((r) => !r.draft && r.published_at && (DESKTOP_TAG.test(r.tag_name) || SMART_GATE_TAG.test(r.tag_name)))
-    .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))
+    // Desktop releases first, then the paused Smart Gate previews; each newest first.
+    .sort(
+      (a, b) =>
+        Number(SMART_GATE_TAG.test(a.tag_name)) - Number(SMART_GATE_TAG.test(b.tag_name)) ||
+        Date.parse(b.published_at!) - Date.parse(a.published_at!),
+    )
     .map((r) => ({
       tag: r.tag_name,
       title: r.name?.trim() || r.tag_name,

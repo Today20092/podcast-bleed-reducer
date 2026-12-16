@@ -219,6 +219,9 @@ pub struct ReferenceReadiness {
     pub room_tone: bool,
     pub usable_labels: Vec<u64>,
     pub issues: Vec<String>,
+    /// Examples the editor should mark for correction.
+    #[serde(default)]
+    pub failed_labels: Vec<u64>,
 }
 impl ReferenceReadiness {
     pub fn ready(&self) -> bool {
@@ -249,6 +252,7 @@ pub fn reference_readiness(
         room_tone: false,
         usable_labels: vec![],
         issues: vec![],
+        failed_labels: vec![],
     };
     let mut floors: Vec<Option<f64>> = vec![None; audio.len()];
     for label in project
@@ -259,9 +263,10 @@ pub fn reference_readiness(
         crate::storage::check_cancelled(cancelled)?;
         if !project.reference_label_is_current(label) {
             result.issues.push(format!(
-                "Reference {} has changed source bindings; relink and review it.",
-                label.id
+                "The example at {} was made before the source files changed. Delete it and mark that range again.",
+                clock(label.range.start)
             ));
+            result.failed_labels.push(label.id);
             continue;
         }
         for (track, source) in project.sources.iter().enumerate() {
@@ -281,9 +286,10 @@ pub fn reference_readiness(
         crate::storage::check_cancelled(cancelled)?;
         if !project.reference_label_is_current(label) {
             result.issues.push(format!(
-                "Reference {} has changed source bindings; relink and review it.",
-                label.id
+                "The example at {} was made before the source files changed. Delete it and mark that range again.",
+                clock(label.range.start)
             ));
+            result.failed_labels.push(label.id);
             continue;
         }
         let mut usable = true;
@@ -295,7 +301,13 @@ pub fn reference_readiness(
                 .ok_or_else(|| RenderBlocker("Unknown reference speaker.".into()))?;
             let rms = reference_rms(&audio[track], label, cancelled)?;
             if rms < 1e-7 || floors[track].is_some_and(|floor| rms <= floor.max(1e-8) * 2.0) {
-                result.issues.push(format!("Reference {} lacks usable signal above room tone for Speaker {}; choose another speech example.",label.id,speaker.0));
+                result.issues.push(format!(
+                    "The Speaker {0} example at {1}–{2} is too quiet on Speaker {0}'s track: it is not clearly louder than your room-tone examples. Move it to a spot where Speaker {0} is talking clearly, or untick Speaker {0} if they are silent there.",
+                    speaker.0,
+                    clock(label.range.start),
+                    clock(label.range.end)
+                ));
+                result.failed_labels.push(label.id);
                 usable = false;
             }
         }
@@ -309,6 +321,12 @@ pub fn reference_readiness(
         }
     }
     Ok(result)
+}
+
+/// `m:ss` for user-facing messages.
+fn clock(time: crate::TimePosition) -> String {
+    let seconds = time / TICKS_PER_SECOND;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 fn reference_rms(

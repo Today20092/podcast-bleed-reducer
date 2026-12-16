@@ -45,7 +45,7 @@ pub(super) fn hash_file(path: &Path) -> Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::storage::hex(hash.finalize()))
 }
 pub(super) fn hash_bytes(bytes: &[u8]) -> String {
     crate::storage::sha256_hex(bytes)

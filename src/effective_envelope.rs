@@ -12,7 +12,7 @@ pub const EFFECTIVE_ENVELOPE_RECIPE: &str =
 /// Linear attenuation on this envelope's source-frame grid, with project-time queries.
 /// The current effective-envelope path composes automatic gain with manual constraints;
 /// legacy point envelopes retain their sample-grid interpolation behavior.
-/// See the [effective-envelope contract](https://github.com/Today20092/podcast-bleed-reducer/blob/development/docs/effective-envelopes.md).
+/// See the [effective-envelope contract](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/effective-envelopes.md).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GainEnvelope {
     pub(crate) effective: Option<std::sync::Arc<EffectiveTrackEnvelope>>,
