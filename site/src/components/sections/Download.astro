@@ -1,0 +1,133 @@
+---
+import type { Download, Release } from '@/lib/releases';
+import { docs } from '@/data/site';
+
+interface Props {
+  release: Release;
+  downloads: Download[];
+}
+
+const { release, downloads } = Astro.props;
+const version = release.tag.replace(/^v/, '');
+---
+
+<section class="band" id="download" aria-labelledby="download-title">
+  <div class="wrap">
+    <h2 class="band-title" id="download-title">Download CleanSlate {version}</h2>
+    <p class="band-lede">
+      The desktop app for your computer. It runs without Python, a model download or an internet connection. Each package
+      has a matching SHA-256 checksum file.
+    </p>
+
+    <ul class="downloads">
+      {
+        downloads.map((d) => (
+          <li>
+            <div class="platform">
+              <h3>{d.platform}</h3>
+              <p>{d.requirement}</p>
+            </div>
+            <p class="how">{d.howTo}</p>
+            <div class="get">
+              <a class="button primary" href={d.url}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+                Download<span class="visually-hidden"> for {d.platform}</span>
+              </a>
+              <p class="file mono">
+                {d.file} · {d.sizeMb} MB
+                {d.sha256Url && (
+                  <>
+                    {' · '}
+                    <a href={d.sha256Url}>
+                      SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
+                    </a>
+                  </>
+                )}
+              </p>
+            </div>
+          </li>
+        ))
+      }
+    </ul>
+
+    <div class="notes">
+      <p>
+        On a Mac, open the Apple menu and choose About This Mac: it shows either an Apple chip or an Intel processor. If
+        Linux cannot mount the AppImage, run it with <code>--appimage-extract-and-run</code>.
+      </p>
+      <p>
+        Windows packages are unsigned. Mac packages are ad-hoc signed and not notarized, so your system may ask you to
+        approve them before they open. <a href={docs('docs/releasing.md')}>How releases are built and checked</a>. To
+        build from source, follow the <a href={docs('docs/development.md')}>developer guide</a>.
+      </p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .downloads {
+    display: grid;
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, 1.4fr) auto;
+    column-gap: 2.5rem;
+    margin: clamp(2rem, 4vw, 3rem) 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 2px solid var(--foreground);
+  }
+  li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: 1rem;
+    padding-block: 1.5rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    font-size: 1.35rem;
+  }
+  .platform p {
+    margin: 0.25rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
+  .how {
+    margin: 0;
+    max-width: 48ch;
+  }
+  .get {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+  .file {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 0 3rem;
+    margin-top: 1.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
+  .notes p {
+    margin: 0.75rem 0 0;
+  }
+  @media (max-width: 52rem) {
+    .downloads {
+      grid-template-columns: 1fr;
+    }
+    .get {
+      align-items: flex-start;
+    }
+    .file {
+      text-align: left;
+    }
+  }
+</style>

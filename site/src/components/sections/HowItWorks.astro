@@ -1,0 +1,135 @@
+---
+import { docs } from '@/data/site';
+
+const steps = [
+  {
+    title: 'Import your tracks',
+    body: 'Add synchronized mono tracks, or chosen channels of a multichannel WAV: one microphone per person. Your original files are never changed.',
+  },
+  {
+    title: 'Mark a few examples',
+    body: 'Drag across the waveform and pick who is speaking. Give each person a solo example, and mark a stretch of room tone where nobody talks.',
+  },
+  {
+    title: 'Analyze',
+    body: 'CleanSlate learns each microphone from your examples, then judges the whole recording, including the parts you did not mark.',
+  },
+  {
+    title: 'Listen, adjust, export',
+    body: 'Switch between Original, Processed and Removed. Change the amount of reduction and the fades, edit gain by hand, then export WAV files.',
+  },
+];
+
+const facts = [
+  { value: '16 kHz', label: 'analysis audio, prepared from your tracks' },
+  { value: '32 ms', label: 'frames for speech and microphone measurements' },
+  { value: '1 model', label: 'per track, trained on your own examples' },
+  { value: 'Offline', label: 'analysis needs no internet connection or model download' },
+];
+---
+
+<section class="band" id="how-it-works" aria-labelledby="how-title">
+  <div class="wrap">
+    <h2 class="band-title" id="how-title">It asks who owns the microphone, not just whether someone is talking</h2>
+    <p class="band-lede">
+      A gate hears speech on every microphone, because every microphone picks up everyone. CleanSlate asks whether the
+      voice belongs to that microphone's own person. That is how it keeps two people talking at once and still removes
+      the bleed.
+    </p>
+
+    <ol class="steps">
+      {
+        steps.map((step) => (
+          <li>
+            <h3>{step.title}</h3>
+            <p>{step.body}</p>
+          </li>
+        ))
+      }
+    </ol>
+
+    <dl class="facts">
+      {
+        facts.map((f) => (
+          <div>
+            <dt class="mono">{f.value}</dt>
+            <dd>{f.label}</dd>
+          </div>
+        ))
+      }
+    </dl>
+    <p class="more">
+      <a href={docs('docs/ownership-explained.md')}>Read how CleanSlate reduces microphone bleed</a>: the order of
+      operations, model inputs, overlap and practical limits.
+    </p>
+  </div>
+</section>
+
+<style>
+  .steps {
+    counter-reset: step;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0;
+    margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 2px solid var(--foreground);
+  }
+  .steps li {
+    counter-increment: step;
+    position: relative;
+    padding: 1.75rem 1.5rem 1.5rem 0;
+  }
+  /* The sequence is the workflow order, so the marker carries information. */
+  .steps li::before {
+    content: counter(step);
+    position: absolute;
+    top: -0.8rem;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-foreground);
+    font: 700 0.85rem/1 var(--font-mono);
+  }
+  h3 {
+    font-size: 1.35rem;
+    margin-top: 0.4rem;
+  }
+  .steps p {
+    margin: 0.6rem 0 0;
+    color: var(--muted-foreground);
+    max-width: 38ch;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 1px;
+    margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--rule);
+  }
+  .facts div {
+    padding: 1.25rem 1.25rem 1.1rem;
+    background: var(--surface);
+  }
+  dt {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--foreground);
+  }
+  dd {
+    margin: 0.3rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
+  .more {
+    margin: 1.5rem 0 0;
+  }
+</style>

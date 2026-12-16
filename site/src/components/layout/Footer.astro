@@ -1,0 +1,51 @@
+---
+import { docs, site } from '@/data/site';
+---
+
+<footer class="footer">
+  <div class="wrap grid">
+    <p class="note">
+      CleanSlate is free and open source under the <a href={docs('LICENSE')}>MIT license</a>.
+    </p>
+    <ul>
+      <li><a href={site.repoUrl}>Source on GitHub</a></li>
+      <li><a href={docs('docs/editor-workflow.md')}>Usage guide</a></li>
+      <li><a href={docs('docs/ownership-explained.md')}>How it works, in depth</a></li>
+      <li><a href={docs('ROADMAP.md')}>Roadmap</a></li>
+      <li><a href={docs('CONTRIBUTING.md')}>Contribute</a></li>
+      <li><a href={site.issuesUrl}>Report an issue</a></li>
+    </ul>
+  </div>
+</footer>
+
+<style>
+  .footer {
+    border-top: 1px solid var(--rule);
+    background: var(--surface);
+    padding-block: 2.5rem 3rem;
+    font-size: 0.95rem;
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1.5rem 3rem;
+  }
+  .note {
+    margin: 0;
+    color: var(--muted-foreground);
+    max-width: 40ch;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  ul a {
+    display: inline-block;
+    padding-block: 0.2rem;
+  }
+</style>

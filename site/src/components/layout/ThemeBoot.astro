@@ -1,0 +1,41 @@
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcfd" />
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b24" />
+<script is:inline>
+  (() => {
+    const KEY = 'theme';
+    const COLORS = { light: '#fbfcfd', dark: '#181b24' }; // theme-color cannot read CSS variables
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const read = () => {
+      try {
+        const v = localStorage.getItem(KEY);
+        return v === 'light' || v === 'dark' ? v : 'system';
+      } catch {
+        return 'system';
+      }
+    };
+    const apply = (pref = read()) => {
+      const dark = pref === 'dark' || (pref === 'system' && media.matches);
+      const root = document.documentElement;
+      root.classList.toggle('dark', dark);
+      root.style.colorScheme = dark ? 'dark' : 'light';
+      root.dataset.themePreference = pref;
+      for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+        meta.content = pref === 'system' ? (meta.media.includes('dark') ? COLORS.dark : COLORS.light) : COLORS[pref];
+      }
+    };
+    const set = (pref) => {
+      try {
+        pref === 'system' ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, pref);
+      } catch {}
+      const root = document.documentElement;
+      root.classList.add('no-transitions');
+      apply(pref);
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('no-transitions')));
+    };
+    window.__theme = { read, set, apply };
+    apply();
+    media.addEventListener('change', () => read() === 'system' && apply());
+    addEventListener('storage', (e) => e.key === KEY && apply());
+  })();
+</script>
