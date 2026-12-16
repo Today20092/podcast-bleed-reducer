@@ -31,6 +31,7 @@ A page lists sections; sections use layout parts and data. Follow this when you 
 | `src/layouts/` | `BaseLayout.astro`: `<html>`, head metadata, global CSS, header, footer |
 | `src/components/layout/` | `Header`, `Footer`, `Logo`, `ThemeBoot` (the blocking theme script) |
 | `src/components/sections/` | One page band each: `Hero`, `HowItWorks`, `Editor`, `Download`, `WhatsNew`, `Limits`, `Support` |
+| `src/components/ui/` | `Icon.astro`: inline Lucide icons and platform marks (no icon package) |
 | `src/data/site.ts` | Site name, URLs, navigation |
 | `src/data/hero-clip.json` | Per-column levels and gain of the hero clip, made by `scripts/make-hero-clip.py` |
 | `src/lib/` | Plain TypeScript: `releases.ts` (API, parsing, downloads), `demo-lanes.ts` (hero lanes from the real clip), tests |

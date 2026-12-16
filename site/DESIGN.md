@@ -129,6 +129,9 @@ Version (mono) and date on the left, title, summary and a disclosure with the fu
 
 ### Do:
 
+- Say it in a picture, an icon or a short line before a paragraph. One idea per line; details go behind a link or a disclosure.
+- Use icons from `src/components/ui/Icon.astro` (Lucide, 1.75 stroke) in accent color; add new ones there.
+
 - Show the product working (lanes, the real screenshot) instead of describing it.
 - Label synthetic illustrations as synthetic, and real recordings as real.
 - Keep limits visible: synced tracks, listen before export, unsigned builds.

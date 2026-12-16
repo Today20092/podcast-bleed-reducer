@@ -9,6 +9,8 @@ interface Props {
 
 const { releases, latest } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+// One sentence per release; the full notes stay one click away.
+const firstSentence = (text: string) => text.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? text;
 const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
 ---
 
@@ -16,10 +18,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
   <div class="wrap">
     <header class="band-head">
       <h2 class="band-title" id="new-title">What's new</h2>
-      <p class="band-lede">
-        Every published app release, newest first, with its new features, improvements and fixes. Paused Smart Gate
-        previews follow the app releases. This list is rebuilt from the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
-      </p>
+      <p class="band-lede">Every app release, newest first. From <a href={`${site.repoUrl}/releases`}>GitHub releases</a>.</p>
     </header>
 
     <ol class="releases">
@@ -39,7 +38,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
             </div>
             <div class="body">
               <h3>{r.title}</h3>
-              {r.summary && <p class="summary">{r.summary}</p>}
+              {r.summary && <p class="summary">{firstSentence(r.summary)}</p>}
               <details>
                 <summary>
                   <span class="when-closed">Show all changes</span>

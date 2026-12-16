@@ -14,9 +14,9 @@ const lanes = buildLanes();
 const names = ['Mic 1', 'Mic 2', 'Mic 3'];
 const ticks = Array.from({ length: SECONDS / 2 + 1 }, (_, i) => `0:${String(i * 2).padStart(2, '0')}`);
 const modes = [
-  { value: 'original', label: 'Original', caption: 'Original: the three microphones as recorded. Each one also picks up the other speakers, as a quieter copy of their voice. That copy is bleed.' },
-  { value: 'processed', label: 'Processed', caption: 'Processed: the CleanSlate export. Each microphone is turned down while its own speaker is quiet, with smooth fades into the gaps.' },
-  { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out, at its real level. Listen for any wanted speech that went missing.' },
+  { value: 'original', label: 'Original', caption: 'Original: every mic also picks up the others. That is bleed.' },
+  { value: 'processed', label: 'Processed', caption: 'Processed: each mic is turned down while its person is quiet.' },
+  { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out.' },
 ];
 const clipBase = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}clip/`;
 const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').map((d) => [d.os, d]));
@@ -25,10 +25,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
     <h1 id="hero-title">Turn down microphone bleed.</h1>
-    <p class="lede">
-      CleanSlate learns who is speaking on each microphone from a few examples you mark. Then it turns each microphone
-      down while its own person is quiet. Free, open source and offline, for Windows, macOS and Linux.
-    </p>
+    <p class="lede">Free, offline app for multitrack podcasts. Windows, macOS and Linux.</p>
   </div>
 
   <div class="wrap console" data-mode="original">
@@ -57,7 +54,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
       </div>
       <figcaption>
         <span class="caption" aria-live="polite">{modes[0].caption}</span>
-        <span class="source">A real podcast recording: {SECONDS} seconds, three microphones.</span>
+        <span class="source">Real recording · {SECONDS} s</span>
       </figcaption>
     </figure>
 
