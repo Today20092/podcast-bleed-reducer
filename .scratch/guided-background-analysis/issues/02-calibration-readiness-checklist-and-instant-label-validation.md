@@ -6,7 +6,8 @@
 
 **Blocked by:** 01: Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD
 
-**Status:** ready-for-agent
+Status: claimed
+Assignee: t3/e9f62d75
 
 ## UX & Behavioral Contract
 

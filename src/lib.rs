@@ -20,6 +20,8 @@ mod editor_benchmark;
 mod editor_drawing;
 mod editor_workflow;
 mod effective_envelope;
+#[cfg(feature = "desktop-ui")]
+mod example_status;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod export_session;
 #[cfg(feature = "desktop-ui")]
@@ -106,8 +108,8 @@ pub use package_check::package_self_check;
 pub use project::{
     AnalysisRecipe, BoundProtection, EnvelopePoint, GainConstraints, GainEditDraft, GainPointDrag,
     GainRegionAction, ManualGainEdit, ManualInterpolation, Project, Protection, ReferenceLabel,
-    RenderState, ResultState, ReviewState, SourceBinding, SourceIdentity, SpeakerId,
-    SpeakerMapping, TrackId, WorkflowStep, reference_readiness,
+    ReferenceReadiness, RenderState, ResultState, ReviewState, SourceBinding, SourceIdentity,
+    SpeakerId, SpeakerMapping, TrackId, WorkflowStep, reference_readiness,
 };
 pub use session_ownership::{
     OWNERSHIP_FEATURE_RECIPE, OWNERSHIP_FRAME_TICKS, OwnershipCacheStats, SessionOwnership,
