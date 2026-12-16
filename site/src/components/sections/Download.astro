@@ -10,7 +10,7 @@ interface Props {
 
 const { release, downloads } = Astro.props;
 const version = release?.tag.replace(/^v/, '') ?? '';
-const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 'apple', 'mac-intel': 'apple', linux: 'linux' };
+const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 'apple', linux: 'linux' };
 ---
 
 <section class="band" id="download" aria-labelledby="download-title">
@@ -66,7 +66,8 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
     </ul>
 
     <p class="notes">
-      Apple silicon or Intel? Apple menu › About This Mac. Windows builds are unsigned; Mac builds are not notarized.{' '}
+      Mac: Apple silicon only; 1.0.0 is the last Intel release. After 1.0.0, Windows and Linux need an AVX2 processor
+      (about 2015 or newer). Windows builds are unsigned; Mac builds are not notarized.{' '}
       <a href={docs('docs/releasing.md')}>How releases are checked</a> ·{' '}
       <a href={docs('docs/development.md')}>Build from source</a>
     </p>
@@ -74,7 +75,7 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
 </section>
 
 <script>
-  // Same check as the hero: only Windows is reliable. Browsers cannot report Apple silicon vs Intel,
+  // Same check as the hero: only Windows is reliable. Browsers report Apple silicon Macs as Intel,
   // and Chromium's reduced user agent always says "Linux x86_64". No match leaves every row secondary.
   const ua = navigator.userAgent;
   if (/Android|iPhone|iPad/.test(ua)) {
@@ -97,7 +98,7 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
   }
   @media (min-width: 64rem) {
     .downloads {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
   @media (max-width: 30rem) {
@@ -183,6 +184,7 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
   }
   .notes {
     margin: 2.5rem 0 0;
+    max-width: var(--measure);
     color: var(--muted-foreground);
     font-size: 0.9rem;
   }

@@ -22,8 +22,7 @@ $rows.Add('| --- | --- | --- |')
 foreach ($platform in @(
     @{ name = 'Windows 11, 64-bit'; asset = 'windows-x64.zip'; steps = 'Extract the entire ZIP, then open `CleanSlate.exe`. Keep the support files together.' },
     @{ name = 'Mac, Apple Silicon, macOS 13+'; asset = 'macos-arm64.dmg'; steps = 'Open the DMG and drag `CleanSlate.app` to Applications.' },
-    @{ name = 'Mac, Intel, macOS 13+'; asset = 'macos-x64.dmg'; steps = 'Open the DMG and drag `CleanSlate.app` to Applications.' },
-    @{ name = 'Linux, 64-bit x86, glibc 2.35+'; asset = 'linux-x64.AppImage'; steps = 'Allow the AppImage to run as a program in its file properties, then open it.' }
+    @{ name = 'Linux, 64-bit x86, glibc 2.39+'; asset = 'linux-x64.AppImage'; steps = 'Allow the AppImage to run as a program in its file properties, then open it.' }
 )) {
     $download = 'Not published yet'
     foreach ($release in $published) {

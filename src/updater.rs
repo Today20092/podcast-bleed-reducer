@@ -23,7 +23,6 @@ pub fn manual_asset(version: &str) -> Option<String> {
     let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => "windows-x64.zip",
         ("macos", "aarch64") => "macos-arm64.dmg",
-        ("macos", "x86_64") => "macos-x64.dmg",
         ("linux", "x86_64") => "linux-x64.AppImage",
         _ => return None,
     };

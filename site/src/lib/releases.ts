@@ -28,7 +28,7 @@ export interface Release {
 export interface Download {
   platform: string;
   requirement: string;
-  os: 'windows' | 'mac-arm' | 'mac-intel' | 'linux';
+  os: 'windows' | 'mac-arm' | 'linux';
   file: string;
   url: string;
   sha256Url: string;
@@ -40,14 +40,12 @@ export interface Download {
 const PLATFORMS: Omit<Download, 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
   { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Unzip all files, then open CleanSlate.exe.', blocked: 'On “Windows protected your PC”, choose More info, then Run anyway.' },
   { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Drag CleanSlate.app to Applications.', blocked: 'Right-click CleanSlate.app and choose Open.' },
-  { os: 'mac-intel', platform: 'Mac, Intel', requirement: 'macOS 13 or later', howTo: 'Drag CleanSlate.app to Applications.', blocked: 'Right-click CleanSlate.app and choose Open.' },
-  { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.35+ (Ubuntu 22.04+)', howTo: 'Make the AppImage executable, then open it.', blocked: 'Run it with --appimage-extract-and-run.' },
+  { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.39+ (Ubuntu 24.04+)', howTo: 'Make the AppImage executable, then open it.', blocked: 'Run it with --appimage-extract-and-run.' },
 ];
 
 const SUFFIX: Record<Download['os'], string> = {
   windows: 'windows-x64.zip',
   'mac-arm': 'macos-arm64.dmg',
-  'mac-intel': 'macos-x64.dmg',
   linux: 'linux-x64.AppImage',
 };
 

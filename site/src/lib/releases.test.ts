@@ -19,8 +19,8 @@ const raw: ApiRelease[] = [
       asset('CleanSlate-1.0.0-windows-x64.zip'),
       asset('CleanSlate-1.0.0-windows-x64.zip.sha256'),
       asset('CleanSlate-1.0.0-linux-x64.AppImage'),
-      asset('Other-1.0.0-macos-x64.dmg'),
-      asset('Other-1.0.0-macos-x64.dmg.sha256'),
+      asset('Other-1.0.0-macos-arm64.dmg'),
+      asset('Other-1.0.0-macos-arm64.dmg.sha256'),
     ],
   }),
 ];
