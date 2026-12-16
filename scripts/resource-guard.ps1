@@ -78,7 +78,7 @@ try {
         $receipt.remaining_process_ids=@($sample.ProcessIds)
         $receipt.job_limit_flags=$sample.JobLimitFlags
         $remaining = @()
-        if ($null -ne $sample.RootExitCode) { $remaining = @($sample.ProcessIds | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName } | Where-Object { $_ }) }
+        if ($null -ne $sample.RootExitCode) { $remaining = @($sample.ProcessIds | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue | ForEach-Object ProcessName }) }
         if ($null -ne $sample.RootExitCode -and $null -eq $receipt.root_exit_code) {
             $receipt.root_exit_code=$sample.RootExitCode
             # Persist once before waiting for real descendants, so a stalled run retains evidence.
