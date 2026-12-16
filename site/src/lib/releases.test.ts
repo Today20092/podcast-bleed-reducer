@@ -14,7 +14,7 @@ const raw: ApiRelease[] = [
   release('smart-gate-v0.1.0', '2026-11-01T00:00:00Z', { prerelease: true, name: 'Smart Gate' }),
   release('v1.0.0', '2026-10-22T00:00:00Z', {
     name: 'CleanSlate v1.0.0',
-    body: '# CleanSlate 1.0.0\r\n\r\nFirst [stable](https://x.test) `release`.\r\n\r\n## Changes\r\n\r\n- Fixed a thing.',
+    body: '# CleanSlate 1.0.0\r\n\r\nFirst [stable](https://x.test) `release`.\r\n\r\n## Changes\r\n\r\n- Fixed a thing. See [the guide](editor-workflow.md#export).',
     assets: [
       asset('CleanSlate-1.0.0-windows-x64.zip'),
       asset('CleanSlate-1.0.0-windows-x64.zip.sha256'),
@@ -38,6 +38,7 @@ test('summarizes the first paragraph and keeps everything else in the notes', ()
   assert.equal(stable.summary, 'First stable release.');
   assert.doesNotMatch(stable.notesHtml, /CleanSlate 1\.0\.0|First/);
   assert.match(stable.notesHtml, /<h4>Changes<\/h4>/);
+  assert.match(stable.notesHtml, /href="https:\/\/github\.com\/Today20092\/podcast-bleed-reducer\/blob\/v1\.0\.0\/docs\/editor-workflow\.md#export"/);
   assert.equal(alpha.summary, 'Then a paragraph.');
   assert.match(alpha.notesHtml, /<ol>\s*<li>Listed first\.<\/li>/);
 });

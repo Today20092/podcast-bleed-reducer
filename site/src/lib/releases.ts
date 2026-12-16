@@ -1,4 +1,5 @@
 import { Marked } from 'marked';
+import { site } from '../data/site.ts';
 
 // The subset of the GitHub Releases API response the site uses.
 export interface ApiRelease {
@@ -65,7 +66,8 @@ const markdown = new Marked({
 });
 
 // The first top-level paragraph becomes the summary; the notes are the rest.
-function render(body: string): { summary: string; notesHtml: string } {
+// Relative links are written from docs/release-notes.md, so they resolve there.
+function render(body: string, tag: string): { summary: string; notesHtml: string } {
   const tokens = markdown.lexer(body.replace(/\r\n/g, '\n').replace(/^\s*#\s[^\n]*\n+/, ''));
   const i = tokens.findIndex((t) => t.type === 'paragraph');
   let summary = '';
@@ -78,6 +80,10 @@ function render(body: string): { summary: string; notesHtml: string } {
       .replace(/\s+/g, ' ');
     tokens.splice(i, 1);
   }
+  const base = `${site.repoUrl}/blob/${tag}/docs/`;
+  markdown.walkTokens(tokens, (t) => {
+    if (t.type === 'link' || t.type === 'image') t.href = new URL(t.href, base).href;
+  });
   return { summary, notesHtml: markdown.parser(tokens) };
 }
 
@@ -92,7 +98,7 @@ export function toReleases(raw: ApiRelease[]): Release[] {
       channel: r.prerelease ? 'Pre-release' : 'Stable',
       date: r.published_at!,
       url: r.html_url,
-      ...render(r.body ?? ''),
+      ...render(r.body ?? '', r.tag_name),
       assets: r.assets,
     }));
 }
@@ -138,9 +144,7 @@ export function loadReleases(repo: string): Promise<Release[]> {
       raw.push(...batch);
       if (batch.length < 100) break;
     }
-    const releases = toReleases(raw);
-    if (releases.length === 0) throw new Error('GitHub returned no published releases');
-    return releases;
+    return toReleases(raw);
   })();
   return cached;
 }

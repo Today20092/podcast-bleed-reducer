@@ -6,8 +6,8 @@ The project website is an [Astro](https://docs.astro.build) site in `site/`, pub
 
 - **What's new** and **Download** are built from the GitHub Releases API when the site builds. Drafts are left out. Desktop `v` tags (the same pattern as `scripts/update-downloads.ps1`) and `smart-gate-v` tags are listed, newest first; other tags are not shown. A platform appears under Download only when the latest stable desktop release has its exact `CleanSlate-<version>-<platform>` package and the matching `.sha256` file.
 - The workflow deploys on a push to `main` that changes `site/`, by hand (`gh workflow run pages.yml`), and after every run of [Update published download links](../.github/workflows/release-downloads.yml), which runs on each published, edited or deleted release. It does not listen to release events itself: those run the workflow file from the release's tag, which older tags lack, and the `github-pages` environment accepts only `main`. A pull request that changes `site/` runs the same tests and build without deploying.
-- A release body's first plain paragraph becomes the summary; the rest appears under "Show all changes". Its leading `# Title` line is dropped and its headings move down two levels. To change what the site says about a release, edit the release notes on GitHub; the edit triggers a rebuild.
-- If the API request fails, the build fails and the live site keeps the last good deploy. If no stable desktop release is published, the page shows an empty download state.
+- A release body's first plain paragraph becomes the summary; the rest appears under "Show all changes". Its leading `# Title` line is dropped, its headings move down two levels, and relative links resolve against `docs/` at the release's tag, where `docs/release-notes.md` lives. To change what the site says about a release, edit the release notes on GitHub; the edit triggers a rebuild.
+- If the API request fails, the build fails and the live site keeps the last good deploy. If no stable desktop release is published (or none at all), the page shows an empty download state.
 
 ## Commands
 

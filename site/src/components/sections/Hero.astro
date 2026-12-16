@@ -105,7 +105,8 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
   const button = document.querySelector<HTMLAnchorElement>('[data-hero-download]')!;
   const downloads = JSON.parse(button.dataset.downloads ?? '{}') as Record<string, { url: string; platform: string }>;
   const ua = navigator.userAgent;
-  const os = /Windows/.test(ua) ? 'windows' : /Linux/.test(ua) && !/Android/.test(ua) ? 'linux' : undefined;
+  // Linux packages are x86-64 only, so ARM Linux stays on the list.
+  const os = /Windows/.test(ua) ? 'windows' : /Linux x86_64/.test(ua) && !/Android/.test(ua) ? 'linux' : undefined;
   const match = os && downloads[os];
   if (match) {
     button.href = match.url;
