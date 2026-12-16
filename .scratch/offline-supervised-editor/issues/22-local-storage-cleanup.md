@@ -1,9 +1,17 @@
 # Remove disposable local storage
 
 Type: task
-Status: claimed
-Assignee: Codex
+Status: done
 Blocked by: none
+
+## Results, 2026-12-16
+
+The owner approved deleting the retired recovery `target`. Codex had written it through its packaged app, so it lived at `%LOCALAPPDATA%/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Local/CleanSlate/Recovery/2026-10-20-worktree-consolidation/retired-model-runtime-residue/target`, not under the plain `%LOCALAPPDATA%`.
+
+- Before deletion: 9,549 files and 13,541,383,452 bytes, the same as the 2026-10-20 record. No reparse points inside, and no process running from it.
+- Deleted only that `target`. Free space on C: rose by 11,625,242,624 bytes during the deletion; other programs were writing at the same time.
+- The residue root still holds `.native-build`, `.scratch`, `assets`, `docs`, `native-runtime`, `scripts`, `src`, `tests` and its top-level files. Recordings, projects, the shared build cache and other recovery material were not touched.
+- `git cat-file -t 6a60cc2` returns `commit`.
 
 ## Current remaining work — 2026-10-20
 
@@ -11,8 +19,8 @@ Retain this as the single residual cleanup ticket. Ticket 54 completed the share
 
 - [x] Remove the reconciled abandoned Git temporary objects. After the owner's manual Command Prompt cleanup, a fresh scan found zero `tmp_obj_*` files and `git fsck --full --no-dangling` passed. The prior inventory was 26 files totaling 1,526,473,928 bytes (1.42 GiB); actual volume free-space change was not measured.
 - [x] Reconcile the historical compiled-probe inventory against the current filesystem and recovery manifests. The four original pan-drawing probe EXE/PDB paths are absent from the checkout. Their recovery copies match the recorded SHA-256 manifest and remain preserved; no duplicate active-checkout probe cleanup remains.
-- [ ] Remove only `%LOCALAPPDATA%/CleanSlate/Recovery/2026-10-20-worktree-consolidation/retired-model-runtime-residue/target` when deletion is permitted. Fresh measurement is 13,541,383,452 bytes (12.61 GiB). Preserve the surrounding residue root's source/native-runtime/snapshot material. Automatic approval rejected the authorized deletion as recorded below.
-- [ ] Preserve recovery snapshots/manifests, recordings, projects, the tested executable and active shared build cache. Record reclaimed bytes and exact checks before marking done.
+- [x] Remove only `%LOCALAPPDATA%/CleanSlate/Recovery/2026-10-20-worktree-consolidation/retired-model-runtime-residue/target` when deletion is permitted. Fresh measurement is 13,541,383,452 bytes (12.61 GiB). Preserve the surrounding residue root's source/native-runtime/snapshot material. Automatic approval rejected the authorized deletion as recorded below.
+- [x] Preserve recovery snapshots/manifests, recordings, projects, the tested executable and active shared build cache. Record reclaimed bytes and exact checks before marking done.
 
 No storage was removed during tracker consolidation. The original in-checkout target-bound requirement below applies to those original targets; the separately named recovery residue is the explicit exception inherited from 54, requiring its exact resolved path to be checked before any future deletion.
 

@@ -1,5 +1,7 @@
 # Offline supervised editor implementation sequence
 
+2026-12-16 OWNER DECISIONS: [22](../offline-supervised-editor/issues/22-local-storage-cleanup.md) is done; the retired 12.6 GiB recovery `target` was deleted with the owner's approval. [74](../offline-supervised-editor/issues/74-stable-1.1-release.md) is superseded by [129](../offline-supervised-editor/issues/129-next-stable-release.md), a release from current `main` that waits for the owner. The time-saved stage of 72 moves to deferred [130](../offline-supervised-editor/issues/130-time-saved-feedback.md). Active work is the desktop app: 72, 100, 109 and 129.
+
 2026-12-16: Owner-requested export feedback, [118](../offline-supervised-editor/issues/118-export-feedback.md), recovered from `origin/wip/development-snapshot-2026-12-16` and ported to `ExportSession` on `main`: a persistent completion or failure notice beside the export controls. The owner's SD-card error was not reproduced; storage behavior is unchanged.
 
 2026-12-16: Two trackers recovered from an unlanded snapshot join the record. [Guided background analysis](../guided-background-analysis/issues/00-parent-guided-background-analysis.md) is ready-for-agent and is being implemented at the owner's request. [Codebase architecture improvements](../codebase-architecture-improvements/issues/00-parent-codebase-architecture-improvements.md) records refactors already on `main` (`src/storage`, `src/delivery`, `src/legacy`). The owner rejected the first-run tutorial (ticket 112); it was removed and must not return.
