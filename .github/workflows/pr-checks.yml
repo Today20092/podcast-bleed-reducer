@@ -23,6 +23,7 @@ jobs:
     outputs:
       # Only an explicit 'false' skips a job; a missing filter result runs it.
       code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code != 'false' }}
+      coordination: ${{ github.event_name != 'pull_request' || steps.filter.outputs.coordination != 'false' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,6 +39,14 @@ jobs:
               - '!**/*.md'
               - '!docs/**'
               - '!.scratch/**'
+            coordination:
+              - .github/workflows/pr-checks.yml
+              - scripts/coordination.ps1
+              - scripts/ticket.ps1
+              - scripts/worktrees.ps1
+              - scripts/overnight-runner.ps1
+              - scripts/fixtures/overnight-command.ps1
+              - scripts/test-coordination.ps1
 
   check:
     needs: changes
@@ -81,10 +90,25 @@ jobs:
       - name: Check and test
         run: ./scripts/check.ps1
 
+  # Ticket and worktree claiming; Windows only, like the owner's machine.
+  coordination:
+    needs: changes
+    if: needs.changes.outputs.coordination == 'true'
+    name: Coordination windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test ticket and worktree coordination
+        shell: pwsh
+        run: ./scripts/test-coordination.ps1
+
   # The only required check. A job may be skipped only when the filter said so.
   ci-ok:
     if: always()
-    needs: [changes, check]
+    needs: [changes, check, coordination]
     runs-on: ubuntu-latest
     steps:
       - name: Require every needed job
@@ -94,5 +118,8 @@ jobs:
         run: |
           $needs = $env:NEEDS | ConvertFrom-Json
           if ($needs.changes.result -ne 'success') { throw "changes: $($needs.changes.result)" }
-          $expected = if ($needs.changes.outputs.code -eq 'false') { 'skipped' } else { 'success' }
-          if ($needs.check.result -ne $expected) { throw "check: expected $expected, got $($needs.check.result)" }
+          foreach ($job in @{ check = 'code'; coordination = 'coordination' }.GetEnumerator()) {
+            $expected = if ($needs.changes.outputs.($job.Value) -eq 'false') { 'skipped' } else { 'success' }
+            $actual = $needs.($job.Key).result
+            if ($actual -ne $expected) { throw "$($job.Key): expected $expected, got $actual" }
+          }

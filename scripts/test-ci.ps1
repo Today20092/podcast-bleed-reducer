@@ -22,20 +22,22 @@ Write-Output 'Native PR workflow regression checks: pass'
 $gateMatch = [regex]::Match($pr, '(?s)- name: Require every needed job\n.*?\n\s+run: \|\n(?<code>.*)\z')
 if (-not $gateMatch.Success) { throw 'Required-check step missing' }
 $gateStep = [scriptblock]::Create($gateMatch.Groups['code'].Value)
-function Test-RequiredCheck([bool]$Pass, [string]$Changes, [string]$Code, [string]$Check) {
+function Test-RequiredCheck([bool]$Pass, [string]$Changes, [string]$Code, [string]$Check, [string]$Coordination = 'false', [string]$CoordinationResult = 'skipped') {
     $previousNeeds = $env:NEEDS
     $caught = ''
     try {
-        $env:NEEDS = @{ changes = @{ result = $Changes; outputs = @{ code = $Code } }; check = @{ result = $Check } } | ConvertTo-Json -Depth 4
+        $env:NEEDS = @{ changes = @{ result = $Changes; outputs = @{ code = $Code; coordination = $Coordination } }; check = @{ result = $Check }; coordination = @{ result = $CoordinationResult } } | ConvertTo-Json -Depth 4
         & $gateStep
     } catch { $caught = $_.Exception.Message } finally { $env:NEEDS = $previousNeeds }
-    if ($Pass -eq [bool]$caught) { throw "ci-ok is wrong for check=$Check ($Code): '$caught'" }
+    if ($Pass -eq [bool]$caught) { throw "ci-ok is wrong for check=$Check ($Code), coordination=$CoordinationResult ($Coordination): '$caught'" }
 }
 Test-RequiredCheck $true success true success
 Test-RequiredCheck $true success false skipped
+Test-RequiredCheck $true success true success true success
 foreach ($result in @('failure', 'cancelled', 'skipped')) {
     Test-RequiredCheck $false success true $result
     Test-RequiredCheck $false $result '' skipped
+    Test-RequiredCheck $false success false skipped true $result
 }
 Write-Output 'Required-check fixtures: pass'
 
