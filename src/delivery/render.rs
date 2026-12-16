@@ -142,15 +142,7 @@ pub fn prepare_render(
         let name = format!(
             "{:02}-{}.wav",
             i + 1,
-            source
-                .display_name()
-                .chars()
-                .map(|c| if c.is_alphanumeric() || "-_ ".contains(c) {
-                    c
-                } else {
-                    '_'
-                })
-                .collect::<String>()
+            super::file_safe(&source.display_name())
         );
         let path = output.path(&name);
         let metadata = crate::audio_io::render_source_encoded(

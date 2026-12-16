@@ -993,7 +993,7 @@ mod tests {
             "{:?}",
             app.messages
         );
-        assert!(delivery.join("speaker-0-clean.wav").is_file());
+        assert!(delivery.join("01-speaker-0-clean.wav").is_file());
         assert_eq!(std::fs::read(&original_project).unwrap(), saved);
         assert_eq!(
             std::fs::read_dir(&media)

@@ -40,8 +40,8 @@ fn exports_current_render_with_delivery_names() {
     let source = project.sources[0].path.clone();
     let original = fs::read(&source).unwrap();
     export(&project, &dir.join("delivery"), None).unwrap();
-    assert!(dir.join("delivery/speaker-0-clean.wav").is_file());
-    assert!(dir.join("delivery/speaker-1-clean.wav").is_file());
+    assert!(dir.join("delivery/01-speaker-0-clean.wav").is_file());
+    assert!(dir.join("delivery/02-speaker-1-clean.wav").is_file());
     assert!(!dir.join("delivery/report.json").exists());
     assert_eq!(fs::read(source).unwrap(), original);
     fs::remove_dir_all(dir).unwrap();
@@ -54,7 +54,7 @@ fn staged_delivery_rechecks_cancellation_generation_saved_edits_and_copied_bytes
     let gate = rust_app::RenderGeneration::default();
     let prior = dir.join("prior");
     export(&project, &prior, None).unwrap();
-    let accepted = fs::read(prior.join("speaker-0-clean.wav")).unwrap();
+    let accepted = fs::read(prior.join("01-speaker-0-clean.wav")).unwrap();
     for kind in 0..4 {
         let destination = dir.join(format!("obsolete-{kind}"));
         let expected = gate.current();
@@ -82,7 +82,7 @@ fn staged_delivery_rechecks_cancellation_generation_saved_edits_and_copied_bytes
                     })
                     .unwrap();
                 fs::write(
-                    staging.join("speaker-0-clean.wav"),
+                    staging.join("01-speaker-0-clean.wav"),
                     b"changed during copy acceptance",
                 )
                 .unwrap();
@@ -96,7 +96,7 @@ fn staged_delivery_rechecks_cancellation_generation_saved_edits_and_copied_bytes
         );
         assert!(!destination.exists());
         assert_eq!(
-            fs::read(prior.join("speaker-0-clean.wav")).unwrap(),
+            fs::read(prior.join("01-speaker-0-clean.wav")).unwrap(),
             accepted
         );
         if kind == 2 {
@@ -164,17 +164,31 @@ fn current_project_names(dir: &Path, names: [&str; 2]) -> Project {
 }
 
 #[test]
-fn delivery_rejects_case_colliding_source_names_before_copying() {
+fn tracks_with_the_same_file_name_export_as_numbered_files_in_export_order() {
     let dir = temp_dir();
-    let project = current_project_names(&dir, ["a/Foo.wav", "b/foo.wav"]);
-    let destination = dir.join("delivery");
-    let error = fixture::prepare_export(&project, &destination, Default::default(), None)
-        .err()
-        .expect("Case aliases cannot share a delivery path");
-    assert!(error.to_string().contains("names collide"));
-    assert!(!destination.exists());
-    assert!(dir.join("render/01-Foo.wav").exists());
-    assert!(dir.join("render/02-foo.wav").exists());
+    // Two recorders that both wrote ZOOM0001.WAV.
+    let project = current_project_names(&dir, ["HostCard/ZOOM0001.WAV", "GuestCard/ZOOM0001.WAV"]);
+    let delivery = dir.join("delivery");
+    export(&project, &delivery, None).unwrap();
+    let first = fs::read(delivery.join("01-ZOOM0001-clean.wav")).unwrap();
+    let second = fs::read(delivery.join("02-ZOOM0001-clean.wav")).unwrap();
+    assert_ne!(first, second);
+
+    let reordered = dir.join("reordered");
+    let gate = rust_app::RenderGeneration::default();
+    rust_app::prepare_export_in_order(&project, &reordered, Default::default(), &[1, 0], None)
+        .unwrap()
+        .publish(&project, &gate, gate.current(), None)
+        .unwrap();
+    assert_eq!(
+        fs::read(reordered.join("01-ZOOM0001-clean.wav")).unwrap(),
+        second,
+        "Numbers follow the order shown in the export dialog"
+    );
+    assert_eq!(
+        fs::read(reordered.join("02-ZOOM0001-clean.wav")).unwrap(),
+        first
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 #[test]
@@ -230,7 +244,7 @@ fn accepts_empty_folder_but_rejects_collisions_without_partial_output() {
     let empty = dir.join("empty");
     fs::create_dir(&empty).unwrap();
     export(&project, &empty, None).unwrap();
-    assert!(empty.join("speaker-0-clean.wav").is_file());
+    assert!(empty.join("01-speaker-0-clean.wav").is_file());
 
     let collision = dir.join("collision");
     fs::create_dir(&collision).unwrap();
@@ -277,7 +291,7 @@ fn disconnected_or_changed_originals_cannot_publish_and_reconnected_originals_ca
     assert!(!destination.exists());
     fs::rename(&removed, &source).unwrap();
     export(&project, &destination, None).unwrap();
-    let accepted = fs::read(destination.join("speaker-0-clean.wav")).unwrap();
+    let accepted = fs::read(destination.join("01-speaker-0-clean.wav")).unwrap();
     let changed = dir.join("changed-delivery");
     let prepared = fixture::prepare_export(&project, &changed, Default::default(), None).unwrap();
     fs::write(&source, b"a different recording").unwrap();
@@ -288,7 +302,7 @@ fn disconnected_or_changed_originals_cannot_publish_and_reconnected_originals_ca
     );
     assert!(!changed.exists());
     assert_eq!(
-        fs::read(destination.join("speaker-0-clean.wav")).unwrap(),
+        fs::read(destination.join("01-speaker-0-clean.wav")).unwrap(),
         accepted
     );
     fs::write(&source, original).unwrap();

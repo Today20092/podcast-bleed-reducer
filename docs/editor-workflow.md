@@ -146,8 +146,8 @@ Open Export after checking the current result. The dialog lists track/channel or
 
 | Setting | Behavior |
 | --- | --- |
-| Separate mono WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. |
-| One WAV with separate channels | One processed multichannel file in the displayed track order. It keeps channels separate rather than summing them. |
+| Separate mono WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. Each file is named from its position in the displayed track order and its track name, for example `01-Host-clean.wav`, so tracks whose recordings share a file name still export. |
+| One WAV with separate channels | One processed multichannel file, `session-clean.wav`, in the displayed track order. It keeps channels separate rather than summing them. |
 | Preserve source encoding | The default encoding. Supported WAV encodings are retained; non-WAV and float64 sources use float32. |
 | 24-bit PCM | A common integer encoding for delivery. |
 | 32-bit float | Floating-point delivery without integer quantization. |

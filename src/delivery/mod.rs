@@ -88,14 +88,9 @@ pub struct PreparedExport {
     files: Vec<SourceStamp>,
 }
 
-/// One accepted rendered track and the name it is delivered under.
-struct PlannedFile {
-    name: String,
-    rendered: PathBuf,
-}
-
 struct DeliveryPlan {
-    files: Vec<PlannedFile>,
+    /// The accepted rendered audio of each track, in project order.
+    rendered: Vec<PathBuf>,
     /// The report and rendered audio, stamped before they were verified.
     inputs: Vec<SourceStamp>,
 }
@@ -177,21 +172,30 @@ pub fn prepare_export_in_order(
     }
     project.validate_sources_cancellable(cancelled)?;
     settings.validate_layout(project)?;
-    let plan = delivery_plan(project, cancelled, settings.layout)?;
+    let plan = delivery_plan(project, cancelled)?;
     check_destination(destination)?;
     let output = AtomicOutput::new(destination)?;
     let ordered = source_order
         .iter()
-        .map(|&index| (index, &plan.files[index]));
+        .map(|&index| (index, plan.rendered[index].clone()));
     let groups: Vec<_> = if settings.layout == ExportLayout::Multichannel {
         vec![(
             "session-clean.wav".to_owned(),
-            ordered.map(|(_, file)| file.rendered.clone()).collect(),
+            ordered.map(|(_, rendered)| rendered).collect(),
             source_order[0],
         )]
     } else {
+        // The export position keeps names unique when recorders reuse file names.
         ordered
-            .map(|(index, file)| (file.name.clone(), vec![file.rendered.clone()], index))
+            .enumerate()
+            .map(|(position, (index, rendered))| {
+                let name = file_safe(&project.sources[index].display_name());
+                (
+                    format!("{:02}-{name}-clean.wav", position + 1),
+                    vec![rendered],
+                    index,
+                )
+            })
             .collect()
     };
     let names = try_map(groups, |(name, paths, index)| {
@@ -252,13 +256,25 @@ fn check_destination(destination: &Path) -> Result<(), RenderBlocker> {
 
 pub fn validate_export(project: &Project) -> Result<(), RenderBlocker> {
     project.validate_sources()?;
-    delivery_plan(project, None, ExportLayout::SeparateMono).map(|_| ())
+    delivery_plan(project, None).map(|_| ())
+}
+
+/// Replaces characters that some file systems refuse in a file name.
+fn file_safe(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_ ".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn delivery_plan(
     project: &Project,
     cancelled: Option<&AtomicBool>,
-    layout: ExportLayout,
 ) -> Result<DeliveryPlan, RenderBlocker> {
     project.require_alignment()?;
     let RenderState::Current { identity } = project.render() else {
@@ -305,33 +321,6 @@ fn delivery_plan(
             "render report does not match the project".into(),
         ));
     }
-    let names = project
-        .sources
-        .iter()
-        .map(|source| {
-            source
-                .path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .map(|stem| {
-                    source.channel.map_or_else(
-                        || format!("{stem}-clean.wav"),
-                        |channel| format!("{stem}-ch{}-clean.wav", channel + 1),
-                    )
-                })
-                .ok_or_else(|| RenderBlocker("source has no usable file name".into()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if layout == ExportLayout::SeparateMono
-        && names
-            .iter()
-            .map(|name| name.to_lowercase())
-            .collect::<HashSet<_>>()
-            .len()
-            != names.len()
-    {
-        return Err(RenderBlocker("source names collide at export".into()));
-    }
     let rendered = report
         .output
         .stems
@@ -351,10 +340,5 @@ fn delivery_plan(
         })
         .collect::<Result<Vec<_>, _>>()?;
     validate_cancellable(&rendered, cancelled)?;
-    let files = names
-        .into_iter()
-        .zip(rendered)
-        .map(|(name, rendered)| PlannedFile { name, rendered })
-        .collect();
-    Ok(DeliveryPlan { files, inputs })
+    Ok(DeliveryPlan { rendered, inputs })
 }

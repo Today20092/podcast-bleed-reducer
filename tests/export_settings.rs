@@ -67,9 +67,10 @@ fn multichannel_matches_separate_float_render_in_editor_order() {
         .read_frames(&mut joined)
         .unwrap();
     for channel in 0..2 {
-        let reader = bwavfile::WaveReader::open(
-            root.join(format!("SeparateMono/speaker-{channel}-clean.wav")),
-        )
+        let reader = bwavfile::WaveReader::open(root.join(format!(
+            "SeparateMono/{:02}-speaker-{channel}-clean.wav",
+            channel + 1
+        )))
         .unwrap();
         let mut mono = vec![0.0_f32; 64_000];
         reader
@@ -394,8 +395,8 @@ fn explicit_mute_remains_exact_silence_in_integer_float_and_multichannel_deliver
                 vec![destination.join("session-clean.wav")]
             } else {
                 vec![
-                    destination.join("speaker-0-clean.wav"),
-                    destination.join("speaker-1-clean.wav"),
+                    destination.join("01-speaker-0-clean.wav"),
+                    destination.join("02-speaker-1-clean.wav"),
                 ]
             };
             for path in paths {
@@ -466,7 +467,7 @@ fn separate_encodings_preserve_profiles_and_overrides_with_one_bounded_dither() 
                     .to_str()
                     .unwrap();
                 let (format, delivered) =
-                    read_samples(&destination.join(format!("{stem}-clean.wav")));
+                    read_samples(&destination.join(format!("{:02}-{stem}-clean.wav", i + 1)));
                 let expected = match encoding {
                     ExportEncoding::PreserveSource => (tag, bits),
                     ExportEncoding::Pcm24 => (1, 24),
@@ -541,7 +542,7 @@ fn integer_overload_blocks_both_layouts_and_float_retry_keeps_levels() {
         let name = if layout == ExportLayout::Multichannel {
             "session-clean.wav"
         } else {
-            "track-0-float32-clean.wav"
+            "01-track-0-float32-clean.wav"
         };
         let (_, samples) = read_samples(&destination.join(name));
         let channels = if layout == ExportLayout::Multichannel {
@@ -599,7 +600,7 @@ fn both_layouts_reject_obsolete_tampered_cancelled_or_colliding_deliveries() {
                     let name = if layout == ExportLayout::Multichannel {
                         "session-clean.wav"
                     } else {
-                        "speaker-0-clean.wav"
+                        "01-speaker-0-clean.wav"
                     };
                     std::fs::write(staging.join(name), b"tampered").unwrap();
                 }
@@ -678,7 +679,8 @@ fn shared_integer_encodings_and_explicit_overrides_match_channel_for_channel() {
             assert_eq!(format.channel_count, 2);
             for channel in 0..2 {
                 let (_, separate) = read_samples(&root.join(format!(
-                    "{encoding:?}-SeparateMono/track-{channel}-{profile}-clean.wav"
+                    "{encoding:?}-SeparateMono/{:02}-track-{channel}-{profile}-clean.wav",
+                    channel + 1
                 )));
                 assert!(
                     separate
@@ -776,7 +778,7 @@ fn selected_wav_channels_export_in_editor_order_with_compatible_broadcast_timing
     let (_, joined) = read_samples(&root.join("Multichannel/session-clean.wav"));
     for (i, channel) in [2, 1].into_iter().enumerate() {
         let (_, separate) =
-            read_samples(&root.join(format!("SeparateMono/broadcast-ch{channel}-clean.wav")));
+            read_samples(&root.join(format!("SeparateMono/{:02}-speaker-{i}-clean.wav", i + 1)));
         assert_eq!(separate, channels[i]);
         assert!(
             separate
