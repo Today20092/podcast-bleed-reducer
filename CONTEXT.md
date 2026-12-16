@@ -101,7 +101,7 @@ The single persistent, synchronized multitrack workspace for importing, analyzin
 _Avoid_: Review workspace, workflow rail, staged wizard, restoration suite
 
 **Analysis preview**:
-The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until Analyze completes, while sound dial changes update it immediately.
+The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until analysis (automatic or requested) completes, while sound dial changes update it immediately.
 _Avoid_: Export render
 
 **Final render**:

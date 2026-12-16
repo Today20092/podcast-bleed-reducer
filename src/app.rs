@@ -5456,6 +5456,7 @@ enum Message {
     ShowExample(u64),
     PlayExample(u64),
     MarkExample(Option<SpeakerId>),
+    AutoUpdate(bool),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
     OpenReferenceMenu(usize, iced::Point),
@@ -6688,6 +6689,11 @@ impl CleanSlateApp {
     }
 
     fn poll_analysis(&mut self) {
+        self.analysis.hold_auto(
+            self.example_draft.is_some()
+                || self.imports.loading().is_some()
+                || self.export.is_busy(),
+        );
         let update = self.analysis.poll(self.project.as_mut());
         self.apply_analysis(update);
     }
@@ -8018,6 +8024,7 @@ impl CleanSlateApp {
                 self.track_name_draft = None;
                 self.messages.clear();
             }
+            Message::AutoUpdate(on) => self.analysis.set_auto_update(on),
             Message::MarkExample(speaker) => {
                 self.messages = vec![match speaker {
                     Some(speaker) => format!(
@@ -8726,6 +8733,7 @@ impl CleanSlateApp {
         } else if self.analysis.is_busy()
             || self.analysis.is_preparing()
             || self.analysis.is_checking()
+            || self.analysis.awaits_auto()
             || self.imports.is_busy()
         {
             Duration::from_millis(50)
@@ -8767,6 +8775,7 @@ impl CleanSlateApp {
             || self.analysis.is_busy()
             || self.analysis.is_preparing()
             || self.analysis.is_checking()
+            || self.analysis.awaits_auto()
             || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
             || self.preference_saves.is_busy()
@@ -9599,7 +9608,14 @@ impl CleanSlateApp {
             return "Confirm synchronized recording starts below before Analyze.";
         }
         if self.analysis.stale || self.analysis.result.is_none() {
-            return "Run Analyze to apply your saved examples.";
+            if !self.analysis.rejected_examples().is_empty() {
+                return "Fix the examples marked on the tracks.";
+            }
+            return if self.analysis.auto_update() && self.analysis.error.is_none() {
+                "Analysis runs automatically."
+            } else {
+                "Run Analyze to apply your saved examples."
+            };
         }
         "Audition Processed or Removed, then export."
     }
@@ -9694,6 +9710,41 @@ impl CleanSlateApp {
         .into()
     }
 
+    /// One line above the tracks while analysis works; nothing otherwise.
+    fn analysis_bar(&self) -> Element<'_, Message> {
+        let muted = self.appearance.colors().muted;
+        if let Some(run) = self.analysis.running() {
+            let seconds = run.elapsed().as_secs();
+            let title = if self.analysis.preview.is_some() {
+                "Updating analysis"
+            } else {
+                "Analyzing"
+            };
+            row![
+                text(format!("{title} · {}", run.stage()))
+                    .size(13)
+                    .width(Fill),
+                text(format!("{}:{:02}", seconds / 60, seconds % 60))
+                    .size(13)
+                    .color(muted),
+                button(text("Cancel analysis").size(13))
+                    .padding([2, 8])
+                    .style(secondary_button)
+                    .on_press(LegacyButton::CancelAnalysis),
+            ]
+            .spacing(10)
+            .align_y(iced::Center)
+            .into()
+        } else if let Some(stage) = self.analysis.preparation_stage() {
+            text(format!("Getting ready to analyze · {stage}"))
+                .size(13)
+                .color(muted)
+                .into()
+        } else {
+            Space::new().into()
+        }
+    }
+
     fn calibration_controls(&self) -> Element<'_, Message> {
         let Some(project) = &self.project else {
             return column![].into();
@@ -9727,18 +9778,32 @@ impl CleanSlateApp {
                         .style(inspector_button)
                         .on_press(LegacyButton::RedoReferences)
                 ),
-                button(text("Analyze").size(14))
-                    .padding([7, 10])
-                    .width(Fill)
-                    .style(if self.analysis_is_next_action() {
-                        primary_button
+                button(
+                    text(if self.analysis.result.is_some() {
+                        "Re-analyze"
                     } else {
-                        inspector_button
+                        "Analyze"
                     })
-                    .on_press(LegacyButton::AnalyzeReferences),
+                    .size(14)
+                )
+                .padding([7, 10])
+                .width(Fill)
+                .style(if self.analysis_is_next_action() {
+                    primary_button
+                } else {
+                    inspector_button
+                })
+                .on_press(LegacyButton::AnalyzeReferences),
             ]
             .spacing(6)
             .width(Fill),
+        );
+        controls = controls.push(
+            iced::widget::checkbox(self.analysis.auto_update())
+                .label("Auto-update")
+                .on_toggle(Message::AutoUpdate)
+                .size(16)
+                .text_size(14),
         );
         controls = controls.push(
             button(if self.calibration_timing {
@@ -10570,6 +10635,7 @@ impl CleanSlateApp {
                     iced::widget::tooltip::Position::Bottom,
                 ),
             ].spacing(12).align_y(iced::Center),
+            self.analysis_bar(),
             tracks,
         ]
         .spacing(10)
@@ -10580,29 +10646,9 @@ impl CleanSlateApp {
                 || !project.pending_source_reviews().is_empty()
                 || project.sources.iter().any(|source| !source.available)
         });
-        let preview_state: Element<'_, Message> = if let Some(processing) = self.analysis.running()
-        {
-            let seconds = processing.elapsed().as_secs();
-            column![
-                row![
-                    inspector_heading("Analyzing"),
-                    Space::new().width(Fill),
-                    button(text("Cancel analysis").size(14))
-                        .style(inspector_button)
-                        .on_press(LegacyButton::CancelAnalysis),
-                ]
-                .align_y(iced::Center),
-                text(format!("Elapsed {:02}:{:02}", seconds / 60, seconds % 60)).size(14),
-                text(processing.stage()).size(14),
-                text(if self.analysis.preview.is_some() {
-                    "Previous completed preview remains available"
-                } else {
-                    "No completed preview yet"
-                })
-                .size(13),
-            ]
-            .spacing(6)
-            .into()
+        let preview_state: Element<'_, Message> = if self.analysis.running().is_some() {
+            // The bar above the tracks shows progress.
+            Space::new().into()
         } else if let Some(error) = &self.analysis.error {
             let mut failed = column![
                 text(format!("Preview failed: {error}"))
@@ -10756,13 +10802,6 @@ impl CleanSlateApp {
             inspector_header = inspector_header.push(
                 text(self.next_action())
                     .size(14)
-                    .color(self.appearance.colors().muted),
-            );
-        }
-        if let Some(stage) = self.analysis.preparation_stage() {
-            inspector_header = inspector_header.push(
-                text(format!("Getting ready to analyze: {stage}"))
-                    .size(13)
                     .color(self.appearance.colors().muted),
             );
         }
