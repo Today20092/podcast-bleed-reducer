@@ -4634,6 +4634,119 @@ mod tests {
     }
 
     #[test]
+    fn preset_changes_ask_first_keep_factories_and_survive_restart() {
+        use super::{Command, DialogAnswer, Message};
+        let directory = crate::audio_io::multichannel_tests::root();
+        let source = directory.join("voice.wav");
+        write_wav(&source, &[0.0; 100]);
+        let project =
+            synchronized_project(directory.join("recovery.cleanslate"), vec![source]).unwrap();
+        let start = project.parameters();
+        let stored = directory.join("sound-presets.json");
+        let open = |project| {
+            let mut app = super::CleanSlateApp {
+                preview_parameters: crate::Project::parameters(&project),
+                project: Some(project),
+                preferences_path: Some(directory.join("preferences.json")),
+                ..Default::default()
+            };
+            let _ = app.update(Message::InvokeAction(Command::SoundPresets));
+            app
+        };
+        let stored_sound = |name: &str| crate::sound::Presets::load(&stored).unwrap().get(name);
+        let mut app = open(project);
+        // Applying the values the project already has is a no-op with nothing to undo.
+        let _ = app.update(Message::InvokeAction(Command::ApplyPreset));
+        assert!(!app.project.as_ref().unwrap().can_undo_sound());
+        // Factory presets are immutable and their names are reserved, case-insensitively.
+        for factory in ["Default", "Gentle", "Strong"] {
+            let _ = app.update(Message::PresetSelected(factory.into()));
+            for command in [
+                Command::UpdatePreset,
+                Command::RenamePreset,
+                Command::DeletePreset,
+            ] {
+                assert!(!app.action_available(command), "{factory} {command:?}");
+            }
+        }
+        let _ = app.update(Message::PresetName("  gentle ".into()));
+        let _ = app.update(Message::InvokeAction(Command::SavePreset));
+        app.collect_saves(true);
+        assert!(!app.dialog_open && !stored.exists());
+        let _ = app.update(Message::PresetName("   ".into()));
+        assert!(!app.action_available(Command::SavePreset));
+
+        let _ = app.update(Message::PresetName("Room".into()));
+        let _ = app.update(Message::InvokeAction(Command::SavePreset));
+        app.collect_saves(true);
+        assert_eq!(stored_sound("Room"), Some(start.into()));
+        let _ = app.update(Message::Attenuation(-30.0));
+        let changed = crate::SoundSettings::from(app.preview_parameters);
+        // A duplicate name, an update, a rename onto another name and a delete each ask first;
+        // cancelling leaves the stored collection unchanged.
+        let _ = app.update(Message::PresetName("ROOM".into()));
+        for command in [Command::SavePreset, Command::UpdatePreset, Command::DeletePreset] {
+            let _ = app.update(Message::PresetSelected("Room".into()));
+            let _ = app.update(Message::InvokeAction(command));
+            assert!(app.dialog_open, "{command:?} asks first");
+            let _ = app.update(Message::DialogClosed(None));
+            app.collect_saves(true);
+            assert_eq!(stored_sound("Room"), Some(start.into()), "{command:?}");
+        }
+        let _ = app.update(Message::DialogClosed(Some(DialogAnswer::Preset(
+            Command::UpdatePreset,
+        ))));
+        app.collect_saves(true);
+        assert_eq!(stored_sound("Room"), Some(changed));
+        // A rename to a new name needs no confirmation; renaming onto an existing one does.
+        let _ = app.update(Message::PresetName("Studio".into()));
+        let _ = app.update(Message::InvokeAction(Command::RenamePreset));
+        app.collect_saves(true);
+        assert!(!app.dialog_open);
+        assert_eq!(stored_sound("Studio"), Some(changed));
+        assert_eq!(stored_sound("Room"), None);
+        let _ = app.update(Message::Attenuation(-6.0));
+        let _ = app.update(Message::PresetName("Other".into()));
+        let _ = app.update(Message::InvokeAction(Command::SavePreset));
+        app.collect_saves(true);
+        let _ = app.update(Message::PresetSelected("Studio".into()));
+        let _ = app.update(Message::PresetName("other".into()));
+        let _ = app.update(Message::InvokeAction(Command::RenamePreset));
+        assert!(app.dialog_open);
+        let _ = app.update(Message::DialogClosed(None));
+        app.collect_saves(true);
+        assert_eq!(stored_sound("Studio"), Some(changed));
+
+        // Restart: a fresh app reads the stored collection; applying and deleting leave the
+        // project's values in place and undo/redo restore each step.
+        let project = app.project.take().unwrap();
+        drop(app);
+        let before = project.parameters();
+        let mut app = open(project);
+        let _ = app.update(Message::PresetSelected("Studio".into()));
+        assert!(app.action_available(Command::DeletePreset));
+        let _ = app.update(Message::InvokeAction(Command::ApplyPreset));
+        let applied = app.project.as_ref().unwrap().parameters();
+        assert_eq!(crate::SoundSettings::from(applied), changed);
+        assert_eq!(applied.mute, before.mute);
+        let _ = app.update(Message::InvokeAction(Command::DeletePreset));
+        let _ = app.update(Message::DialogClosed(Some(DialogAnswer::Preset(
+            Command::DeletePreset,
+        ))));
+        app.collect_saves(true);
+        assert_eq!(stored_sound("Studio"), None);
+        assert_eq!(stored_sound("Other").map(|s| s.attenuation_db), Some(-6.0));
+        assert_eq!(app.project.as_ref().unwrap().parameters(), applied);
+        let _ = app.update(Message::InvokeAction(Command::ClosePresets));
+        let _ = app.update(Message::InvokeAction(Command::UndoSound));
+        assert_eq!(app.project.as_ref().unwrap().parameters(), before);
+        let _ = app.update(Message::InvokeAction(Command::RedoSound));
+        assert_eq!(app.project.as_ref().unwrap().parameters(), applied);
+        drop(app);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn typed_sound_drafts_commit_cancel_validate_and_reset_individually() {
         use super::{Message, SoundParameter};
         let directory =
