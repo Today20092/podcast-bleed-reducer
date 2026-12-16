@@ -18,7 +18,7 @@ const modes = [
   { value: 'processed', label: 'Processed', caption: 'Processed: each microphone is turned down while its own speaker is silent, with smooth fades into the gaps.' },
   { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out. Listening to it tells you whether any wanted speech went missing.' },
 ];
-const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && d.os !== 'mac-intel').map((d) => [d.os, d]));
+const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').map((d) => [d.os, d]));
 ---
 
 <section class="hero" aria-labelledby="hero-title">
@@ -100,14 +100,13 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
     });
   }
 
-  // Point the main button straight at this computer's package when the platform is clear.
-  // Macs stay on the download list: the browser cannot tell Apple silicon from Intel reliably.
+  // Point the main button straight at the Windows package. Macs and Linux stay on the list:
+  // browsers cannot reliably report Apple silicon vs Intel, or ARM vs x86-64 Linux
+  // (Chromium's reduced user agent always says "Linux x86_64").
   const button = document.querySelector<HTMLAnchorElement>('[data-hero-download]')!;
   const downloads = JSON.parse(button.dataset.downloads ?? '{}') as Record<string, { url: string; platform: string }>;
   const ua = navigator.userAgent;
-  // Linux packages are x86-64 only, so ARM Linux stays on the list.
-  const os = /Windows/.test(ua) ? 'windows' : /Linux x86_64/.test(ua) && !/Android/.test(ua) ? 'linux' : undefined;
-  const match = os && downloads[os];
+  const match = /Windows/.test(ua) ? downloads.windows : undefined;
   if (match) {
     button.href = match.url;
     button.querySelector('[data-label]')!.textContent = `Download for ${match.platform} · ${button.dataset.version}`;

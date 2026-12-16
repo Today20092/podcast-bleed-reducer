@@ -80,9 +80,14 @@ function render(body: string, tag: string): { summary: string; notesHtml: string
       .replace(/\s+/g, ' ');
     tokens.splice(i, 1);
   }
-  const base = `${site.repoUrl}/blob/${tag}/docs/`;
+  // Resolving against the file itself also sends bare #fragments to it.
+  const base = `${site.repoUrl}/blob/${tag}/docs/release-notes.md`;
   markdown.walkTokens(tokens, (t) => {
-    if (t.type === 'link' || t.type === 'image') t.href = new URL(t.href, base).href;
+    if (t.type !== 'link' && t.type !== 'image') return;
+    if (!URL.canParse(t.href, base)) return; // leave a malformed link as written rather than fail the build
+    const url = new URL(t.href, base);
+    if (t.type === 'image' && url.href.startsWith(`${site.repoUrl}/blob/`)) url.searchParams.set('raw', '1');
+    t.href = url.href;
   });
   return { summary, notesHtml: markdown.parser(tokens) };
 }
