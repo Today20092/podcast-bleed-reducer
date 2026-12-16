@@ -47,6 +47,17 @@ impl PresetDialog {
             self.name = selected.into();
         }
     }
+    /// Keyboard selection (Up/Down): the pick list itself takes no keyboard focus.
+    pub(super) fn step(&mut self, down: bool) {
+        let names = self.collection.names();
+        let at = names.iter().position(|n| *n == self.selected).unwrap_or(0);
+        let next = if down {
+            (at + 1).min(names.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        self.select(&names[next]);
+    }
     pub(super) fn edit_name(&mut self, name: &str) {
         self.name = name.into();
         if self.writable {
@@ -125,7 +136,7 @@ impl CleanSlateApp {
         };
         let replaces = matches!(command, UpdatePreset | DeletePreset)
             || (matches!(command, SavePreset | RenamePreset)
-                && dialog.collection.contains_name(&dialog.name));
+                && dialog.collection.contains_custom_name(&dialog.name));
         if replaces && !confirmed {
             return self.open_dialog(move |window| {
                 let choice = rfd::AsyncMessageDialog::new()
@@ -206,7 +217,7 @@ impl CleanSlateApp {
             .is_some_and(|s| s != current);
         let mut body = column![
             text("Sound presets").size(24),
-            text("Starting points for attenuation and transitions. Recording-specific edits stay in this project."),
+            text("Starting points for attenuation and transitions. Recording-specific edits stay in this project. Up/Down chooses a preset."),
             iced::widget::pick_list(dialog.collection.names(), Some(dialog.selected.clone()), Message::PresetSelected),
             text(if modified { "Current sound differs from this preset · Modified" } else { "Current sound matches this preset" }),
             text(if self.preview_parameters.mute { "Mute is on. Presets keep it on; attenuation differences are audible after you turn Mute off." } else { "Presets preserve Mute and all recording-specific work." }),

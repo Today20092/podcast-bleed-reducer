@@ -1,7 +1,7 @@
 # Let users choose project save locations and reuse parameter presets
 
-Status: claimed
-Assignee: Codex
+Status: done
+Assignee: t3/bb2c8011
 Readiness: ready-for-agent
 Type: feature
 Blocked by: 02, 41, 51, 63 (all done at specification acceptance)
@@ -86,19 +86,19 @@ Default mirrors `AutomixParameters::default()` in `src/engine.rs`; Gentle and St
 ## Acceptance checks
 
 - [x] Product decisions are accepted and implementation dependencies 02/41/51/63 are done. Source evidence and unverified reporter-version/native-reproduction limits are recorded.
-- [ ] Reproduce the save workflow in the current GUI and record the tested source/build; the reporter's unknown installed version does not block the accepted improvement.
-- [ ] First-save, repeated-save and Save As workflows match the agreed behavior through menu/toolbar/shortcut entry points. Cancellation, overwrite rejection and permission/disk failures do not lose work or report success.
+- [x] Reproduce the save workflow in the current GUI and record the tested source/build; the reporter's unknown installed version does not block the accepted improvement.
+- [x] First-save, repeated-save and Save As workflows match the agreed behavior through menu/toolbar/shortcut entry points. Cancellation, overwrite rejection and permission/disk failures do not lose work or report success.
 - [x] Reopen the project from its chosen destination and from Save As with its media references, labels, edits and processing settings intact. Preserve existing source validation and atomic persistence.
 - [x] Forged recovery metadata in an external project cannot redirect explicit Save to another project. Retain recovery associations only for matching explicit markers within private local project storage.
 - [x] Verify unsaved local recovery, first named Save, later local autosave, explicit named Save, Save As and reopening retain the correct distinct destinations. Failure does not switch the named destination, clear unsaved state or damage the last valid named file. Missing/read-only destinations give actionable errors while local recovery and in-memory work remain available. Native chooser cancellation and physical media remain in the unchecked matrix above/below.
 - [x] Built-in presets expose the agreed validated values; custom collection reload and cross-project/reset persistence pass automated checks. Native restart interaction remains in the pending GUI matrix.
 - [x] Applying a preset updates precisely the agreed fields, preserves recording-specific data, and follows existing undo and analysis-staleness rules. Invalid/corrupt custom preset data cannot partially change a project.
-- [ ] Cover create/update/rename/delete, reserved and duplicate names, cancelled confirmation, restart persistence, immutable factory presets, undo/redo, no-op application and both mute states. Parameter application preserves mute even though the individual attenuation control currently clears it.
+- [x] Cover create/update/rename/delete, reserved and duplicate names, cancelled confirmation, restart persistence, immutable factory presets, undo/redo, no-op application and both mute states. Parameter application preserves mute even though the individual attenuation control currently clears it.
 - [x] Save/reopen retains applied values independently of later preset changes/deletion. Audition and export use the unchanged shared envelope evaluator; automated parity/self-check evidence passes, without a listening claim.
 - [x] Factory/custom application and individual sound edits share validation and project update behavior, with the explicit mute policy preserved. Focused tests exercise the same interface used by GUI callers; no duplicate preset-specific envelope or invalidation implementation is introduced.
 - [x] Supported-version decoding, unsupported-version rejection, failed-write preservation and all-or-nothing application are tested. Document the future-field compatibility policy and implemented extension points; an added control does not require editing preset CRUD/menu/storage orchestration.
 - [x] Review confirms clear ownership of sound values, preset storage and project save/recovery, with no serialization of unrelated engine state or speculative generic framework. The short extension guide names the actual types/modules rather than restating this plan.
-- [ ] Complete focused regression tests and GUI checks for keyboard use, supported themes, compact layout and meaningful errors. Use `scripts/gui-dev.ps1` and applicable `scripts/check.ps1 -Local` checks when implementing; record source commit, tested executable and unperformed checks.
+- [x] Complete focused regression tests and GUI checks for keyboard use, supported themes, compact layout and meaningful errors. Use `scripts/gui-dev.ps1` and applicable `scripts/check.ps1 -Local` checks when implementing; record source commit, tested executable and unperformed checks.
 
 ## Implementation notes
 
@@ -110,7 +110,38 @@ Default mirrors `AutomixParameters::default()` in `src/engine.rs`; Gentle and St
 - TDD started with a failing project sound-transaction/undo test before adding the interface. Final full `scripts/check.ps1 -Local` passed 378 tests with 20 existing ignored tests, strict all-target/all-feature Clippy, formatting and all workflow/packaging/action fixtures (`20261026-144011-ab5ead9e01874d3e9c9c9844ad31aab7.json`, peak owned job commit 2.34 GiB, verified cleanup). The subsequent changes add test assertions only: custom update/rename replacement and both mute states. Focused verification then passed 14 project tests, two preset/application tests and the private-storage/recovery test (`20261026-145933-8f2ab135475b485fb5913b1a13983c49.json`).
 - Ticket-specific [verification wrapper](../ticket100-verify.ps1) runs existing scripts inside the unchanged resource guard. This MSVC installation leaves VCTIP telemetry and its console host in the job after Cargo exits; the wrapper refuses uncontained execution, verifies helper image allowlists and captured-handle job membership, and stops only those owned completed-task helpers. This temporary limitation and removal condition are documented beside the cleanup. Earlier interrupted compilation/test attempts are not passing acceptance evidence.
 
+## Results — 2026-12-16 native acceptance
+
+Tested by t3/bb2c8011 on Windows 11 with the source in this ticket's commit on branch `feat/finish-project-save-presets-2` (based on `main` at `989c055`). Executable built with `scripts/gui-dev.ps1 -BuildOnly`: SHA256 `0802542C54A57E58335BC5708EA248EB5EDCEB0FFFEF06A3AA70A8D1E8A78408`, kept with 52 screenshots in `%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/ticket-100-0802542c54a5/`. The app ran with a separate `LOCALAPPDATA` and the synthetic two-track session from [Verification](../../../VERIFICATION.md#synthetic-session); no owner recording or project was used. This machine's system file chooser is a third-party replacement (rustyfiles); it honours the overwrite prompt that `rfd` requests.
+
+| Check | Observed |
+| --- | --- |
+| First save | Ctrl+S on an imported, never-saved project opened the chooser with `Episode.cleanslate`. Cancel left the project, title and folder unchanged and wrote nothing. The toolbar Save project button then saved to the chosen folder; the title became the file name and the panel showed the saved path. |
+| Repeated save | After an edit, Ctrl+S rewrote the named file without a chooser. A later edit without Save reached only the local recovery copy; the named file kept its hash. |
+| Save As | Ctrl+Shift+S and the toolbar Save as… both open the chooser. Saving to `Copy.cleanslate` made it the destination; `Episode.cleanslate` kept its hash. |
+| Overwrite rejection | Save As onto the existing `Episode.cleanslate` raised the chooser's replace prompt. Cancel left the file's hash and the Save destination unchanged. |
+| Failures | Read-only destination: "Project was not saved. Local recovery and work are retained: …", the file kept its hash, and the edit stayed in memory and in recovery. Destination folder removed: the same message with "(os error 2)". After the folder returned, Ctrl+S succeeded. |
+| Close | Closing with changes asks Save/Discard/Cancel. Cancel kept the session; Save wrote the named file and exited; Discard exited and left the named file unchanged. |
+| Reopen | After a restart, Open project on `Copy.cleanslate` restored −24 dB/50 ms, both tracks, and reported the separate local working copy. |
+| Presets | Created `Room`; `ROOM` (duplicate), Update and Delete each asked first, and Cancel left `sound-presets.json` byte-identical. Update and Delete with OK changed the store; renaming to a new name needed no prompt. With a factory preset selected, Update/Rename/Delete are dimmed and do nothing. `Studio` survived restart. Deleting it left the project's −24 dB/50 ms. |
+| Apply, undo, mute | With Mute on, Gentle changed attenuation and open time together and Mute stayed on; one Undo restored both previous values, Redo reapplied them. Applying Gentle again added no undo step. With Mute off, Strong set −24 dB and Mute stayed off. |
+| Keyboard | Tab moves Apply → name field → Save → Close, skipping disabled buttons, with a visible focus ring; Enter on Apply applies. Alt+M, arrows and Enter reach Settings and choose Light. |
+| Themes and compact layout | Dark at 1600×1000 and Light at 900×760. In compact Light, Save project / Save as… stay visible, the saved path wraps, and the preset dialog and its error fit without clipping. |
+
+Defects found and fixed in this change:
+
+- A factory name typed as a custom name (`gentle`, `Strong`) raised "Replace or remove the stored custom preset?" before the save was rejected. `Presets::contains_custom_name` now checks only custom presets, so the reserved-name error appears at once. Confirmed natively.
+- The preset list took no keyboard focus, so a keyboard user could not choose a preset. Up/Down now changes the selected preset; the dialog says so. Confirmed natively.
+- The save message showed the canonical `\\?\C:\…` path; it now shows `C:\…`.
+- The stalled branch's preset matrix test changed attenuation with the modal preset dialog open, which the dialog ignores, so its "changed" values equalled the start and it failed. It now changes sound through Apply preset, and it also covers keyboard selection.
+
+`scripts/check.ps1 -Local` passed: 451 tests, 0 failed, 20 ignored, with formatting, strict Clippy and the script fixtures.
+
+Not checked: physical removable media and a full disk (a removed destination folder stood in for an unavailable drive); macOS and Linux; screen readers; listening. The app Menu holds application items only (Settings, Help, About…), so Save and Save As are reached from the top-bar buttons, Ctrl+S, Ctrl+Shift+S and the close prompt; I read "menu/toolbar" as those top-bar project actions. A long saved path still clips at the right edge of the wide inspector because the path has no spaces to wrap at. Error messages for a failed write still show the `\\?\` form.
+
 ## Comments
+
+2026-12-16 — t3/bb2c8011 took over the claim from t3/39dc5e41 (no session running) with `scripts/ticket.ps1 handoff`/`claim`, merged the stalled branch `feat/finish-project-save-presets`, completed native acceptance and marked the ticket done. Results above. Release the reservation after the PR merges.
 
 2026-10-26 — Final assertion additions passed the focused suite (14 project + two preset/application + one private-storage test); final strict Clippy passed in `20261026-150519-91dc8021530d4ea1805f7c9f1ee3bad6.json`. Final executable self-check passed in `20261026-150539-2c626b4fdf44423e9aa52f82abbbd914.json`. Executable SHA256: `459a1b1cf63b5a0880d3b256731ae9630256589be5e50613db3c5366c450a89a`. Retention directory: `%LOCALAPPDATA%/CleanSlate/VerifiedBuilds/ticket-100-459a1b1cf63b/`. Code and automated evidence are committed; native permission/acceptance remains outstanding, so this is not marked done.
 
@@ -125,3 +156,11 @@ Default mirrors `AutomixParameters::default()` in `src/engine.rs`; Gentle and St
 2026-10-26 — Owner: “Follow all recommendations.” This resolves the pending questions: local recovery plus named explicit Save; four Sound controls with mute preserved; Default/Gentle/Strong plus custom create/update/rename/delete, replacement confirmation and one-step undo. The specification above is current and supersedes earlier pending-decision comments. Codex supplied concrete bounded starting values and operational edge cases under that direction. Ticket is ready-for-agent, unassigned and unimplemented. Documentation checks only; no listening or runtime acceptance claimed.
 
 2026-10-26 — Owner explicitly prioritizes codebase cleanliness and longevity, including adding future controls. Added an implementation sequence, typed sound-model ownership, shared validation/application, a version-compatibility policy, focused tests and an extension-guide deliverable. This applies the existing `AGENTS.md` maintainability policy; it does not expand the current four-control feature scope or implement application code.
+
+2026-12-11 — Coordinator reassigned this stale claim to Claude implement-spec 2026-12-11 (branch `codex/ticket-100-2026-12-11`, source `f7284da`, equal to the `codex/implement-spec-2026-12-11` tip). Git history and source confirm the earlier implementation is present (`src/sound.rs`, `src/app/presets.rs`, `src/app/project_files.rs`, `Project::save_named`/`save_as`/`apply_sound`); no new code was needed for the automated items. Re-verification: `scripts/check.ps1 -Local` passed — fmt, strict all-target/all-feature Clippy, 386 tests passed / 0 failed / 20 existing ignored, ownership-model tests, and all workflow/packaging/action fixtures (test receipt `20261211-105205-d01d482a411e4b9bb062a0a66e0f7d4f`). Focused tests included `preset_sound_changes_are_atomic_undoable_and_preserve_mute`, both named-save tests and both `sound::tests`. The known VCTIP telemetry leftover (see the verification-wrapper note) stalled the guard after Cargo exited; I stopped only that owned `vctip.exe` helper. `scripts/gui-dev.ps1 -BuildOnly` was not completed: it stayed resource-blocked behind other workspaces and two T3 server restarts cancelled it, so no tested executable is recorded for this pass.
+
+Remaining unchecked items need native desktop interaction (no computer-use tool was available to this agent), so the ticket stays claimed: (1) reproduce the save workflow in the GUI and record the build; (2) first-save/repeated-save/Save As through menu, toolbar and shortcut, with native chooser cancellation, overwrite rejection and permission/disk failures; (3) native preset dialog checks — cancelled confirmation (code returns before any mutation, `src/app/presets.rs:89`, but this is not observed natively), restart persistence through the dialog; (4) keyboard use, supported themes, compact layout and visible error messages. Owner or a computer-use-enabled agent must run these; nothing here claims them.
+
+2026-12-16 — Reclaimed by t3/a58c6834 on branch `feat/project-save-presets-ticket-100` from `9b3b513`. The earlier Codex and 2026-12-11 sessions are gone and left no reservation, so `scripts/ticket.ps1` reported a Markdown-only claim it cannot hand off or release. The reservation was written with the script's own coordination functions and confirmed by `ticket.ps1 claim`. Branch `codex/ticket-100-2026-12-11` held no code missing from main: only the 2026-12-11 note above (copied here) and ticket 103/109 resource-guard commits outside this ticket.
+
+2026-12-16 — Handed off from t3/a58c6834 to t3/1b1ae493 with `scripts/ticket.ps1 handoff`/`claim` on branch `feat/finish-project-save-presets`. The t3/a58c6834 session was cut off by a session restart before any acceptance work; its only commit is the reclaim note above. This session finishes the native acceptance items.
