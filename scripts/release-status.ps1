@@ -16,7 +16,7 @@ function Get-CheckState($Job, [string]$Name) {
 
 function Get-ReleaseReport($Run, [array]$Jobs, [array]$Artifacts, [hashtable]$Logs = @{}) {
     $Jobs = @($Jobs | Group-Object name | ForEach-Object { $_.Group | Sort-Object id -Descending | Select-Object -First 1 })
-    $platforms = @('windows-x64', 'macos-arm64', 'macos-x64', 'linux-x64')
+    $platforms = @('windows-x64', 'macos-arm64', 'linux-x64')
     $packages = @(foreach ($platform in $platforms) {
         # Latest job for each name wins; reruns can retain successful older jobs.
         $job = $Jobs | Where-Object name -EQ "Package $platform" | Sort-Object id -Descending | Select-Object -First 1

@@ -2,6 +2,8 @@
 
 Ticket 100: Sound presets use a registered dialog context and the four-value `SoundSettings` model. Project Save / Save As retain a named snapshot destination alongside local recovery; close/restart uses the same flow. See [extension and persistence guide](agents/sound-presets.md) for ownership, compatibility and the recovery-association warning. The Save button now uses shared action availability, including the existing speaker-popup shortcut context.
 
+Ticket 118: the result of a WAV export stays beside the export controls. A green "Export complete" notice names the destination, and appears only after the files are checked and published. A red "Export not completed" notice keeps the error and says to retry. Other status messages do not remove it. Starting another export, opening another project or starting a new one clears it. A completed notice describes that export, even if later edits change the project.
+
 New user commands must follow the [action and shortcut contract](agents/actions-and-shortcuts.md). Declare the command once, handle it through shared dispatch and use `action_control` for its button: Settings, reference entries and effective-binding hints then share its identity. Defaults are optional; an Unbound action remains customizable. Existing editing/dialog/legacy exceptions are individually inventoried rather than automatically inherited by new controls.
 
 ## Transport and waveform display
