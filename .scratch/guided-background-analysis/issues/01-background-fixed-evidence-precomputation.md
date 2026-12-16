@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-Status: claimed
+Status: done
 Assignee: t3/e9f62d75
 
 ## UX & Behavioral Contract
@@ -19,12 +19,13 @@ Assignee: t3/e9f62d75
 
 ## Acceptance criteria
 
-- [ ] Importing/opening valid aligned sources automatically triggers background preparation of 16 kHz analysis audio, `JointFacts`, and `FixedVad` without user action.
-- [ ] Subsequent `EditorAnalysisWorker` analysis on the same unchanged sources reuses the pre-computed fixed evidence (verified via `OwnershipCacheStats` / `AcousticCacheStats` showing zero redundant fixed preparations).
-- [ ] Source edits, relinks, project switches, and app close cancel in-flight pre-computation cleanly and never install stale evidence (covered by deterministic cancellation/generation tests).
-- [ ] Original audition and reference-label creation remain fully interactive while pre-computation runs.
-- [ ] `scripts/check.ps1 -Local` passes cleanly.
+- [x] Importing/opening valid aligned sources automatically triggers background preparation of 16 kHz analysis audio, `JointFacts`, and `FixedVad` without user action.
+- [x] Subsequent `EditorAnalysisWorker` analysis on the same unchanged sources reuses the pre-computed fixed evidence (verified via `OwnershipCacheStats` / `AcousticCacheStats` showing zero redundant fixed preparations).
+- [x] Source edits, relinks, project switches, and app close cancel in-flight pre-computation cleanly and never install stale evidence (covered by deterministic cancellation/generation tests).
+- [x] Original audition and reference-label creation remain fully interactive while pre-computation runs.
+- [x] `scripts/check.ps1 -Local` passes cleanly.
 
 ## Comments
 
 - 2026-12-16: t3/e9f62d75 took over the claim from t3/e2faaae7, whose session is no longer running (no active thread), on the owner's instruction that this ticket is top priority. Ported `884fbf2` from `feat/precompute-fixed-evidence` and that checkout's uncommitted `src/app.rs` edit onto current `main`; the old checkout and branch are unchanged.
+- 2026-12-16 results: `scripts/check.ps1 -Local` passed on `9899358`. Trigger and reuse: `opened_sources_prepare_in_background_and_analyze_reuses_them` and `background_preparation_without_labels_warms_analyze_and_cancels_cleanly` (one VAD and one acoustic preparation across prepare and Analyze). Cancellation: `source_changes_and_close_cancel_preparation` and the cancelled run in the second test. Interactivity: preparation runs on the worker thread and does not make the session busy; no hands-on window check was made for this ticket. The ignored timing measurement `measure_analyze_wait_with_background_preparation` was not run.
