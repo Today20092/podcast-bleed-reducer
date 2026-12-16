@@ -1,10 +1,12 @@
 # CleanSlate
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/cleanslate-logo-dark.svg">
-    <img src="assets/cleanslate-logo-light.svg" alt="CleanSlate" width="420">
-  </picture>
+  <a href="https://today20092.github.io/podcast-bleed-reducer/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/cleanslate-logo-dark.svg">
+      <img src="assets/cleanslate-logo-light.svg" alt="CleanSlate" width="420">
+    </picture>
+  </a>
 </p>
 
 CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts. It uses a supervised algorithm to learn from a few examples of who is speaking, then attenuate each microphone when its assigned person is silent. Listen to the result and adjust the gain where needed.
@@ -31,7 +33,7 @@ Purchases help sustain maintenance, usability improvements, testing and reliable
   <a href="Cargo.toml"><img alt="Desktop GUI: Iced 0.14" src="https://img.shields.io/badge/GUI-Iced%200.14-B5DFE8?style=for-the-badge&amp;labelColor=29626B"></a>
 </p>
 
-[Download](#download) · [Usage guide](docs/editor-workflow.md) · [Release notes](docs/release-notes.md) · [How it works](docs/ownership-explained.md) · [Smart Gate plug-in](docs/smart-gate.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose)
+**[Download](#download)** · [Website](https://today20092.github.io/podcast-bleed-reducer/) · [What's new](https://today20092.github.io/podcast-bleed-reducer/#whats-new) · [Usage guide](docs/editor-workflow.md) · [Release notes](docs/release-notes.md) · [How it works](docs/ownership-explained.md) · [Smart Gate plug-in](docs/smart-gate.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose)
 
 **CleanSlate 1.0.0 is the first stable release**, with downloads for Windows, both Mac architectures and Linux. Stable means the documented workflow and saved-data compatibility are maintained; listen to your own recording before exporting.
 
@@ -171,6 +173,7 @@ Report bugs, confusing controls, user-flow problems, listening results or featur
 - [How it works](docs/ownership-explained.md): speech detection, operation order, model inputs, learned weights and gain decisions, with an illustrated workflow.
 - [Smart Gate plug-in](docs/smart-gate.md): the paused live Windows VST3 preview, and how its speech gate differs from the desktop app.
 - [Developer guide](docs/development.md): builds and checks.
+- [Website](docs/website.md): the project website on GitHub Pages and how its release list updates.
 - [Release guide](docs/releasing.md): Windows ZIPs, Mac application bundles, Linux AppImages, package checks and draft releases.
 - [GUI development](docs/gui-development.md): repeatable build-and-launch workflow using a separate project copy.
 - [Technical model recipe](docs/supervised-ownership-models.md) and [acoustic evidence](docs/acoustic-evidence.md).
