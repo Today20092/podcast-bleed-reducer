@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 $Package = (Resolve-Path -LiteralPath $Package).Path
 $manifest = Get-Content -LiteralPath (Join-Path $Package 'package-manifest.json') -Raw | ConvertFrom-Json
 if ($manifest.schema -ne 1 -or $manifest.product -ne 'CleanSlate') { throw 'Unsupported package schema/product' }
-if ($manifest.platform -notin @('windows-x64', 'macos-arm64', 'macos-x64', 'linux-x64') -or $manifest.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') { throw 'Invalid package identity' }
+if ($manifest.platform -notin @('windows-x64', 'macos-arm64', 'linux-x64') -or $manifest.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') { throw 'Invalid package identity' }
 switch ($manifest.platform) {
     'windows-x64' {
         $executable = 'CleanSlate.exe'; $resources = ''

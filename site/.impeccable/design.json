@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-16T06:30:00Z",
+  "title": "Design System: CleanSlate website",
+  "extensions": {
+    "colorMeta": {
+      "speech-mint": { "role": "primary", "displayName": "Speech Mint", "canonical": "oklch(0.86 0.095 160)" },
+      "removed-rose": { "role": "secondary", "displayName": "Removed Rose", "canonical": "oklch(0.74 0.12 15)" },
+      "ink": { "role": "neutral", "displayName": "Studio Ink", "canonical": "oklch(0.205 0.018 268)" },
+      "cool-paper": { "role": "neutral", "displayName": "Cool Paper", "canonical": "oklch(0.985 0.004 240)" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Hero headline only." },
+      "measure": { "displayName": "Measure", "purpose": "Timecodes, dB, ms, versions and file names." }
+    },
+    "shadows": [
+      { "name": "shadow", "value": "0 1px 2px oklch(0 0 0 / 0.3), 0 12px 32px oklch(0 0 0 / 0.35)", "purpose": "Hero console and editor screenshot only (dark theme value)." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "The 450ms lane change when the mode switch changes." }
+    ],
+    "breakpoints": [
+      { "name": "stack", "value": "52rem" },
+      { "name": "release-stack", "value": "44rem" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action in a region: download, support.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Download CleanSlate 1.0.0</a>",
+      "css": ".ds-btn { display:inline-flex; align-items:center; min-height:2.875rem; padding:0.6rem 1.15rem; border-radius:6px; background:oklch(0.86 0.095 160); color:oklch(0.25 0.04 190); font-weight:600; text-decoration:none; } .ds-btn:hover { background:oklch(0.78 0.09 160); }"
+    },
+    {
+      "name": "Mode Switch",
+      "kind": "custom",
+      "refersTo": "mode-switch-selected",
+      "description": "Original / Processed / Removed segmented radio row.",
+      "html": "<div class=\"ds-modes\"><span class=\"on\">Original</span><span>Processed</span><span>Removed</span></div>",
+      "css": ".ds-modes { display:flex; gap:0.75rem; } .ds-modes span { padding:0.4rem 0.9rem; border:1px solid oklch(0.38 0.022 266); border-radius:6px; font-weight:600; color:oklch(0.95 0.008 250); } .ds-modes .on { background:oklch(0.95 0.008 250); color:oklch(0.205 0.018 268); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The page is the editor's timeline",
+    "overview": "A night studio console built from the app icon's ink and mint, with the app's rose shading for removed audio.",
+    "keyCharacteristics": ["Timeline lanes as the hero", "Mint kept, rose removed", "Mono only for measurements"],
+    "rules": [{ "name": "Two meanings, two colors", "body": "Mint is kept speech and the primary action; rose is reduced or removed audio.", "section": "colors" }],
+    "dos": ["Show the mechanism working", "Label synthetic illustrations"],
+    "donts": ["No invented accuracy numbers or testimonials", "No icon-card feature grids"]
+  }
+}

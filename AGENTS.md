@@ -31,6 +31,7 @@ Routes add up: read **every** row that matches, not only the closest one. Then r
 | Docs or agent guidance | The page you are changing and the pages that link to it |
 | Domain, audio, gain, project or export behavior | [CONTEXT.md](CONTEXT.md) and [ADR-0006](docs/adr/0006-offline-supervised-editable-envelopes.md) |
 | GUI | [GUI development](docs/gui-development.md), and use [scripts/gui-dev.ps1](scripts/gui-dev.ps1). For a new command or button, [actions and shortcuts](docs/agents/actions-and-shortcuts.md). |
+| The website in `site/` or its workflow | [Website](docs/website.md) |
 | Smart Gate, Podcast or another plugin | [Paused plugins](docs/product-workspaces.md). The source is not on `main`; plugin work needs the owner to reopen it. |
 | Build scripts, CI, branches or worktrees | [Branch and build workflow](docs/branch-workflow.md) |
 | Version choice, release-status wording or a release | [Releases](docs/releasing.md), including its [versioning and stability policy](docs/releasing.md#versioning-and-stability) |

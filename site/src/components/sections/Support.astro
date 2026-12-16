@@ -1,0 +1,48 @@
+---
+import { site } from '@/data/site';
+---
+
+<section class="band support" id="support" aria-labelledby="support-title">
+  <div class="wrap layout">
+    <div>
+      <h2 class="band-title" id="support-title">Free to use. Support it if it helps.</h2>
+      <p class="band-lede">
+        I make a lot of podcasts and wanted a local tool without a monthly automixing fee. The whole app stays free. If
+        CleanSlate helps your show, an optional one-time payment pays for maintenance, testing and reliable packages. It
+        does not buy a promise of future features.
+      </p>
+    </div>
+    <div class="actions">
+      <a class="button primary" href={site.koFiUrl}>Pay what you want on Ko-fi</a>
+      <a class="button" href={site.sponsorsUrl}>Sponsor on GitHub</a>
+      <a class="button" href={site.issuesUrl}>Report a bug or idea</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 2rem 4rem;
+  }
+  .actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+  .actions .button {
+    justify-content: center;
+  }
+  @media (max-width: 52rem) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+    .actions {
+      flex-direction: row;
+      flex-wrap: wrap;
+    }
+  }
+</style>

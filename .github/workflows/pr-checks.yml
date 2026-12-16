@@ -23,12 +23,13 @@ jobs:
     outputs:
       # Only an explicit 'false' skips a job; a missing filter result runs it.
       code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code != 'false' }}
+      coordination: ${{ github.event_name != 'pull_request' || steps.filter.outputs.coordination != 'false' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Docs-only PRs skip the four-platform build.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           predicate-quantifier: every
@@ -38,6 +39,9 @@ jobs:
               - '!**/*.md'
               - '!docs/**'
               - '!.scratch/**'
+            # One brace pattern: 'every' would require a file to match each list entry.
+            coordination:
+              - '{.github/workflows/pr-checks.yml,scripts/{coordination,ticket,worktrees,overnight-runner,test-coordination}.ps1,scripts/fixtures/overnight-command.ps1}'
 
   check:
     needs: changes
@@ -51,10 +55,8 @@ jobs:
             runner: windows-2025
           - platform: macos-arm64
             runner: macos-15
-          - platform: macos-x64
-            runner: macos-15-intel
           - platform: linux-x64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -63,7 +65,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Linux build prerequisites
@@ -81,10 +83,25 @@ jobs:
       - name: Check and test
         run: ./scripts/check.ps1
 
+  # Ticket and worktree claiming; Windows only, like the owner's machine.
+  coordination:
+    needs: changes
+    if: needs.changes.outputs.coordination == 'true'
+    name: Coordination windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test ticket and worktree coordination
+        shell: pwsh
+        run: ./scripts/test-coordination.ps1
+
   # The only required check. A job may be skipped only when the filter said so.
   ci-ok:
     if: always()
-    needs: [changes, check]
+    needs: [changes, check, coordination]
     runs-on: ubuntu-latest
     steps:
       - name: Require every needed job
@@ -94,5 +111,8 @@ jobs:
         run: |
           $needs = $env:NEEDS | ConvertFrom-Json
           if ($needs.changes.result -ne 'success') { throw "changes: $($needs.changes.result)" }
-          $expected = if ($needs.changes.outputs.code -eq 'false') { 'skipped' } else { 'success' }
-          if ($needs.check.result -ne $expected) { throw "check: expected $expected, got $($needs.check.result)" }
+          foreach ($job in @{ check = 'code'; coordination = 'coordination' }.GetEnumerator()) {
+            $expected = if ($needs.changes.outputs.($job.Value) -eq 'false') { 'skipped' } else { 'success' }
+            $actual = $needs.($job.Key).result
+            if ($actual -ne $expected) { throw "$($job.Key): expected $expected, got $actual" }
+          }

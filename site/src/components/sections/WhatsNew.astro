@@ -1,0 +1,234 @@
+---
+import type { Release } from '@/lib/releases';
+import { site } from '@/data/site';
+
+interface Props {
+  releases: Release[];
+  latest: Release | undefined;
+}
+
+const { releases, latest } = Astro.props;
+const dateFormat = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
+---
+
+<section class="band" id="whats-new" aria-labelledby="new-title">
+  <div class="wrap">
+    <h2 class="band-title" id="new-title">What's new</h2>
+    <p class="band-lede">
+      Every published release, newest first, with its new features, improvements and fixes. This list is rebuilt from
+      the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
+    </p>
+
+    <ol class="releases">
+      {
+        releases.map((r) => (
+          <li id={anchor(r.tag)} class="release">
+            <div class="meta">
+              <a class="version mono" href={`#${anchor(r.tag)}`}>
+                {r.tag}
+              </a>
+              <time datetime={r.date}>{dateFormat.format(new Date(r.date))}</time>
+              <p class="tags">
+                <span class:list={['tag', r.channel === 'Stable' && 'stable']}>{r.channel}</span>
+                {r.product !== 'Desktop' && <span class="tag">{r.product}, paused</span>}
+                {r === latest && <span class="tag latest">Latest</span>}
+              </p>
+            </div>
+            <div class="body">
+              <h3>{r.title}</h3>
+              {r.summary && <p class="summary">{r.summary}</p>}
+              <details open={r === latest}>
+                <summary>
+                  <span class="when-closed">Show all changes</span>
+                  <span class="when-open">Hide changes</span>
+                  <span class="visually-hidden"> in {r.title}</span>
+                </summary>
+                <div class="notes" set:html={r.notesHtml} />
+                <p class="source">
+                  <a href={r.url}>{r.title} on GitHub</a>, with downloads and checksums
+                </p>
+              </details>
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</section>
+
+<style>
+  .releases {
+    margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .release {
+    display: grid;
+    grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr);
+    gap: 0.75rem 3rem;
+    padding-block: 2rem;
+    border-top: 1px solid var(--rule);
+  }
+  .release:first-child {
+    border-top: 2px solid var(--foreground);
+  }
+  .body {
+    min-width: 0;
+    /* Release notes contain long URLs and paths. */
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+  .version {
+    font-size: 1rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .version:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+  }
+  time {
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.3rem 0 0;
+  }
+  .tag {
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .tag.stable {
+    border-color: var(--accent);
+    color: var(--foreground);
+  }
+  .tag.latest {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-foreground);
+  }
+  h3 {
+    font-size: clamp(1.4rem, 2.4vw, 1.75rem);
+  }
+  .summary {
+    margin: 0.75rem 0 0;
+    max-width: 70ch;
+  }
+  details {
+    margin-top: 1rem;
+  }
+  summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::before {
+    content: '';
+    width: 0.5rem;
+    height: 0.5rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 200ms var(--ease-out);
+  }
+  details[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  summary:hover {
+    border-color: var(--foreground);
+  }
+  .when-open,
+  details[open] .when-closed {
+    display: none;
+  }
+  details[open] .when-open {
+    display: inline;
+  }
+  .notes {
+    max-width: 72ch;
+    margin-top: 1.25rem;
+  }
+  .notes :global(h3),
+  .notes :global(h4),
+  .notes :global(h5) {
+    margin: 1.75rem 0 0.5rem;
+    font-size: 1.15rem;
+    letter-spacing: -0.01em;
+  }
+  .notes :global(p),
+  .notes :global(ul),
+  .notes :global(ol) {
+    margin: 0.6rem 0 0;
+  }
+  .notes :global(ul) {
+    padding-inline-start: 1.25rem;
+  }
+  .notes :global(li + li) {
+    margin-top: 0.4rem;
+  }
+  .notes :global(li::marker) {
+    color: var(--accent);
+  }
+  .notes :global(code) {
+    padding: 0.05rem 0.3rem;
+    border-radius: 4px;
+    background: var(--surface-raised);
+    overflow-wrap: anywhere;
+  }
+  .notes :global(table) {
+    display: block;
+    overflow-x: auto;
+    margin-top: 0.75rem;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .notes :global(th),
+  .notes :global(td) {
+    padding: 0.4rem 0.75rem 0.4rem 0;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    vertical-align: top;
+  }
+  .notes :global(a) {
+    overflow-wrap: anywhere;
+  }
+  .source {
+    margin: 1.5rem 0 0;
+    font-size: 0.95rem;
+  }
+  @media (max-width: 44rem) {
+    .release {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .meta {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem 1rem;
+    }
+  }
+</style>

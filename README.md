@@ -1,10 +1,12 @@
 # CleanSlate
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/cleanslate-logo-dark.svg">
-    <img src="assets/cleanslate-logo-light.svg" alt="CleanSlate" width="420">
-  </picture>
+  <a href="https://today20092.github.io/podcast-bleed-reducer/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/cleanslate-logo-dark.svg">
+      <img src="assets/cleanslate-logo-light.svg" alt="CleanSlate" width="420">
+    </picture>
+  </a>
 </p>
 
 CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts. It uses a supervised algorithm to learn from a few examples of who is speaking, then attenuate each microphone when its assigned person is silent. Listen to the result and adjust the gain where needed.
@@ -31,7 +33,7 @@ Purchases help sustain maintenance, usability improvements, testing and reliable
   <a href="Cargo.toml"><img alt="Desktop GUI: Iced 0.14" src="https://img.shields.io/badge/GUI-Iced%200.14-B5DFE8?style=for-the-badge&amp;labelColor=29626B"></a>
 </p>
 
-[Download](#download) · [Usage guide](docs/editor-workflow.md) · [Release notes](docs/release-notes.md) · [How it works](docs/ownership-explained.md) · [Smart Gate plug-in](docs/smart-gate.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose)
+**[Download](#download)** · [Website](https://today20092.github.io/podcast-bleed-reducer/) · [What's new](https://today20092.github.io/podcast-bleed-reducer/#whats-new) · [Usage guide](docs/editor-workflow.md) · [Release notes](docs/release-notes.md) · [How it works](docs/ownership-explained.md) · [Smart Gate plug-in](docs/smart-gate.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose)
 
 **CleanSlate 1.0.0 is the first stable release**, with downloads for Windows, both Mac architectures and Linux. Stable means the documented workflow and saved-data compatibility are maintained; listen to your own recording before exporting.
 
@@ -54,11 +56,10 @@ Choose a desktop package below. CleanSlate Desktop runs locally without Python, 
 | --- | --- | --- |
 | Windows 11, 64-bit | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-windows-x64.zip) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-windows-x64.zip.sha256) | Extract the entire ZIP, then open `CleanSlate.exe`. Keep the support files together. |
 | Mac, Apple Silicon, macOS 13+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-arm64.dmg) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-arm64.dmg.sha256) | Open the DMG and drag `CleanSlate.app` to Applications. |
-| Mac, Intel, macOS 13+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-x64.dmg) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-x64.dmg.sha256) | Open the DMG and drag `CleanSlate.app` to Applications. |
-| Linux, 64-bit x86, glibc 2.35+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage.sha256) | Allow the AppImage to run as a program in its file properties, then open it. |
+| Linux, 64-bit x86, glibc 2.39+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage.sha256) | Allow the AppImage to run as a program in its file properties, then open it. |
 <!-- downloads:end -->
 
-On a Mac, **Apple menu → About This Mac** shows either an Apple chip or an Intel processor. Linux packages target Ubuntu 22.04 or newer and require a working desktop and audio system. If your system cannot mount an AppImage, run it with `--appimage-extract-and-run`.
+Mac packages need Apple silicon (**Apple menu → About This Mac** shows an Apple chip); v1.0.0 is the last release for Intel Macs. Windows and Linux packages after v1.0.0 need an x86-64-v3 processor (AVX2, about 2015 or newer). Linux packages target Ubuntu 22.04 or newer and require a working desktop and audio system. If your system cannot mount an AppImage, run it with `--appimage-extract-and-run`.
 
 Windows builds are unsigned. Mac builds use ad-hoc signing and are not notarized, so the operating system may require approval to open them. Review your own recording before export; formal independent quality and long-session qualification are not established. See the [release guide](docs/releasing.md) for checksums and package checks.
 
@@ -171,6 +172,7 @@ Report bugs, confusing controls, user-flow problems, listening results or featur
 - [How it works](docs/ownership-explained.md): speech detection, operation order, model inputs, learned weights and gain decisions, with an illustrated workflow.
 - [Smart Gate plug-in](docs/smart-gate.md): the paused live Windows VST3 preview, and how its speech gate differs from the desktop app.
 - [Developer guide](docs/development.md): builds and checks.
+- [Website](docs/website.md): the project website on GitHub Pages and how its release list updates.
 - [Release guide](docs/releasing.md): Windows ZIPs, Mac application bundles, Linux AppImages, package checks and draft releases.
 - [GUI development](docs/gui-development.md): repeatable build-and-launch workflow using a separate project copy.
 - [Technical model recipe](docs/supervised-ownership-models.md) and [acoustic evidence](docs/acoustic-evidence.md).
