@@ -68,7 +68,7 @@ Label changes rebuild the learned relationships. Compatible fixed audio measurem
 
 The bleed measurements do not change the source samples. They help the ownership model decide when to reduce gain.
 
-CleanSlate does not subtract a predicted voice from the delivered track. It applies the final gain curve to the original decoded audio. Manual gain edits and protection can correct that result.
+CleanSlate does not subtract a predicted voice from the delivered track. It applies the final gain curve to the original decoded audio. Speaker examples and the sound dials can change that result.
 
 ## Technical recipe and development evidence
 

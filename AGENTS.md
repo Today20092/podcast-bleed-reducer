@@ -1,6 +1,6 @@
 # CleanSlate
 
-CleanSlate turns down microphone bleed in recorded podcasts. The owner labels speech, the app analyzes offline, and the owner listens, edits gain and exports. Two plugins, Smart Gate and Podcast, are [paused](docs/product-workspaces.md).
+CleanSlate turns down microphone bleed in recorded podcasts. The owner labels speech, the app analyzes offline, and the owner listens, adjusts the sound dials and exports. Two plugins, Smart Gate and Podcast, are [paused](docs/product-workspaces.md).
 
 ## Layout
 
@@ -50,7 +50,7 @@ The map and implementation sequence are dated logs: the newest entry on a topic 
 
 - Originals are read-only. Never modify, move or replace a source recording.
 - Preserve source validation, cancellation and safe exports. Audition and export share one effective-envelope evaluation.
-- Manual gain edits and protections survive reanalysis, save and reopen.
+- Gain is automatic only. Opening an older project never destroys its manual gain records: keep an untouched backup before the first overwrite.
 - Recordings, personal projects, caches and builds stay out of commits.
 
 ## Change the code

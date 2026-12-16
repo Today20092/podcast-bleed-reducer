@@ -39,10 +39,10 @@ The tests build their own audio in the temporary folder. They need no private re
 | Behavior | Automated evidence | Expected result |
 | --- | --- | --- |
 | Import and source identity | `--test import_audio`, with [import fixtures](tests/fixtures/import/README.md) | Supported formats keep their native rate and length. Unsupported files are refused with a reason. |
-| Source relinking | `--test project` (`reordering_and_identical_relink_…`, `changed_audio_keeps_decisions_dormant_…`), `--test prepared_analysis` (`ordered_relinked_and_modified_…`) | Identical audio keeps its labels and edits. Changed audio needs an explicit rebind and a new analysis. |
-| Save and reopen | `--test project` (`saved_project_retains_…`, `named_save_is_independent_…`, `failed_atomic_replace_…`) | Labels, gain edits and settings return. A failed save leaves the old file intact. |
+| Source relinking | `--test project` (`reordering_and_identical_relink_…`, `changed_audio_keeps_decisions_dormant_…`), `--test prepared_analysis` (`ordered_relinked_and_modified_…`) | Identical audio keeps its labels. Changed audio needs an explicit rebind and a new analysis. |
+| Save and reopen | `--test project` (`saved_project_retains_…`, `named_save_is_independent_…`, `failed_atomic_replace_…`, `manual_gain_edits_from_older_releases_…`) | Labels and settings return. A failed save leaves the old file intact. Old manual gain records are backed up before an overwrite. |
 | Cancellation | `--test editor_workflow` (`timed_public_job_cancellation_…`), `--test prepared_analysis` (`cancellation_preserves_…`), `--test export` (`blocks_stale_render_and_cancellation_…`) | The previous completed analysis stays. No partial output appears. |
-| Gain edits and undo | `--test effective_envelopes` | One drag is one undo step. Protections hold. |
+| Gain envelopes | `--test effective_envelopes` | Speech stays at unity, bounds are exact, cancelled and changed-source jobs install nothing. |
 | Export | `--test export`, `--test export_settings`, `--test native_delivery`, `--test multichannel_delivery` | Originals keep their hashes, existing files are never replaced, and changed sources block publication. |
 | Audition matches export | `--test supervised_delivery`, `--test native_playback` | Both use the same envelope. Removed equals Original minus Processed. |
 | Whole offline path | `--test package` | The built executable analyzes, saves, reopens, renders and cancels on generated audio. |
@@ -86,8 +86,8 @@ Run the rows your change affects. Record what you saw, the source commit and the
 | Check | Do this | Expect |
 | --- | --- | --- |
 | Analyze | Import both files, turn on **Tracks are synchronized**, add the three labels, Analyze | Each track drops while the other speaker is active |
-| Save and reopen | Move a gain point, mute a track, Save project to `$out`, close, reopen | Labels, the gain point and the mute return |
-| Relink | Close the app, move `speaker-1.wav` to another folder, reopen the project, relink it | Labels and edits stay. Export is blocked until the source is found. |
+| Save and reopen | Change Attenuation, mute a track, Save project to `$out`, close, reopen | Labels, the dial and the mute return |
+| Relink | Close the app, move `speaker-1.wav` to another folder, reopen the project, relink it | Labels stay. Export is blocked until the source is found. |
 | Changed source | As above, but relink to a same-length file made with another `seed` | Old decisions stay out of use until you choose **Accept source changes** |
 | Cancel | Start Analyze, then cancel. Start an export, then cancel. | Controls return, the last completed result stays, no partial export folder remains |
 | Export | Export to a new folder, then compare source hashes with the first run | New WAV files open in another player. Source hashes are unchanged. |

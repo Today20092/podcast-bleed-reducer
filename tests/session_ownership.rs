@@ -96,29 +96,6 @@ fn labels_retrain_models_while_fixed_evidence_and_saved_models_reuse_safely() {
         .unwrap();
     assert!(std::sync::Arc::ptr_eq(&before, &warm));
     assert_eq!(cache.stats().model_fits, fits);
-    project.protect_track(0).unwrap();
-    project
-        .replace_manual_gain_edits(vec![rust_app::ManualGainEdit {
-            interpolation: rust_app::ManualInterpolation::Linear,
-            id: 1,
-            source: rust_app::SourceBinding {
-                track: project.sources[1].track_id,
-                fingerprint: project.sources[1].fingerprint.clone(),
-            },
-            points: vec![
-                rust_app::EnvelopePoint { time: 0, gain: 0.5 },
-                rust_app::EnvelopePoint {
-                    time: TICKS_PER_SECOND / 4,
-                    gain: 0.5,
-                },
-            ],
-        }])
-        .unwrap();
-    let gain_edit = cache
-        .analyze_acoustic(&project, &audio, OwnershipTrainingSettings::default(), None)
-        .unwrap();
-    assert!(std::sync::Arc::ptr_eq(&before, &gain_edit));
-    assert_eq!(cache.stats().model_fits, fits);
     project
         .add_reference_label(
             TimeRange::new(TICKS_PER_SECOND * 3 / 4, TICKS_PER_SECOND * 5 / 4).unwrap(),

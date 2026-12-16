@@ -222,11 +222,6 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             .and_then(|(preview, track)| preview.envelopes.get(track))
     }
 
-    fn protections(&self) -> &'a [crate::Protection] {
-        self.preview
-            .map_or(&[], |(preview, _)| preview.protections.as_slice())
-    }
-
     fn waveform_key(&self, appearance: Appearance) -> WaveformKey {
         WaveformKey {
             view: view(self.viewport),
@@ -234,7 +229,6 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             display: self.display,
             revision: self.revision,
             envelope: self.envelope().cloned(),
-            protections: self.protections().to_vec(),
         }
     }
 
@@ -244,7 +238,6 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             && key.display == self.display
             && key.revision == self.revision
             && same_curve(key.envelope.as_ref(), self.envelope())
-            && key.protections == self.protections()
     }
 
     fn label_key(&self, appearance: Appearance) -> LabelKey {
@@ -310,28 +303,6 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         let center = height / 2.0;
         let peaks = cache.visible_peaks(self.viewport, width);
         let scale = center * 0.9;
-        if let Some((preview, track)) = self.preview {
-            for protection in &preview.protections {
-                if protection.track.is_none_or(|protected| protected == track) {
-                    let left = self.viewport.x_for_sample(protection.start, width).max(0.0);
-                    let right = self
-                        .viewport
-                        .x_for_sample(protection.end.min(cache.duration()), width)
-                        .min(width);
-                    if right > left {
-                        frame.stroke(
-                            &canvas::Path::rectangle(
-                                Point::new(left, 1.0),
-                                Size::new(right - left, height - 2.0),
-                            ),
-                            canvas::Stroke::default()
-                                .with_width(2.0)
-                                .with_color(colors.protection),
-                        );
-                    }
-                }
-            }
-        }
         let envelope = self.envelope();
         if self.display != WaveformDisplay::Processed || envelope.is_none() {
             let original = canvas::Path::new(|builder| {
@@ -532,7 +503,6 @@ struct WaveformKey {
     display: WaveformDisplay,
     revision: u64,
     envelope: Option<crate::GainEnvelope>,
-    protections: Vec<crate::Protection>,
 }
 
 /// Everything the cached label geometry is drawn from.

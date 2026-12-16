@@ -90,8 +90,6 @@ fn measure_controlled_trained_eight_track_components() {
     assert_eq!(cold.ownership.models.as_ref().unwrap().models.len(), 8);
     assert_eq!(cold_stats.model_fits, 8);
     assert_eq!(cold_stats.probability_passes, 1);
-    let gain = rust_app::benchmark_editor_gain_edits(&project, &cold, 10, &cancel).unwrap();
-    assert_eq!(worker.stats(), cold_stats);
     let started = std::time::Instant::now();
     let warm = worker
         .analyze_acoustic_evidence(&project, &audio, &progress, &cancel)
@@ -100,7 +98,7 @@ fn measure_controlled_trained_eight_track_components() {
     assert_eq!(worker.stats(), cold_stats);
     assert!(std::sync::Arc::ptr_eq(&warm.ownership, &cold.ownership));
     assert_eq!(std::fs::read(project.path()).unwrap(), saved);
-    let report = serde_json::json!({"version":1,"measurement_kind":"controlled-acoustic-trained-components","quality_claim":"eight dedicated track roles repeat two scripted voices; NOT eight-speaker quality","cold_ms":cold_ms,"warm_ms":warm_ms,"cold_stages":cold.timings,"warm_stages":warm.timings,"cold_stats":cold_stats,"warm_stats":worker.stats(),"fitted_models":8,"gain_edits":gain,"sources":audio.iter().map(|a|&a.identity).collect::<Vec<_>>(),"saved_project_unchanged":true});
+    let report = serde_json::json!({"version":1,"measurement_kind":"controlled-acoustic-trained-components","quality_claim":"eight dedicated track roles repeat two scripted voices; NOT eight-speaker quality","cold_ms":cold_ms,"warm_ms":warm_ms,"cold_stages":cold.timings,"warm_stages":warm.timings,"cold_stats":cold_stats,"warm_stats":worker.stats(),"fitted_models":8,"sources":audio.iter().map(|a|&a.identity).collect::<Vec<_>>(),"saved_project_unchanged":true});
     use std::io::Write;
     std::fs::OpenOptions::new()
         .create_new(true)

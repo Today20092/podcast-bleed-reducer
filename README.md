@@ -9,7 +9,7 @@
   </a>
 </p>
 
-CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts. It uses a supervised algorithm to learn from a few examples of who is speaking, then attenuate each microphone when its assigned person is silent. Listen to the result and adjust the gain where needed.
+CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts. It uses a supervised algorithm to learn from a few examples of who is speaking, then attenuate each microphone when its assigned person is silent. Listen to the result and adjust the sound dials or add examples where needed.
 
 ## Products
 
@@ -76,7 +76,7 @@ The steps below describe the same workflow. Tracks must already be synchronized;
 1. Import synchronized mono tracks or selected channels from a multichannel WAV, one dedicated microphone per speaker.
 2. Listen in Original mode. Drag across a waveform and select everyone speaking; select nobody for room tone. Supply a solo example for each speaker and a room-tone example.
 3. Run Analyze. The learned models evaluate the whole recording, including sections you have not labeled.
-4. Compare Original, Processed and Removed. Adjust attenuation, gap duration and fades. Add labels or manual gain edits where needed.
+4. Compare Original, Processed and Removed. Adjust attenuation, gap duration and fades. Add labels where needed.
 5. Save your editable project and export processed WAVs when the result sounds right. Choose separate mono files or one WAV with separate channels when the source rates and timing are compatible.
 
 See the [usage guide](docs/editor-workflow.md) for editing, reanalysis and export details.
@@ -87,7 +87,7 @@ The editor after Analyze, captured during alpha.7 preparation. The stable source
 
 ## What's new in 1.0.0
 
-The first stable release combines the accepted offline editor with the menu and shortcut improvements added after alpha.8. Existing projects, speaker examples, manual gain edits and preferences remain part of the compatibility contract.
+The first stable release combines the accepted offline editor with the menu and shortcut improvements added after alpha.8. Existing projects, speaker examples and preferences remain part of the compatibility contract. Releases after 1.1.0 remove [gain editing](docs/effective-envelopes.md#projects-with-manual-gain-edits).
 
 - Catch up keeps the timeline still between smooth right-edge scrolls. It stays enabled when you navigate; use the button or customizable `Shift+C` binding to change it.
 - Original, Processed and Both waveform buttons let you inspect the effect of gain independently of the audio you are monitoring.
@@ -107,18 +107,18 @@ CleanSlate was created to make podcast microphone bleed reduction practical offl
 
 - Learns each recording's speech, room-noise and directed microphone-bleed relationships from human examples.
 - Estimates ownership independently for each track, allowing multiple people to speak at once.
-- Provides synchronized waveform navigation, gain controls and protected manual edits that survive reanalysis.
+- Provides synchronized waveform navigation and sound dials with undo.
 - Keeps source files unchanged and uses the same effective gain envelope for display, audition and export.
 
 Automatic attenuation uses S-shaped fades. Gain starts changing gently, moves fastest in the middle, then settles at the exact target. Fade to full volume and Fade to reduced volume set the maximum transition durations. The fades fit inside non-speaking gaps and reach full volume before preserved speech. Ignore gaps shorter than keeps brief automatic gaps open.
 
-Manual gain points use straight lines between points and remain authoritative after reanalysis. See the [gain-envelope contract](docs/effective-envelopes.md) for how these layers combine. The aim is transparent attenuation without audible clicks, pumping or obvious ducking; confirm the result by listening. Existing renders made with the previous exponential fades need to be regenerated.
+See the [gain-envelope contract](docs/effective-envelopes.md) for how the curve is built. The aim is transparent attenuation without audible clicks, pumping or obvious ducking; confirm the result by listening. Existing renders made with the previous exponential fades need to be regenerated.
 
 ## How it works
 
 Speech detection asks whether a microphone contains speech. Ownership asks whether its assigned person is speaking, rather than another person's voice entering that microphone as bleed.
 
-CleanSlate prepares 16 kHz analysis audio, measures speech and microphone relationships in 32 ms frames, and trains one logistic regression model per track from your reference labels. Each model combines those measurements with learned weights to estimate local ownership. Thresholds turn estimates into decisions over time; your labels specify the speaker set inside their exact ranges. Gain settings and manual edits then produce the curve used for audition and export.
+CleanSlate prepares 16 kHz analysis audio, measures speech and microphone relationships in 32 ms frames, and trains one logistic regression model per track from your reference labels. Each model combines those measurements with learned weights to estimate local ownership. Thresholds turn estimates into decisions over time; your labels specify the speaker set inside their exact ranges. Gain settings then produce the curve used for audition and export.
 
 Read [How CleanSlate reduces microphone bleed](docs/ownership-explained.md) for the operation order, model inputs, how weights are learned, overlap and practical limits.
 
@@ -142,7 +142,7 @@ The owner has accepted the current sound and editor for the stable 1.0.0 workflo
 
 I make many podcasts and wanted a local tool I could use without paying a recurring automixing fee. After recording, I wanted to import my synchronized microphone tracks, check them by listening, and reduce room bleed when each person wasn't speaking.
 
-I used FabFilter Pro-G, but on my recordings the level difference between a person's voice and bleed from other speakers was sometimes too small to set a reliable gate threshold. I needed something smarter about who was speaking, so it could attenuate inactive microphones while preserving wanted speech. CleanSlate is my attempt to make that first pass useful, with listening and manual gain edits before export.
+I used FabFilter Pro-G, but on my recordings the level difference between a person's voice and bleed from other speakers was sometimes too small to set a reliable gate threshold. I needed something smarter about who was speaking, so it could attenuate inactive microphones while preserving wanted speech. CleanSlate is my attempt to make that first pass useful, with listening and label corrections before export.
 
 The focus is podcast bleed reduction. Finish other production work in your usual audio editor. See the [roadmap](ROADMAP.md) for current priorities and future possibilities.
 

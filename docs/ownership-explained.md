@@ -2,7 +2,7 @@
 
 CleanSlate works with synchronized microphone tracks, one for each speaker. You label a few examples. The tool learns from those examples, checks the whole recording, and reduces gain when a microphone's assigned person is not speaking.
 
-Your labels teach detection. Manual gain edits let you correct the sound directly.
+Your labels teach detection. The sound dials set how much quieter a track gets.
 
 The application answers two separate questions. **Speech detection** asks whether a microphone contains speech. **Local ownership** asks whether that microphone's assigned person is speaking. Another person's voice can make speech detection positive on several microphones without making all of them owners.
 
@@ -26,7 +26,7 @@ See the [two-microphone illustration](acoustic-evidence.md#a-simple-example) for
 
 The calculation order is: prepare analysis audio, measure fixed speech and acoustic evidence, use references to fit room and bleed relationships, build labeled feature rows, train one model per track, estimate ownership throughout the recording, apply decisions and human truth, then compose gain. The steps below start with your labels because you supply them before pressing Analyze. The diagram groups learning and whole-recording use; training itself needs measurements from the labeled frames first.
 
-[![How examples become an editable gain curve.](diagrams/ownership.svg)](diagrams/ownership.svg)
+[![How examples become a gain curve.](diagrams/ownership.svg)](diagrams/ownership.svg)
 
 [Accessible diagram and text equivalent](diagrams/ownership.html).
 
@@ -136,7 +136,6 @@ Consecutive decisions form sections to preserve or attenuate. The gain controls 
 | Attenuation | Sets how much quieter an attenuated section becomes |
 | Ignore gaps shorter than | Keeps brief pauses between preserved sections from becoming attenuation gaps |
 | Open and close fades | Set the maximum duration of S-shaped gain transitions |
-| Manual gain edits and protection | Apply your direct corrections to the result |
 
 The gap control ranges from 10 to 5000 ms, with a default of 768 ms. A gap exactly as long as the selected value can still be attenuated. The control does not erase an explicit room-tone label.
 
@@ -148,7 +147,7 @@ The [fade-and-gap plots](effective-envelopes.md) compare a long gap, compressed 
 
 Processing multiplies the source samples by the gain curve. A constant gain reduces volume without reshaping the waveform; transitions change that gain over time. The goal is transparent attenuation without audible clicks, pumping or obvious ducking. The S-curve softens transitions, but listening is still needed to judge whether removing background sound or bleed is noticeable.
 
-Your manual gain points use straight-line interpolation and remain in effect after reanalysis until you remove them. Manual edits override automatic gain, while unity protection preserves full volume. The [aligned gain timelines](diagrams/gain-composition.html) show how valid edits and protection replace automatic values in their own spans. Missing or invalid analysis evidence retains internal protection. See the [gain-envelope contract](effective-envelopes.md) for exact composition and endpoint behavior.
+Missing or invalid analysis evidence keeps full volume. See the [gain-envelope contract](effective-envelopes.md) for exact endpoint behavior.
 
 Display, Processed audition and export use the same final gain curve. Removed audition plays what processing takes away.
 
@@ -156,17 +155,14 @@ Display, Processed audition and export use the same final gain curve. Removed au
 
 Add labels when the tool needs better examples. Run Analyze again after changing labels.
 
-Use manual attenuation or protection when you want to correct the sound directly. These edits do not train the model.
-
 Compare Original, Processed and Removed. Listen for wanted speech in Removed audio. If microphones move or recording levels change, add examples of the new conditions.
 
 | Change | Run Analyze again? |
 | --- | --- |
 | Speaker labels or assignments | Yes |
 | Attenuation, gap duration or fades | No |
-| Manual gain edits or protection | No |
 
-Final export needs current analysis. Save the project to retain labels, settings and manual edits.
+Final export needs current analysis. Save the project to retain labels and settings.
 
 ## What happens to the original audio?
 

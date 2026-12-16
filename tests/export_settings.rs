@@ -338,9 +338,9 @@ fn profile_session(
             .add_reference_label(label.range, label.active_speakers.clone(), &[])
             .unwrap();
     }
-    project
-        .protect_range(0, 4 * rust_app::TICKS_PER_SECOND)
-        .unwrap();
+    let mut parameters = project.parameters();
+    parameters.attenuation_db = 0.0;
+    project.set_parameters(parameters).unwrap();
     let audio = project
         .source_paths()
         .iter()
@@ -748,9 +748,9 @@ fn selected_wav_channels_export_in_editor_order_with_compatible_broadcast_timing
             .add_reference_label(label.range, label.active_speakers.clone(), &[])
             .unwrap();
     }
-    project
-        .protect_range(0, 4 * rust_app::TICKS_PER_SECOND)
-        .unwrap();
+    let mut parameters = project.parameters();
+    parameters.attenuation_db = 0.0;
+    project.set_parameters(parameters).unwrap();
     let audio: Vec<_> = sources
         .iter()
         .map(|s| {

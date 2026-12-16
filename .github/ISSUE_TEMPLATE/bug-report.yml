@@ -58,7 +58,7 @@ body:
         - Import or project loading
         - Playback
         - Speaker examples or analysis
-        - Gain editing or other UI
+        - Gain curve or other UI
         - Project saving
         - Export
         - Other or unknown

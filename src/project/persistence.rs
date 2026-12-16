@@ -6,12 +6,58 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Before a write replaces a project file that still holds manual gain edits or protections,
+/// keep an untouched copy beside it. An earlier copy is never overwritten.
+fn keep_gain_edit_backup(path: &Path) -> io::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        #[serde(default)]
+        manual_edits: Vec<serde::de::IgnoredAny>,
+        #[serde(default)]
+        bound_protections: Vec<serde::de::IgnoredAny>,
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let holds_gain_edits = serde_json::from_slice::<Saved>(&bytes)
+        .is_ok_and(|s| !s.manual_edits.is_empty() || !s.bound_protections.is_empty());
+    if !holds_gain_edits {
+        return Ok(());
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut copy = 1;
+    loop {
+        let number = if copy == 1 {
+            String::new()
+        } else {
+            format!("-{copy}")
+        };
+        let backup = path.with_file_name(format!("{stem}.gain-edits-backup{number}.cleanslate"));
+        match fs::read(&backup) {
+            Ok(kept) if kept == bytes => return Ok(()),
+            Ok(_) => copy += 1,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return crate::storage::atomic_save(&backup, &bytes);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 impl Project {
     pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
         let path = path.into();
         let mut project: Self = serde_json::from_slice(&fs::read(&path)?).map_err(invalid_json)?;
         project.path = path;
         project.validate_contract()?;
+        if !project.manual_edits.is_empty() || !project.bound_protections.is_empty() {
+            project.manual_edits.clear();
+            project.bound_protections.clear();
+            project.removed_gain_edits = true;
+            project.invalidate("Manual gain edits and protections are no longer applied; Analyze again for automatic gain.");
+        }
         if !project.is_recovery_copy() {
             project.named_destination = Some(fs::canonicalize(&project.path)?);
             project.recovery_path = None;
@@ -32,7 +78,7 @@ impl Project {
                 .as_ref()
                 .is_some_and(|recipe| recipe.model_sha256.is_some())
         {
-            project.invalidate("Experimental native analysis was removed. Labels and gain edits are preserved; Analyze again for acoustic results.");
+            project.invalidate("Experimental native analysis was removed. Labels are preserved; Analyze again for acoustic results.");
             project.legacy_native_analysis = false;
         }
         for source in &mut project.sources {
@@ -68,6 +114,9 @@ impl Project {
         let bytes = self.saved_bytes()?;
         if self.deferred_save {
             return Ok(());
+        }
+        if self.removed_gain_edits {
+            keep_gain_edit_backup(&self.path)?;
         }
         let Some(recovery) = &self.recovery else {
             return crate::storage::atomic_save(&self.path, &bytes);
@@ -110,6 +159,11 @@ impl Project {
             ));
         }
         serde_json::to_vec_pretty(self).map_err(invalid_json)
+    }
+
+    /// Whether the opened file held manual gain edits or protections, which are not applied.
+    pub fn had_gain_edits(&self) -> bool {
+        self.removed_gain_edits
     }
 
     pub fn save_destination(&self) -> Option<&Path> {
@@ -211,6 +265,7 @@ impl Project {
         snapshot.named_snapshot = None;
         snapshot.recovery_path = None;
         snapshot.validate_contract()?;
+        keep_gain_edit_backup(&path)?;
         crate::storage::atomic_save(&path, &snapshot.saved_bytes()?)?;
         // The named file is committed: a recovery-association error must not report a failed Save.
         next.save_warning = next.save().err().map(|error| format!("The named project was saved, but local recovery could not remember its destination. Keep the named file and retry Save before relying on recovery: {error}"));

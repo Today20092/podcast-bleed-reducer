@@ -1,6 +1,6 @@
 use rust_app::{
-    AutomixParameters, EnvelopePoint, ManualGainEdit, Project, ReferenceLabel, RenderState,
-    ReviewState, SourceBinding, TICKS_PER_SECOND, TimeRange, WorkflowStep,
+    AutomixParameters, Project, ReferenceLabel, RenderState, ReviewState, SourceBinding,
+    TICKS_PER_SECOND, TimeRange, WorkflowStep,
 };
 use std::{
     fs,
@@ -60,11 +60,7 @@ fn preset_sound_changes_are_atomic_undoable_and_preserve_mute() {
             &[],
         )
         .unwrap();
-    project
-        .protect_range(TICKS_PER_SECOND / 2, TICKS_PER_SECOND * 3 / 4)
-        .unwrap();
     let references = project.reference_labels().to_vec();
-    let constraints = project.gain_constraints();
     project
         .set_parameters(AutomixParameters {
             mute: true,
@@ -78,7 +74,6 @@ fn preset_sound_changes_are_atomic_undoable_and_preserve_mute() {
     assert!(project.apply_sound(sound).unwrap());
     assert!(project.parameters().mute);
     assert_eq!(project.reference_labels(), references);
-    assert_eq!(project.gain_constraints(), constraints);
     assert_eq!(project.parameters().attenuation_db, -12.0);
     assert!(!project.apply_sound(sound).unwrap());
     let mut invalid = sound;
@@ -269,24 +264,6 @@ fn saved_project_retains_confirmed_decisions_without_derived_caches() {
         .replace_reference_labels(vec![label(&project)])
         .unwrap();
     project
-        .protect_region(&[0], TICKS_PER_SECOND / 2, 3 * TICKS_PER_SECOND / 4)
-        .unwrap();
-    let edit = ManualGainEdit {
-        interpolation: rust_app::ManualInterpolation::Linear,
-        id: 1,
-        source: bindings(&project)[1].clone(),
-        points: vec![
-            EnvelopePoint { time: 0, gain: 0.2 },
-            EnvelopePoint {
-                time: TICKS_PER_SECOND / 2,
-                gain: 0.4,
-            },
-        ],
-    };
-    project
-        .replace_manual_gain_edits(vec![edit.clone()])
-        .unwrap();
-    project
         .set_review_state("uncertain:one", ReviewState::Reviewed)
         .unwrap();
     let mut parameters = project.parameters();
@@ -294,11 +271,6 @@ fn saved_project_retains_confirmed_decisions_without_derived_caches() {
     project.set_parameters(parameters).unwrap();
     let reopened = Project::open(project.path()).unwrap();
     assert_eq!(reopened.reference_labels(), project.reference_labels());
-    assert_eq!(reopened.manual_gain_edits(), &[edit]);
-    assert_eq!(
-        reopened.recorded_protections(),
-        project.recorded_protections()
-    );
     assert_eq!(
         reopened.review_states()["uncertain:one"],
         ReviewState::Reviewed
@@ -317,9 +289,6 @@ fn reordering_and_identical_relink_preserve_track_and_speaker_bindings() {
     project
         .replace_reference_labels(vec![label(&project)])
         .unwrap();
-    project
-        .protect_region(&[0], TICKS_PER_SECOND / 2, TICKS_PER_SECOND)
-        .unwrap();
     let moved = dir.join("moved.wav");
     fs::rename(&original.path, &moved).unwrap();
     let mut project = Project::open(project.path()).unwrap();
@@ -331,7 +300,6 @@ fn reordering_and_identical_relink_preserve_track_and_speaker_bindings() {
     project.reorder_tracks(&[other, original.track_id]).unwrap();
     let reopened = Project::open(project.path()).unwrap();
     assert_eq!(reopened.sources[1].speaker_id, original.speaker_id);
-    assert_eq!(reopened.protections()[0].track, Some(1));
     assert_eq!(reopened.ownership_settings().examples[0].track, 1);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -343,17 +311,6 @@ fn retired_native_project_preserves_human_decisions_and_requires_reanalysis() {
     project
         .replace_reference_labels(vec![label(&project)])
         .unwrap();
-    project
-        .protect_region(&[0], TICKS_PER_SECOND / 2, TICKS_PER_SECOND)
-        .unwrap();
-    let draft = project
-        .region_gain_edit(
-            project.sources[1].track_id,
-            TimeRange::new(0, TICKS_PER_SECOND / 4).unwrap(),
-            rust_app::GainRegionAction::Attenuate(0.5),
-        )
-        .unwrap();
-    project.commit_gain_edit(draft).unwrap();
     project
         .set_result(
             rust_app::ResultState::Current {
@@ -368,11 +325,6 @@ fn retired_native_project_preserves_human_decisions_and_requires_reanalysis() {
     fs::write(project.path(), serde_json::to_vec(&legacy).unwrap()).unwrap();
     let reopened = Project::open(project.path()).unwrap();
     assert_eq!(reopened.reference_labels(), project.reference_labels());
-    assert_eq!(reopened.manual_gain_edits(), project.manual_gain_edits());
-    assert_eq!(
-        reopened.recorded_protections(),
-        project.recorded_protections()
-    );
     assert_eq!(reopened.sources.len(), project.sources.len());
     assert!(reopened.calibration_notice().unwrap().contains("removed"));
     assert_eq!(
@@ -396,38 +348,21 @@ fn changed_audio_keeps_decisions_dormant_until_explicit_rebind() {
     project
         .replace_reference_labels(vec![label.clone()])
         .unwrap();
-    project.protect_track(0).unwrap();
     let source = project.sources[0].clone();
     wav(&source.path, 44_100, 0.3);
     let mut project = Project::open(project.path()).unwrap();
     assert_eq!(project.reference_labels(), std::slice::from_ref(&label));
     assert!(project.ownership_settings().examples.is_empty());
-    assert!(project.protections().is_empty());
     assert_eq!(project.step(), WorkflowStep::Import);
     project.relink(0, source.path).unwrap();
     assert_eq!(project.pending_source_reviews(), &[source.track_id]);
     assert_eq!(project.reference_labels(), &[label]);
-    assert!(project.protections().is_empty());
     project.review_and_rebind_source(source.track_id).unwrap();
-    assert_eq!(project.protections().len(), 1);
     assert_eq!(project.ownership_settings().examples.len(), 1);
     assert_eq!(
-        Project::open(project.path())
-            .unwrap()
-            .recorded_protections(),
-        project.recorded_protections()
+        Project::open(project.path()).unwrap().reference_labels(),
+        project.reference_labels()
     );
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn a_source_changed_while_open_cannot_receive_old_protections_or_new_edits() {
-    let dir = temp_dir();
-    let mut project = session(&dir);
-    project.protect_track(0).unwrap();
-    wav(&project.sources[0].path, 44_100, 0.8);
-    assert!(project.protections().is_empty());
-    assert!(project.protect_range(0, TICKS_PER_SECOND / 2).is_err());
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -448,7 +383,6 @@ fn invalid_decisions_and_parameters_do_not_mutate_saved_project() {
             .replace_reference_labels(vec![good, contrary])
             .is_err()
     );
-    assert!(project.protect_range(0, 2 * TICKS_PER_SECOND).is_err());
     assert!(
         project
             .set_parameters(AutomixParameters {
@@ -527,64 +461,49 @@ fn missing_render_marks_only_deliverable_stale_and_project_stays_editable() {
 }
 
 #[test]
-fn manual_curve_validation_rejects_unordered_boosts_and_constraint_conflicts() {
+fn manual_gain_edits_from_older_releases_are_backed_up_before_the_first_overwrite() {
     let dir = temp_dir();
     let mut project = session(&dir);
-    let binding = bindings(&project)[0].clone();
-    for points in [
-        vec![
-            EnvelopePoint {
-                time: TICKS_PER_SECOND / 2,
-                gain: 0.5,
-            },
-            EnvelopePoint { time: 0, gain: 0.2 },
-        ],
-        vec![
-            EnvelopePoint {
-                time: 0,
-                gain: f32::INFINITY,
-            },
-            EnvelopePoint {
-                time: TICKS_PER_SECOND / 2,
-                gain: 1.0,
-            },
-        ],
-        vec![
-            EnvelopePoint { time: 0, gain: 1.1 },
-            EnvelopePoint {
-                time: TICKS_PER_SECOND / 2,
-                gain: 1.0,
-            },
-        ],
-    ] {
-        assert!(
-            project
-                .replace_manual_gain_edits(vec![ManualGainEdit {
-                    interpolation: rust_app::ManualInterpolation::Linear,
-                    id: 1,
-                    source: binding.clone(),
-                    points
-                }])
-                .is_err()
-        );
-    }
-    project.protect_track(0).unwrap();
-    assert!(
-        project
-            .replace_manual_gain_edits(vec![ManualGainEdit {
-                interpolation: rust_app::ManualInterpolation::Linear,
-                id: 1,
-                source: binding,
-                points: vec![
-                    EnvelopePoint { time: 0, gain: 0.5 },
-                    EnvelopePoint {
-                        time: TICKS_PER_SECOND / 2,
-                        gain: 0.5
-                    }
-                ]
-            }])
-            .is_err()
+    let named = dir.join("Episode.cleanslate");
+    project.save_as(&named).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&named).unwrap()).unwrap();
+    old["manual_edits"] = serde_json::json!([{"id": 1, "points": []}]);
+    old["bound_protections"] = serde_json::json!([{"track": 1}]);
+    let old = serde_json::to_vec(&old).unwrap();
+    fs::write(&named, &old).unwrap();
+
+    let mut opened = Project::open(&named).unwrap();
+    assert!(opened.had_gain_edits());
+    assert_eq!(fs::read(&named).unwrap(), old, "opening writes nothing");
+
+    opened.save_named().unwrap();
+    let backup = dir.join("Episode.gain-edits-backup.cleanslate");
+    assert_eq!(fs::read(&backup).unwrap(), old);
+    let reopened = Project::open(&named).unwrap();
+    assert!(!reopened.had_gain_edits(), "the notice is not repeated");
+    // Older releases require both fields.
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&named).unwrap()).unwrap();
+    assert_eq!(saved["manual_edits"], serde_json::json!([]));
+    assert_eq!(saved["bound_protections"], serde_json::json!([]));
+
+    // An edit that saves over the opened file keeps a copy too, without replacing the first.
+    let recovery = dir.join("direct.cleanslate");
+    let mut other: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    other["recovery_path"] = serde_json::Value::Null;
+    let other = serde_json::to_vec(&other).unwrap();
+    fs::write(&recovery, &other).unwrap();
+    fs::write(dir.join("direct.gain-edits-backup.cleanslate"), b"earlier").unwrap();
+    let mut direct = Project::open(&recovery).unwrap();
+    let mut parameters = direct.parameters();
+    parameters.attenuation_db = -12.0;
+    direct.set_parameters(parameters).unwrap();
+    assert_eq!(
+        fs::read(dir.join("direct.gain-edits-backup-2.cleanslate")).unwrap(),
+        other
     );
-    assert_eq!(project.recorded_protections().len(), 1);
+    assert_eq!(
+        fs::read(dir.join("direct.gain-edits-backup.cleanslate")).unwrap(),
+        b"earlier"
+    );
     fs::remove_dir_all(dir).unwrap();
 }

@@ -708,6 +708,8 @@ fn inspect(paths: Vec<PathBuf>, cancelled: &AtomicBool) -> InspectionResult {
 
 // All source reads, validation, hashing, cache persistence and saved-review reads
 // belong to this worker. The window thread only receives display data and a finished session.
+const GAIN_EDIT_NOTICE: &str = "This project has manual gain edits or protections. CleanSlate no longer applies them: gain is now automatic only. Before it saves over that project file, it keeps an untouched copy beside it, named *.gain-edits-backup.cleanslate.";
+
 fn load_sources(
     request: SourceRequest,
     project: Option<Project>,
@@ -753,6 +755,10 @@ fn load_sources(
         }
         project = Some(opened);
     }
+    let gain_edit_notice = project
+        .as_ref()
+        .filter(|project| opening && project.had_gain_edits())
+        .map(|_| GAIN_EDIT_NOTICE.to_owned());
     let mut inputs = project
         .as_ref()
         .map_or_else(Vec::new, Project::audio_sources);
@@ -787,6 +793,7 @@ fn load_sources(
             .map_err(|error| format!("Import blocked: {error}"))?
             .warnings;
     }
+    warnings.extend(gain_edit_notice);
     let _ = sender.send(SourceEvent::Stage("Saving source identities"));
     match request {
         SourceRequest::Relink(index, path) => {
