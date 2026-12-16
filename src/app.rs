@@ -26,7 +26,6 @@ mod button {
 }
 mod presets;
 mod project_files;
-mod tutorial;
 use std::{
     path::PathBuf,
     sync::{
@@ -4927,57 +4926,6 @@ mod app_menu_tests {
     use super::*;
 
     #[test]
-    fn tutorial_navigation_dismissal_and_replay_preserve_purchase_preference() {
-        let dir = std::env::temp_dir().join(format!("cleanslate-tutorial-{}", std::process::id()));
-        let path = dir.join("preferences.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        appearance::save_support_intro(&path, true).unwrap();
-        let mut app = CleanSlateApp {
-            preferences_path: Some(path.clone()),
-            app_dialog: Some(AppDialog::Tutorial),
-            tutorial_purchase_after: true,
-            ..Default::default()
-        };
-        for step in 0..TUTORIAL_STEPS.len() {
-            app.tutorial_step = step;
-            for appearance in [Appearance::Dark, Appearance::Light] {
-                app.appearance = appearance;
-                let _ = app.view();
-            }
-        }
-        app.tutorial_step = 0;
-        let _ = app.update(Message::TutorialNext);
-        assert_eq!(app.tutorial_step, 1);
-        let _ = app.update(Message::KeyPressed(
-            keyboard::Key::Named(keyboard::key::Named::Tab),
-            keyboard::Modifiers::empty(),
-        ));
-        assert_eq!(app.tutorial_selected, 0);
-        let _ = app.update(Message::TutorialBack);
-        assert_eq!(app.tutorial_step, 0);
-        let _ = app.update(Message::CloseHelp);
-        assert_eq!(app.app_dialog, Some(AppDialog::Support));
-        assert_eq!(appearance::load_tutorial_seen(&path), Ok(true));
-        assert_eq!(appearance::load_support_intro(&path).0, Some(true));
-        let _ = app.update(Message::CloseHelp);
-        let _ = app.update(menu_action(8));
-        assert_eq!(app.app_dialog, Some(AppDialog::Tutorial));
-        let _ = app.update(Message::CloseHelp);
-        assert_eq!(app.app_dialog, None);
-        std::fs::write(&path, "{").unwrap();
-        let _ = app.update(menu_action(8));
-        let _ = app.update(Message::CloseHelp);
-        assert!(
-            app.appearance_error
-                .as_deref()
-                .unwrap()
-                .contains("could not be saved")
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn purchase_dialog_preserves_work_and_reports_preference_and_browser_failures() {
         let dir =
             std::env::temp_dir().join(format!("cleanslate-purchase-dialog-{}", std::process::id()));
@@ -5314,39 +5262,7 @@ enum AppDialog {
     Settings,
     About,
     Support,
-    Tutorial,
 }
-
-const TUTORIAL_STEPS: &[(&str, &str)] = &[
-    (
-        "The open recording",
-        "These waveforms are the tutorial recording. Drag, zoom and play them. Your originals are not modified.",
-    ),
-    (
-        "Import",
-        "Menu, then Import tracks, adds synchronized microphones. Name channels when a file has more than one.",
-    ),
-    (
-        "Who is talking?",
-        "An 8-second section is selected and the real speaker popup is open. Listen, choose the speaker, then Save example.",
-    ),
-    (
-        "Analyze",
-        "Use Analyze in the speaker examples. Cancel returns to the project.",
-    ),
-    (
-        "Listen",
-        "Use Original, Processed and Removed on the transport. Solo a track to inspect it.",
-    ),
-    (
-        "Adjust",
-        "Set attenuation in the sound controls, then edit gain on the waveform.",
-    ),
-    (
-        "Export",
-        "Review the result, then Export WAV files and choose a destination.",
-    ),
-];
 
 #[derive(Debug, Clone)]
 enum UpdateOutcome {
@@ -5458,9 +5374,6 @@ impl AppLink {
 }
 
 fn menu_action(index: usize) -> Message {
-    if index == 8 {
-        return Message::InvokeAction(Command::Tutorial);
-    }
     if index == 7 {
         return Message::InvokeAction(Command::CheckUpdates);
     }
@@ -5582,9 +5495,6 @@ pub struct CleanSlateApp {
     about_selected: usize,
     support_selected: usize,
     hide_support_intro: bool,
-    tutorial_step: usize,
-    tutorial_selected: usize,
-    tutorial_purchase_after: bool,
     copy_request: Option<Arc<()>>,
     version_details: Option<String>,
     app_feedback: Option<String>,
@@ -5754,9 +5664,6 @@ impl Default for CleanSlateApp {
             about_selected: 0,
             support_selected: 0,
             hide_support_intro: true,
-            tutorial_step: 0,
-            tutorial_selected: 2,
-            tutorial_purchase_after: false,
             copy_request: None,
             version_details: None,
             app_feedback: None,
@@ -6116,9 +6023,6 @@ enum Message {
     About,
     OpenLink(AppLink),
     Support,
-    Tutorial,
-    TutorialNext,
-    TutorialBack,
     HideSupportIntro(bool),
     LinkOpened(AppLink, Result<(), String>),
     CopyVersion,
@@ -6408,15 +6312,8 @@ fn startup(project: Option<PathBuf>) -> CleanSlateApp {
             let (hidden, error) = appearance::load_support_intro(&path);
             app.appearance_error = app.appearance_error.or(error);
             app.hide_support_intro = hidden.unwrap_or(true);
-            let seen = appearance::load_tutorial_seen(&path);
-            match seen {
-                Ok(false) if hidden.is_none() => {
-                    app.app_dialog = Some(AppDialog::Tutorial);
-                    app.tutorial_purchase_after = true;
-                }
-                Ok(_) if hidden != Some(true) => app.app_dialog = Some(AppDialog::Support),
-                Ok(_) => {}
-                Err(error) => app.appearance_error = app.appearance_error.or(Some(error)),
+            if hidden != Some(true) {
+                app.app_dialog = Some(AppDialog::Support);
             }
             app.preferences_path = Some(path);
         }
@@ -7170,7 +7067,6 @@ impl CleanSlateApp {
                             self.install_waveforms(loading.waveforms);
                             self.review = loaded.review;
                             self.export_error = loaded.export_error;
-                            self.stage_tutorial();
                         }
                         Err(error) => self.messages = vec![error],
                     }
@@ -7848,46 +7744,6 @@ impl CleanSlateApp {
         self.audition(true);
     }
 
-    fn stage_tutorial(&mut self) {
-        if self.app_dialog != Some(AppDialog::Tutorial) {
-            return;
-        }
-        if self.tutorial_step != 2 {
-            self.close_reference_menu();
-            return;
-        }
-        let Some(grid) = self
-            .project
-            .as_ref()
-            .and_then(|project| project.sources.first().map(|source| source.metadata.grid))
-        else {
-            return;
-        };
-        let start_frame = grid.frame_count / 3;
-        let end_frame = start_frame
-            .saturating_add(u64::from(grid.sample_rate).saturating_mul(8))
-            .min(grid.frame_count);
-        let (Ok(start), Ok(end)) = (
-            grid.time_at_frame(start_frame, crate::timebase::Rounding::Floor),
-            grid.time_at_frame(end_frame, crate::timebase::Rounding::Ceil),
-        ) else {
-            return;
-        };
-        if start >= end {
-            return;
-        }
-        let speaker = self.project.as_ref().unwrap().sources[0].speaker_id;
-        self.timeline.set_selection(Some((start, end)));
-        self.timeline.fit_range(start, end);
-        self.user_zoomed();
-        self.selection_track = Some(0);
-        self.capture_calibration_range(start, end);
-        self.reference_speakers = vec![speaker];
-        self.calibration_error = None;
-        self.reference_menu = Some((0, iced::Point::new(720.0, 360.0)));
-        self.begin_reference_audition();
-    }
-
     fn close_reference_menu(&mut self) {
         self.reference_menu = None;
         if let Some(snapshot) = self.reference_audition.take() {
@@ -8135,9 +7991,6 @@ impl CleanSlateApp {
             Meters => Some(Message::ToggleMeterPlacement),
             Help => Some(Message::Help),
             Support => Some(Message::Support),
-            Tutorial => Some(Message::Tutorial),
-            TutorialNext => Some(Message::TutorialNext),
-            TutorialBack => Some(Message::TutorialBack),
             Purchase => Some(Message::OpenLink(AppLink::Purchase)),
             Sponsor => Some(Message::OpenLink(AppLink::Sponsor)),
             Roadmap => Some(Message::OpenLink(AppLink::Roadmap)),
@@ -8640,9 +8493,7 @@ impl CleanSlateApp {
             || self.help_open
             || self.shortcuts_open
             || self.menu_open
-            || self
-                .app_dialog
-                .is_some_and(|dialog| dialog != AppDialog::Tutorial)
+            || self.app_dialog.is_some()
     }
 
     fn workspace_input_active(&self) -> bool {
@@ -8722,7 +8573,6 @@ impl CleanSlateApp {
     fn action_available(&self, command: Command) -> bool {
         use Command::*;
         match command {
-            TutorialNext | TutorialBack => return self.app_dialog == Some(AppDialog::Tutorial),
             ApplyPreset | SavePreset | UpdatePreset | RenamePreset | DeletePreset
             | ClosePresets => return self.preset_available(command),
             SaveProject | SaveProjectAs => {
@@ -9304,73 +9154,10 @@ impl CleanSlateApp {
             self.app_feedback = Some(if *copied { "Version information copied." } else { "Could not confirm the copy. Try again or copy the displayed version information manually." }.into());
             return Task::none();
         }
-        if self.app_dialog == Some(AppDialog::Tutorial) && matches!(message, Message::CloseHelp) {
-            if let Err(error) = self
-                .preferences_path
-                .as_ref()
-                .ok_or_else(|| "No valid user configuration directory.".to_string())
-                .and_then(|path| appearance::save_tutorial_seen(path))
-            {
-                self.appearance_error =
-                    Some(format!("Tutorial dismissal could not be saved. {error}"));
-            }
-            self.close_reference_menu();
-            self.app_dialog = if std::mem::take(&mut self.tutorial_purchase_after) {
-                Some(AppDialog::Support)
-            } else {
-                None
-            };
-            return Task::none();
-        }
-        if self.app_dialog == Some(AppDialog::Tutorial)
-            && self.reference_menu.is_none()
-            && let Message::KeyPressed(keyboard::Key::Named(key), modifiers) = &message
-        {
-            use keyboard::key::Named;
-            match key {
-                Named::Tab => {
-                    self.tutorial_selected =
-                        (self.tutorial_selected + if modifiers.shift() { 2 } else { 1 }) % 3;
-                    return Task::none();
-                }
-                Named::Enter | Named::Space => {
-                    return self.update(match self.tutorial_selected {
-                        0 => Message::CloseHelp,
-                        1 => Message::TutorialBack,
-                        _ => Message::TutorialNext,
-                    });
-                }
-                Named::ArrowRight => return self.update(Message::TutorialNext),
-                Named::ArrowLeft => return self.update(Message::TutorialBack),
-                Named::Escape => return self.update(Message::CloseHelp),
-                _ => {}
-            }
-        }
-        if self.menu_open
-            || self
-                .app_dialog
-                .is_some_and(|dialog| dialog != AppDialog::Tutorial)
-        {
+        if self.menu_open || self.app_dialog.is_some() {
             match &message {
                 Message::CloseHelp
                 | Message::KeyPressed(keyboard::Key::Named(keyboard::key::Named::Escape), _) => {
-                    if self.app_dialog == Some(AppDialog::Tutorial) {
-                        if let Err(error) = self
-                            .preferences_path
-                            .as_ref()
-                            .ok_or_else(|| "No valid user configuration directory.".to_string())
-                            .and_then(|path| appearance::save_tutorial_seen(path))
-                        {
-                            self.appearance_error =
-                                Some(format!("Tutorial dismissal could not be saved. {error}"));
-                        }
-                        self.app_dialog = if std::mem::take(&mut self.tutorial_purchase_after) {
-                            Some(AppDialog::Support)
-                        } else {
-                            None
-                        };
-                        return Task::none();
-                    }
                     if self.app_dialog == Some(AppDialog::Support)
                         && let Err(error) = self
                             .preferences_path
@@ -9397,9 +9184,9 @@ impl CleanSlateApp {
                             self.menu_selected = if *key == Named::ArrowUp
                                 || (*key == Named::Tab && modifiers.shift())
                             {
-                                (self.menu_selected + 9) % 10
+                                (self.menu_selected + 8) % 9
                             } else {
-                                (self.menu_selected + 1) % 10
+                                (self.menu_selected + 1) % 9
                             };
                         }
                         Named::Tab if self.app_dialog == Some(AppDialog::About) => {
@@ -9427,26 +9214,6 @@ impl CleanSlateApp {
                                 4 => Message::HideSupportIntro(!self.hide_support_intro),
                                 _ => Message::CloseHelp,
                             });
-                        }
-                        Named::Tab if self.app_dialog == Some(AppDialog::Tutorial) => {
-                            self.tutorial_selected = (self.tutorial_selected
-                                + if modifiers.shift() { 2 } else { 1 })
-                                % 3;
-                        }
-                        Named::Enter | Named::Space
-                            if self.app_dialog == Some(AppDialog::Tutorial) =>
-                        {
-                            return self.update(match self.tutorial_selected {
-                                0 => Message::CloseHelp,
-                                1 => Message::TutorialBack,
-                                _ => Message::TutorialNext,
-                            });
-                        }
-                        Named::ArrowRight if self.app_dialog == Some(AppDialog::Tutorial) => {
-                            return self.update(Message::TutorialNext);
-                        }
-                        Named::ArrowLeft if self.app_dialog == Some(AppDialog::Tutorial) => {
-                            return self.update(Message::TutorialBack);
                         }
                         Named::Tab | Named::ArrowDown | Named::ArrowUp
                             if self.app_dialog == Some(AppDialog::Settings) =>
@@ -9521,9 +9288,6 @@ impl CleanSlateApp {
                 | Message::Appearance(_)
                 | Message::About
                 | Message::Support
-                | Message::Tutorial
-                | Message::TutorialNext
-                | Message::TutorialBack
                 | Message::KeyboardShortcuts
                 | Message::OpenLink(_)
                 | Message::LinkOpened(_, _)
@@ -10542,25 +10306,6 @@ impl CleanSlateApp {
                 self.menu_selected = 0;
                 self.app_feedback = None;
             }
-            Message::Tutorial => {
-                self.menu_open = false;
-                self.tutorial_step = 0;
-                self.tutorial_selected = 2;
-                self.tutorial_purchase_after = false;
-                self.app_dialog = Some(AppDialog::Tutorial);
-                self.stage_tutorial();
-            }
-            Message::TutorialNext => {
-                if self.tutorial_step + 1 >= TUTORIAL_STEPS.len() {
-                    return self.update(Message::CloseHelp);
-                }
-                self.tutorial_step += 1;
-                self.stage_tutorial();
-            }
-            Message::TutorialBack => {
-                self.tutorial_step = self.tutorial_step.saturating_sub(1);
-                self.stage_tutorial();
-            }
             Message::Settings | Message::About | Message::Support => {
                 self.help_open = false;
                 self.shortcuts_open = false;
@@ -11162,15 +10907,11 @@ impl CleanSlateApp {
                 .center_y(Fill)
                 .into();
         }
-        if self.menu_open
-            || self
-                .app_dialog
-                .is_some_and(|dialog| dialog != AppDialog::Tutorial)
-        {
+        if self.menu_open || self.app_dialog.is_some() {
             return responsive(|size| {
                 let content: Element<'_, Message> = if self.menu_open {
                     let mut items = column![container(text("Menu").size(20)).padding([4, 12])].spacing(4).width(Fill);
-                    for (index, label) in ["Settings", "Keyboard shortcuts", "Help", "GitHub", "Report a bug", "About", "Purchase CleanSlate", "Check for updates", "Tutorial", "Close"].into_iter().enumerate() {
+                    for (index, label) in ["Settings", "Keyboard shortcuts", "Help", "GitHub", "Report a bug", "About", "Purchase CleanSlate", "Check for updates", "Close"].into_iter().enumerate() {
                         if matches!(index, 2 | 5 | 6) {
                             items = items.push(container(iced::widget::rule::horizontal(1)).padding([6, 12]));
                         }
@@ -11178,15 +10919,14 @@ impl CleanSlateApp {
                             1 => self.shortcuts.hint(Command::Reference),
                             6 => self.shortcuts.hint(Command::Support),
                             7 => self.shortcuts.hint(Command::CheckUpdates),
-                            8 => self.shortcuts.hint(Command::Tutorial),
-                            9 => "Esc".into(),
+                            8 => "Esc".into(),
                             _ => String::new(),
                         };
                         let selected = index == self.menu_selected;
                         let item = button(row![text(label).width(Fill), text(hint).size(14)].spacing(16).align_y(iced::Center))
                             .width(Fill).padding([10, 12]).keyboard_enabled(false).selected(selected)
                             .style(move |theme, status| flat_button(theme, status, selected));
-                        items = items.push(if index == 6 { item.on_press(RegisteredButton(Command::Support)) } else if index==7 {item.on_press(RegisteredButton(Command::CheckUpdates))} else if index==8 {item.on_press(RegisteredButton(Command::Tutorial))} else { item.on_press(legacy_menu_action(index)) });
+                        items = items.push(if index == 6 { item.on_press(RegisteredButton(Command::Support)) } else if index==7 {item.on_press(RegisteredButton(Command::CheckUpdates))} else { item.on_press(legacy_menu_action(index)) });
                     }
                     if let Some(feedback) = &self.app_feedback { items = items.push(container(text(feedback).size(14)).padding([6, 12])); }
                     container(scrollable(items).id("app-dialog")).max_height((size.height - 80.0).max(120.0)).into()
@@ -11195,17 +10935,17 @@ impl CleanSlateApp {
                     let mut body = column![
                         text("Purchase CleanSlate").size(24),
                         text("Free to use. Yours to support.").size(18),
-                        text("An optional purchase helps maintain and improve CleanSlate. The full app is free, whether you pay or not."),
-                        text("Suggested: $20 once · Choose any amount").size(18),
-                        text("Your support funds development, testing and reliable releases. See the roadmap for current work; future features are not guaranteed."),
+                        text("CleanSlate is free and open source. If it helps your podcast, an optional one-time purchase supports development and maintenance. The full application stays free, whether you pay or not."),
+                        text("What your purchase supports").size(18),
+                        text("Work on microphone bleed reduction, a usable editor, testing and reliable packages. See the roadmap for current work and proposals; a purchase is for the value available today and does not promise future features."),
                     ].spacing(14);
                     for (index, label, command) in [(1, "Purchase on Ko-fi · choose an amount", Command::Purchase), (2, "Support on GitHub Sponsors · one-time or monthly", Command::Sponsor), (3, "View roadmap", Command::Roadmap)] {
                         body = body.push(button(text(format!("{}{}", if selected == index { "› " } else { "" }, label))).width(Fill).keyboard_enabled(false).selected(selected == index).style(secondary_button).on_press(RegisteredButton(command)));
                     }
-                    body = body.push(text("Payment opens in your browser. CleanSlate does not handle payment details.").size(14))
+                    body = body.push(text("Opens the provider in your browser. Payment is optional; no payment details enter CleanSlate.").size(14))
                         .push(iced::widget::checkbox(self.hide_support_intro).label(if selected == 4 { "› Don't show again" } else { "Don't show again" }).on_toggle(Message::HideSupportIntro));
                     if let Some(feedback) = &self.app_feedback { body = body.push(text(feedback).size(14)); }
-                    column![scrollable(body).id("app-dialog").height((size.height - 220.0).clamp(140.0, 560.0)), button(if selected == 0 { "› Continue for free    Esc" } else { "Continue for free    Esc" }).keyboard_enabled(false).selected(selected == 0).style(primary_button).on_press(LegacyButton::CloseHelp)].spacing(16).into()
+                    column![scrollable(body).id("app-dialog").height((size.height - 220.0).clamp(140.0, 560.0)), button(if selected == 0 { "› Continue    Esc" } else { "Continue    Esc" }).keyboard_enabled(false).selected(selected == 0).style(primary_button).on_press(LegacyButton::CloseHelp)].spacing(16).into()
                 } else {
                     let about = self.app_dialog == Some(AppDialog::About);
                     let mut body = column![text(if about { "About CleanSlate" } else { "Settings" }).size(24)].spacing(14).width(Fill).padding([0, 12]);
@@ -11383,60 +11123,11 @@ impl CleanSlateApp {
                 .project
                 .as_ref()
                 .map_or(0, |project| project.sources.len());
-            let workspace = self.workspace(
+            self.workspace(
                 compact_workspace(size.width) && count <= 3,
                 size.height,
                 size.width,
-            );
-            if self.app_dialog != Some(AppDialog::Tutorial) {
-                return workspace;
-            }
-            let (title, explanation) = TUTORIAL_STEPS[self.tutorial_step];
-            let coach = container(
-                column![
-                    row![
-                        text(format!(
-                            "{} / {}   {}",
-                            self.tutorial_step + 1,
-                            TUTORIAL_STEPS.len(),
-                            title
-                        ))
-                        .size(16)
-                        .width(Fill),
-                        button("Close")
-                            .style(secondary_button)
-                            .on_press(LegacyButton::CloseHelp)
-                    ]
-                    .align_y(iced::Center),
-                    text(explanation).size(15),
-                    row![
-                        self.action_control(
-                            Command::TutorialBack,
-                            button("Back").style(secondary_button)
-                        ),
-                        self.action_control(
-                            Command::TutorialNext,
-                            button(if self.tutorial_step + 1 == TUTORIAL_STEPS.len() {
-                                "Finish"
-                            } else {
-                                "Next"
-                            })
-                            .style(primary_button)
-                        )
-                    ]
-                    .spacing(8)
-                ]
-                .spacing(8),
             )
-            .padding(12)
-            .width(320)
-            .style(|theme: &Theme| {
-                let mut style = editor_panel(theme);
-                style.border.width = 2.0;
-                style.border.color = colors(theme).focus;
-                style
-            });
-            tutorial::spotlight(workspace, coach.into(), self.tutorial_step)
         })
         .into()
     }
@@ -11720,19 +11411,15 @@ impl CleanSlateApp {
                         .style(inspector_button)
                         .on_press(LegacyButton::RedoReferences)
                 ),
-                container(
-                    button(text("Analyze").size(14))
-                        .padding([7, 10])
-                        .width(Fill)
-                        .style(if self.analysis_is_next_action() {
-                            primary_button
-                        } else {
-                            inspector_button
-                        })
-                        .on_press(LegacyButton::AnalyzeReferences)
-                )
-                .id(tutorial::TARGETS[3])
-                .width(Fill),
+                button(text("Analyze").size(14))
+                    .padding([7, 10])
+                    .width(Fill)
+                    .style(if self.analysis_is_next_action() {
+                        primary_button
+                    } else {
+                        inspector_button
+                    })
+                    .on_press(LegacyButton::AnalyzeReferences),
             ]
             .spacing(6)
             .width(Fill),
@@ -12029,20 +11716,16 @@ impl CleanSlateApp {
                 );
         } else {
             controls = controls.push(
-                container(
-                    button(text("Export WAV files").size(16).center())
-                        .height(40)
-                        .padding([10, 12])
-                        .width(Fill)
-                        .style(if self.can_prepare_export() {
-                            primary_button
-                        } else {
-                            inspector_button
-                        })
-                        .on_press_maybe(self.can_prepare_export().then_some(LegacyButton::Export)),
-                )
-                .id(tutorial::TARGETS[6])
-                .width(Fill),
+                button(text("Export WAV files").size(16).center())
+                    .height(40)
+                    .padding([10, 12])
+                    .width(Fill)
+                    .style(if self.can_prepare_export() {
+                        primary_button
+                    } else {
+                        inspector_button
+                    })
+                    .on_press_maybe(self.can_prepare_export().then_some(LegacyButton::Export)),
             );
         }
         if self.exporting.is_some() {
@@ -12231,16 +11914,13 @@ impl CleanSlateApp {
             .spacing(2)
             .width(190),
             Space::new().width(Fill),
-            container(
-                button("Import tracks")
-                    .style(if self.project.is_none() {
-                        primary_button
-                    } else {
-                        quiet_button
-                    })
-                    .on_press(LegacyButton::ImportStems)
-            )
-            .id(tutorial::TARGETS[1]),
+            button("Import tracks")
+                .style(if self.project.is_none() {
+                    primary_button
+                } else {
+                    quiet_button
+                })
+                .on_press(LegacyButton::ImportStems),
             self.shortcut_control(
                 Command::Menu,
                 button("Menu")
@@ -12951,7 +12631,7 @@ impl CleanSlateApp {
         let body = column![
             self.calibration_controls(),
             iced::widget::rule::horizontal(1),
-            container(attenuation).id(tutorial::TARGETS[5]),
+            attenuation,
             transitions,
             self.gain_controls(),
             iced::widget::rule::horizontal(1),
@@ -13124,7 +12804,7 @@ impl CleanSlateApp {
             );
         }
         let listening = row![
-            container(listening_modes).id(tutorial::TARGETS[4]),
+            listening_modes,
             text(format!("Monitor {:+.1} dB", self.monitor_db)),
             slider(-24.0..=6.0, self.monitor_db, Message::MonitorGain)
                 .step(1.0_f32)
@@ -13155,24 +12835,9 @@ impl CleanSlateApp {
             .into()
         };
         let editor: Element<'_, Message> = if compact {
-            column![
-                container(timeline).id(tutorial::TARGETS[0]).height(Fill),
-                inspector
-            ]
-            .spacing(12)
-            .height(Fill)
-            .into()
+            column![timeline, inspector].spacing(12).height(Fill).into()
         } else {
-            row![
-                container(timeline)
-                    .id(tutorial::TARGETS[0])
-                    .width(Fill)
-                    .height(Fill),
-                inspector
-            ]
-            .spacing(12)
-            .height(Fill)
-            .into()
+            row![timeline, inspector].spacing(12).height(Fill).into()
         };
 
         let ownership_monitor = row![
@@ -13340,16 +13005,9 @@ impl CleanSlateApp {
                 }
             }
             let panel = container(menu)
-                .id(tutorial::TARGETS[2])
                 .padding(10)
                 .width(320.0_f32.min(size.width))
                 .style(editor_panel);
-            if self.app_dialog == Some(AppDialog::Tutorial) {
-                return opaque(iced::widget::pin(opaque(panel)).position(iced::Point::new(
-                    (size.width * 0.35).min((size.width - 332.0).max(0.0)),
-                    80.0,
-                )));
-            }
             let positioned =
                 iced::widget::float(opaque(panel)).translate(move |bounds, viewport| {
                     iced::Vector::new(

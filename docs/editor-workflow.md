@@ -10,8 +10,6 @@ The purchase dialog is in development and is not included in the published 1.0.0
 
 Menu → Purchase CleanSlate opens the optional purchase message; About also links to it. Ko-fi is the primary one-time payment route, with GitHub Sponsors alongside it. Browser links open only after you choose them. The full app remains free, with no activation, feature gate or payment details handled by CleanSlate.
 
-On first launch, the tutorial stays on the editor and uses the open recording. Back and Next leave one area lit and darken the rest: the waveforms, Import tracks, the speaker popup, Analyze, the listen controls, attenuation, or Export. The speaker step selects about eight seconds and opens the real Who is talking popup. Close ends the tour. Reopen it from Menu → Tutorial. The optional purchase invitation follows the first tour, and suggests $20 while allowing a different amount.
-
 The message appears on first launch. Continue or Escape returns to the editor, with Don't show again selected by default. Uncheck it before continuing to request the message on later launches. If saving that preference fails, the editor stays usable and reports the error. Reopen the message from Menu at any time. Tab/Shift+Tab or Up/Down selects its controls; Enter activates the selection. The roadmap link separates available work from future proposals; purchases carry no promise of future features or delivery dates.
 
 ## Application updates
