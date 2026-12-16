@@ -5,8 +5,9 @@
 //! asks for transitions; it never decides which result is current.
 use crate::{
     AnalysisPreview, AutomixParameters, EditorAnalysisIdentity, EditorAnalysisResult,
-    EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope, Project,
-    SourceStamp, SupervisedRenderSnapshot,
+    EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope,
+    PreparedAnalysisAudio, Project, ReferenceLabel, ReferenceReadiness, RenderBlocker, SourceStamp,
+    SupervisedRenderSnapshot,
 };
 use std::{
     sync::{
@@ -76,8 +77,28 @@ impl Drop for AnalysisRun {
     }
 }
 
+/// A running check of the examples against the analysis copies.
+struct ExampleCheck {
+    labels: Vec<ReferenceLabel>,
+    source_generation: u64,
+    cancelled: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<ReferenceReadiness, RenderBlocker>>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Drop for ExampleCheck {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AnalysisSession {
+    /// Analysis copies of the current sources, held here while the worker is busy.
+    audio: Option<Arc<Vec<PreparedAnalysisAudio>>>,
+    checking: Option<ExampleCheck>,
+    /// The examples last checked, and what the check said about them unless it failed.
+    checked: Option<(Vec<ReferenceLabel>, Option<ReferenceReadiness>)>,
     pub(crate) preview: Option<AnalysisPreview>,
     pub(crate) result: Option<Arc<EditorAnalysisResult>>,
     pub(crate) effective: Option<Arc<EffectiveEnvelopes>>,
@@ -157,6 +178,11 @@ impl AnalysisSession {
             let _ = thread.join();
             self.prepared = None;
         }
+        if let Some(mut check) = self.checking.take() {
+            check.cancelled.store(true, Ordering::Relaxed);
+            let thread = std::mem::replace(&mut check.thread, std::thread::spawn(|| {}));
+            let _ = thread.join();
+        }
     }
 
     /// A worker is running or an accepted edit still has to reach the envelopes.
@@ -178,6 +204,80 @@ impl AnalysisSession {
         &self.rejected_examples
     }
 
+    /// The latest finished check. Edited examples have new IDs, so they are not in it.
+    pub(crate) fn example_report(&self) -> Option<&ReferenceReadiness> {
+        self.checked
+            .as_ref()
+            .and_then(|(_, report)| report.as_ref())
+    }
+
+    pub(crate) fn is_checking(&self) -> bool {
+        self.checking.is_some()
+    }
+
+    /// Check changed examples off the UI thread, once analysis copies exist.
+    pub(crate) fn check_examples(&mut self, project: &Project) {
+        let labels = project.reference_labels();
+        let Some(audio) = self.audio.clone() else {
+            return;
+        };
+        if self.checking.as_ref().is_some_and(|c| c.labels == labels) {
+            return;
+        }
+        if self
+            .checked
+            .as_ref()
+            .is_some_and(|(seen, _)| seen == labels)
+        {
+            self.checking = None;
+            return;
+        }
+        let labels = labels.to_vec();
+        let project = project.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = cancelled.clone();
+        let (sender, result) = mpsc::channel();
+        // A start failure leaves the examples unchecked; Analyze checks them again.
+        if let Ok(thread) = crate::worker_lifetime::spawn("cleanslate-examples", move || {
+            let _ = sender.send(crate::reference_readiness(
+                &project,
+                &audio,
+                Some(&worker_cancelled),
+            ));
+        }) {
+            self.checking = Some(ExampleCheck {
+                labels,
+                source_generation: self.source_generation,
+                cancelled,
+                result,
+                thread,
+            });
+        }
+    }
+
+    fn finish_check(&mut self) {
+        let Some(check) = &self.checking else {
+            return;
+        };
+        let report = match check.result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            report => report.ok().and_then(Result::ok),
+        };
+        let mut check = self.checking.take().unwrap();
+        if check.source_generation == self.source_generation {
+            if let Some(report) = &report {
+                self.rejected_examples = report.failed_labels.clone();
+            }
+            self.checked = Some((std::mem::take(&mut check.labels), report));
+        }
+    }
+
+    fn forget_examples(&mut self) {
+        self.audio = None;
+        self.checking = None;
+        self.checked = None;
+    }
+
     pub(crate) fn envelopes(&self) -> Option<Arc<[GainEnvelope]>> {
         self.effective.as_ref().map(|e| e.envelopes.clone())
     }
@@ -197,6 +297,7 @@ impl AnalysisSession {
         self.generation += 1;
         self.due = None;
         self.preparing = None;
+        self.forget_examples();
         if let Some(running) = &self.running {
             running.cancel();
         }
@@ -207,6 +308,7 @@ impl AnalysisSession {
         self.source_generation += 1;
         self.suspend();
         self.clear_results();
+        self.forget_examples();
         self.stale = true;
     }
 
@@ -408,6 +510,8 @@ impl AnalysisSession {
             return None;
         };
         self.finish_preparation();
+        self.finish_check();
+        self.check_examples(project);
         let installed = self.finish(Some(&mut *project));
         let launched = self.launch(project);
         installed.or(launched)
@@ -427,6 +531,7 @@ impl AnalysisSession {
         if let Some(worker) = worker
             && run.source_generation == self.source_generation
         {
+            self.audio = worker.audio();
             self.worker = worker;
         }
     }
@@ -446,7 +551,11 @@ impl AnalysisSession {
             return None;
         };
         if run.source_generation == self.source_generation {
-            self.rejected_examples = worker.rejected_examples().to_vec();
+            // A superseded run saw older examples; the check covers the current ones.
+            if !superseded {
+                self.rejected_examples = worker.rejected_examples().to_vec();
+            }
+            self.audio = worker.audio().or(self.audio.take());
             self.worker = worker;
         }
         let project = project.filter(|project| !superseded && run.snapshot.matches(project))?;
@@ -778,6 +887,46 @@ mod tests {
             !session.is_preparing(),
             "analyzed sources need no preparation"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn examples_are_checked_as_they_change_without_analyzing() {
+        let (root, mut project, _audio) = fixture::session();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        let checked = |session: &mut AnalysisSession, project: &mut Project| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                session.poll(Some(&mut *project));
+                if !session.is_preparing() && !session.is_checking() {
+                    return session.example_report().unwrap().clone();
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        assert!(checked(&mut session, &mut project).ready());
+
+        // Speaker 0 is silent here.
+        let quiet = project
+            .add_reference_label(
+                TimeRange::new(TICKS_PER_SECOND / 4, TICKS_PER_SECOND / 2).unwrap(),
+                vec![project.sources[0].speaker_id],
+                &[],
+            )
+            .unwrap();
+        session.mark_stale();
+        assert_eq!(checked(&mut session, &mut project).failed_labels, [quiet]);
+        assert_eq!(session.rejected_examples(), [quiet]);
+        assert!(session.result.is_none(), "checking never analyzes");
+
+        project.remove_reference_label(quiet).unwrap();
+        assert!(checked(&mut session, &mut project).ready());
+        assert!(session.rejected_examples().is_empty());
+        session.reset(Some(&project));
+        assert!(session.example_report().is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 

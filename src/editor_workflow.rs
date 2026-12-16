@@ -109,8 +109,13 @@ pub struct EditorAnalysisWorker {
     accepted: Option<Arc<EditorAnalysisResult>>,
     rejected_examples: Vec<u64>,
     examples_rejected: bool,
+    audio: Option<Arc<Vec<crate::PreparedAnalysisAudio>>>,
 }
 impl EditorAnalysisWorker {
+    /// The analysis copies of the last sources this worker read.
+    pub(crate) fn audio(&self) -> Option<Arc<Vec<crate::PreparedAnalysisAudio>>> {
+        self.audio.clone()
+    }
     /// Examples the last readiness check rejected; empty once they pass.
     pub fn rejected_examples(&self) -> &[u64] {
         &self.rejected_examples
@@ -147,7 +152,10 @@ impl EditorAnalysisWorker {
     ) -> Result<(), RenderBlocker> {
         EditorAnalysisIdentity::capture(project)?;
         let stamps = validate_sources(project, cancel, feedback)?;
-        let audio = prepare_source_audio(project, &stamps, cache, cancel, feedback)?;
+        let audio = Arc::new(prepare_source_audio(
+            project, &stamps, cache, cancel, feedback,
+        )?);
+        self.audio = Some(audio.clone());
         self.ownership
             .prepare_fixed(project, &audio, Some(cancel), feedback)
     }
@@ -169,7 +177,10 @@ impl EditorAnalysisWorker {
         timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         progress.store(5, Ordering::Relaxed);
         let stage = std::time::Instant::now();
-        let audio = prepare_source_audio(project, &stamps, cache, cancel, feedback)?;
+        let audio = Arc::new(prepare_source_audio(
+            project, &stamps, cache, cancel, feedback,
+        )?);
+        self.audio = Some(audio.clone());
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");

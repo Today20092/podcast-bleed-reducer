@@ -226,6 +226,8 @@ fn example_time(time: TimePosition) -> String {
     )
 }
 
+use crate::example_status::ExampleState;
+
 fn example_speakers(label: &crate::ReferenceLabel) -> String {
     if label.active_speakers.is_empty() {
         "Room tone".to_owned()
@@ -5453,6 +5455,7 @@ enum Message {
     Example(ExampleEvent),
     ShowExample(u64),
     PlayExample(u64),
+    MarkExample(Option<SpeakerId>),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
     OpenReferenceMenu(usize, iced::Point),
@@ -5589,6 +5592,7 @@ legacy_buttons! {
     SaveTrackName => "SaveTrackName: Text/value editor or disclosure with local input ownership.",
     Settings => "Settings: Transient dialog, capture or menu navigation.",
     SetupDetails(a: bool) => "SetupDetails: Text/value editor or disclosure with local input ownership.",
+    MarkExample(a: Option<SpeakerId>) => "MarkExample: Explicit speaker or room tone; only shows how to mark it.",
     ShowExample(a: u64) => "ShowExample: Explicit item arguments; current source, range and selection validation retained.",
     SoloTrack(a: usize) => "SoloTrack: Explicit item arguments; current source, range and selection validation retained.",
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
@@ -6243,6 +6247,7 @@ impl CleanSlateApp {
         if self.imports.loading().is_none() {
             self.analysis.prepare(project);
         }
+        self.analysis.check_examples(project);
     }
 
     fn submit_export(&mut self) {
@@ -8013,6 +8018,15 @@ impl CleanSlateApp {
                 self.track_name_draft = None;
                 self.messages.clear();
             }
+            Message::MarkExample(speaker) => {
+                self.messages = vec![match speaker {
+                    Some(speaker) => format!(
+                        "Drag across a moment where only Speaker {} is talking.",
+                        speaker.0
+                    ),
+                    None => "Drag across a quiet moment where nobody is talking.".into(),
+                }];
+            }
             Message::ShowExample(id) | Message::PlayExample(id) => {
                 let play = matches!(message, Message::PlayExample(_));
                 self.stop_audition();
@@ -8709,7 +8723,10 @@ impl CleanSlateApp {
     fn poll_interval(&self) -> Duration {
         if self.analysis.awaits_debounce() {
             crate::analysis_session::EDIT_DEBOUNCE
-        } else if self.analysis.is_busy() || self.analysis.is_preparing() || self.imports.is_busy()
+        } else if self.analysis.is_busy()
+            || self.analysis.is_preparing()
+            || self.analysis.is_checking()
+            || self.imports.is_busy()
         {
             Duration::from_millis(50)
         } else {
@@ -8749,6 +8766,7 @@ impl CleanSlateApp {
             || self.imports.is_busy()
             || self.analysis.is_busy()
             || self.analysis.is_preparing()
+            || self.analysis.is_checking()
             || self.audition.is_preparing()
             || self.update_dialog.as_ref().is_some_and(|d| d.busy)
             || self.preference_saves.is_busy()
@@ -9599,6 +9617,83 @@ impl CleanSlateApp {
             })
     }
 
+    /// Whether a speaker (or room tone, `None`) has a usable example, and the way to it.
+    fn example_chip(&self, speaker: Option<SpeakerId>) -> Element<'_, Message> {
+        let Some(project) = &self.project else {
+            return Space::new().into();
+        };
+        let status =
+            crate::example_status::example_status(project, speaker, self.analysis.example_report());
+        let count = format!(
+            "{} example{}",
+            status.count,
+            if status.count == 1 { "" } else { "s" }
+        );
+        let detail = format!("{count} · {:.1} s", status.seconds);
+        let (label, hint, message, failed) = match status.state {
+            ExampleState::Needed => (
+                if speaker.is_some() {
+                    "+ Mark a solo moment".into()
+                } else {
+                    "+ Room tone".into()
+                },
+                if speaker.is_some() {
+                    "Mark about 2 seconds where only this speaker talks.".into()
+                } else {
+                    "Mark a quiet moment where nobody talks.".into()
+                },
+                LegacyButton::MarkExample(speaker),
+                false,
+            ),
+            ExampleState::Saved(id) => (
+                if speaker.is_some() {
+                    count
+                } else {
+                    "Room tone".into()
+                },
+                detail,
+                LegacyButton::ShowExample(id),
+                false,
+            ),
+            ExampleState::Usable(id) => (
+                if speaker.is_some() {
+                    format!("✓ {count}")
+                } else {
+                    "✓ Room tone".into()
+                },
+                detail,
+                LegacyButton::ShowExample(id),
+                false,
+            ),
+            ExampleState::Failed { id, reason } => (
+                if speaker.is_some() {
+                    "⚠ Fix example".into()
+                } else {
+                    "⚠ Fix room tone".into()
+                },
+                reason,
+                LegacyButton::ShowExample(id),
+                true,
+            ),
+        };
+        let mut content = text(label).size(13);
+        if failed {
+            content = content.color(self.appearance.colors().error);
+        }
+        iced::widget::tooltip(
+            button(content)
+                .padding([3, 10])
+                .style(secondary_button)
+                .on_press(message),
+            container(text(hint).size(13))
+                .padding(8)
+                .max_width(360)
+                .style(editor_panel),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .into()
+    }
+
     fn calibration_controls(&self) -> Element<'_, Message> {
         let Some(project) = &self.project else {
             return column![].into();
@@ -9644,18 +9739,6 @@ impl CleanSlateApp {
             ]
             .spacing(6)
             .width(Fill),
-        );
-        let mut missing = self.readiness.missing_speakers.clone();
-        if !self.readiness.room_tone {
-            missing.push("room tone".into());
-        }
-        controls = controls.push(
-            text(if missing.is_empty() {
-                "Speech and room-tone examples are ready.".into()
-            } else {
-                format!("Examples needed: {}", missing.join(", "))
-            })
-            .size(14),
         );
         controls = controls.push(
             button(if self.calibration_timing {
@@ -9707,6 +9790,16 @@ impl CleanSlateApp {
                                     / TICKS_PER_SECOND as f64
                             ))
                             .size(14),
+                            text(
+                                self.analysis
+                                    .example_report()
+                                    .and_then(|report| {
+                                        crate::example_status::reason(report, label.id)
+                                    })
+                                    .unwrap_or_default()
+                            )
+                            .size(13)
+                            .color(self.appearance.colors().error),
                             row![
                                 button(text("Play").size(14))
                                     .style(button::text)
@@ -10279,6 +10372,7 @@ impl CleanSlateApp {
                     .selected(self.audition.is_soloed(index))
                     .on_press(LegacyButton::SoloTrack(index)),
                     title,
+                    self.example_chip(Some(source.speaker_id)),
                     text(if self.editing_track() == Some(index) {
                         "Editing"
                     } else {
@@ -10465,13 +10559,17 @@ impl CleanSlateApp {
                 Space::new().width(12),
                 waveform_modes,
             ].spacing(8).align_y(iced::Center),
-            iced::widget::tooltip(
-                text("Drag to mark a speaker example · red shading shows reduced volume")
-                    .size(14).color(self.appearance.colors().muted),
-                container(text("Click to seek. Drag to label speech or room tone.\nWheel to zoom. Ctrl-wheel or middle-drag to pan.\nWhile locked, release a middle-drag to set the new lock position.").size(14))
-                    .padding(12).style(editor_panel),
-                iced::widget::tooltip::Position::Bottom,
-            ),
+            row![
+                // The room-tone chip moves to the sound dock with the layout redesign.
+                self.example_chip(None),
+                iced::widget::tooltip(
+                    text("Drag to mark a speaker example · red shading shows reduced volume")
+                        .size(14).color(self.appearance.colors().muted),
+                    container(text("Click to seek. Drag to label speech or room tone.\nWheel to zoom. Ctrl-wheel or middle-drag to pan.\nWhile locked, release a middle-drag to set the new lock position.").size(14))
+                        .padding(12).style(editor_panel),
+                    iced::widget::tooltip::Position::Bottom,
+                ),
+            ].spacing(12).align_y(iced::Center),
             tracks,
         ]
         .spacing(10)

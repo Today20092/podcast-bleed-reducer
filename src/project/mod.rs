@@ -3,7 +3,7 @@ mod persistence;
 mod recovery;
 mod references;
 
-pub use references::{ReferenceLabel, SpeakerMapping, reference_readiness};
+pub use references::{ReferenceLabel, ReferenceReadiness, SpeakerMapping, reference_readiness};
 
 use crate::legacy::{CalibrationExample, CalibrationKind, OwnershipSettings};
 use crate::{AutomixParameters, SourceMetadata, SourceStamp, TICKS_PER_SECOND, TimeRange};
