@@ -259,37 +259,6 @@ fn timed_public_job_cancellation_retains_previous_completed_analysis() {
 }
 
 #[test]
-fn gain_benchmark_does_not_install_project_edits_or_reanalyze() {
-    let (root, project, audio) = fixture::session();
-    let mut worker = rust_app::EditorAnalysisWorker::default();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let result = worker
-        .analyze_acoustic_evidence(
-            &project,
-            &audio,
-            &std::sync::atomic::AtomicU8::new(0),
-            &cancel,
-        )
-        .unwrap();
-    let before = std::fs::read(project.path()).unwrap();
-    let stats = worker.stats();
-    let report = rust_app::benchmark_editor_gain_edits(&project, &result, 4, &cancel).unwrap();
-    assert_eq!(report.runs_ms.len(), 4);
-    assert_eq!(report.automatic_builds, 1);
-    assert!(report.runs_ms.iter().all(|ms| ms.is_finite() && *ms >= 0.0));
-    assert_eq!(worker.stats().model_fits, stats.model_fits);
-    assert_eq!(
-        worker.stats().fixed_vad_preparations,
-        stats.fixed_vad_preparations
-    );
-    assert_eq!(worker.stats().probability_passes, stats.probability_passes);
-    assert_eq!(std::fs::read(project.path()).unwrap(), before);
-    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(rust_app::benchmark_editor_gain_edits(&project, &result, 4, &cancel).is_err());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn analysis_stage_measurements_describe_the_shared_completed_worker() {
     let (root, project, audio) = fixture::session();
     let mut worker = rust_app::EditorAnalysisWorker::default();
@@ -312,7 +281,7 @@ fn analysis_stage_measurements_describe_the_shared_completed_worker() {
 }
 
 #[test]
-fn supervised_review_correction_batch_analysis_and_gain_undo_save_share_one_pipeline() {
+fn supervised_review_correction_batch_analysis_and_save_share_one_pipeline() {
     let (root, mut project, audio) = fixture::session();
     let progress = std::sync::atomic::AtomicU8::new(0);
     let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -388,22 +357,6 @@ fn supervised_review_correction_batch_analysis_and_gain_undo_save_share_one_pipe
     );
     let current = next.install(&mut project, &mut cache, None).unwrap();
     let stats = worker.stats();
-    let draft = project
-        .region_gain_edit(
-            project.sources[0].track_id,
-            TimeRange::new(TICKS_PER_SECOND * 3, TICKS_PER_SECOND * 13 / 4).unwrap(),
-            rust_app::GainRegionAction::Attenuate(0.5),
-        )
-        .unwrap();
-    project.commit_gain_edit(draft).unwrap();
-    let id = project.manual_gain_edits()[0].id;
-    let original = project.gain_constraints();
-    let mut drag =
-        rust_app::GainPointDrag::begin(&project, project.sources[0].track_id, id, 0).unwrap();
-    drag.move_to(TICKS_PER_SECOND * 3, 0.25).unwrap();
-    project.commit_gain_edit(drag.finish()).unwrap();
-    assert!(project.undo_gain_edit().unwrap());
-    assert_eq!(project.gain_constraints(), original);
     let edited = cache
         .update(
             &project,
@@ -418,15 +371,10 @@ fn supervised_review_correction_batch_analysis_and_gain_undo_save_share_one_pipe
         rust_app::AuditionMode::Processed,
         rust_app::AuditionMode::Removed,
     ] {
-        assert_eq!(
-            rust_app::editor_audition_envelopes(&project, Some(&preview), mode).unwrap()[0]
-                .gain_at_time(TICKS_PER_SECOND * 31 / 10),
-            0.5
-        );
+        assert!(rust_app::editor_audition_envelopes(&project, Some(&preview), mode).is_ok());
     }
     project.save().unwrap();
     let loaded = Project::open(project.path()).unwrap();
-    assert_eq!(loaded.gain_constraints(), original);
     assert_eq!(loaded.reference_labels(), project.reference_labels());
     assert_eq!(worker.stats().probability_passes, stats.probability_passes);
     assert!(current.analysis_current);
@@ -503,54 +451,16 @@ fn two_hour_overview_retains_brief_activity_and_bounds_visible_work() {
     for rate in [44100, 48000, 96000, 47999] {
         let envelope =
             rust_app::GainEnvelope::constant_at_rate(7200 * rate as usize, rate, 0.25).unwrap();
-        let curve = rust_app::visible_gain_curve(&viewport, 1000.0, &envelope);
-        assert_eq!(
-            curve.len(),
-            3,
-            "flat drawing keeps endpoints and the outside-source unity boundary"
-        );
-        assert_eq!(curve[0].time, 0);
-        assert_eq!(curve[2].time, duration);
-        assert_eq!(curve[0].gain, 0.25);
-        assert_eq!(curve[1].gain, 0.25);
-        assert_eq!(curve[2].gain, 1.0);
         let mut navigated = viewport.clone();
         navigated.zoom_at(500.0, 1000.0, 5.0);
         navigated.pan_by_pixels(-100.0, 1000.0);
-        let time = navigated.sample_at(500.0, 1000.0);
-        let constraints = rust_app::GainConstraints {
-            manual_edits: vec![rust_app::ManualGainEdit {
-                id: 7,
-                source: rust_app::SourceBinding {
-                    track: rust_app::TrackId(1),
-                    fingerprint: "test-only".into(),
-                },
-                points: vec![rust_app::EnvelopePoint { time, gain: 0.5 }],
-                interpolation: rust_app::ManualInterpolation::Linear,
-            }],
-            protections: vec![],
-        };
-        assert_eq!(
-            rust_app::hit_gain_point(
-                &constraints,
-                rust_app::TrackId(1),
-                &navigated,
-                rust_app::GainPointer {
-                    x: navigated.x_for_sample(time, 1000.0),
-                    y: 32.0,
-                    width: 1000.0,
-                    height: 64.0
-                }
-            ),
-            Some((7, 0))
-        );
         for _ in 0..25 {
             assert!(rust_app::visible_gain_buckets(&navigated, 1000.0, &envelope).len() <= 1000);
             assert!(overview.visible_bands(0, &navigated, 1000.0).len() <= 1000);
         }
     }
     eprintln!(
-        "Two-hour mixed-rate visible interaction kernels (100 gain/overview queries plus navigation/hit checks): {:?}",
+        "Two-hour mixed-rate visible interaction kernels (100 gain/overview queries plus navigation): {:?}",
         interaction.elapsed()
     );
 }
@@ -566,19 +476,7 @@ fn supervised_completion_composes_latest_edits_and_rejects_obsolete_or_failed_in
         .unwrap();
     let before = worker.stats();
     let mut cache = rust_app::EffectiveEnvelopeCache::default();
-    let draft = project
-        .region_gain_edit(
-            project.sources[0].track_id,
-            TimeRange::new(TICKS_PER_SECOND * 3, TICKS_PER_SECOND * 13 / 4).unwrap(),
-            rust_app::GainRegionAction::Attenuate(0.4),
-        )
-        .unwrap();
-    project.commit_gain_edit(draft).unwrap();
     let accepted = completed.install(&mut project, &mut cache, None).unwrap();
-    assert_eq!(
-        accepted.envelopes[0].gain_at_time(TICKS_PER_SECOND * 31 / 10),
-        0.4
-    );
     assert!(matches!(
         project.result(),
         rust_app::ResultState::Current { .. }
@@ -592,35 +490,6 @@ fn supervised_completion_composes_latest_edits_and_rejects_obsolete_or_failed_in
     );
     assert_eq!(worker.stats().probability_passes, before.probability_passes);
     assert_eq!(worker.stats().model_fits, before.model_fits);
-    let narrow = project
-        .region_gain_edit(
-            project.sources[0].track_id,
-            TimeRange::new(
-                TICKS_PER_SECOND * 1001 / 1000,
-                TICKS_PER_SECOND * 1002 / 1000,
-            )
-            .unwrap(),
-            rust_app::GainRegionAction::Attenuate(0.2),
-        )
-        .unwrap();
-    project.commit_gain_edit(narrow).unwrap();
-    let narrow_effective = cache
-        .update(
-            &project,
-            &completed.temporal,
-            rust_app::project_fade_settings(&project).unwrap(),
-            None,
-        )
-        .unwrap();
-    let viewport = rust_app::timeline::TimelineViewport::new(TICKS_PER_SECOND * 4);
-    let buckets = rust_app::visible_gain_buckets(&viewport, 1000.0, &narrow_effective.envelopes[0]);
-    assert!(
-        buckets
-            .iter()
-            .any(|bucket| bucket.lower == 0.2 && bucket.upper == 1.0),
-        "A sub-pixel manual attenuation must remain visible through shared bounds"
-    );
-    let accepted = narrow_effective;
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -652,36 +521,6 @@ fn supervised_completion_composes_latest_edits_and_rejects_obsolete_or_failed_in
         project.result(),
         rust_app::ResultState::Stale { .. }
     ));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_gain_point_drag_is_transient_bounded_and_one_undo_command() {
-    let (root, mut project, _) = fixture::session();
-    let track = project.sources[0].track_id;
-    let draft = project
-        .region_gain_edit(
-            track,
-            TimeRange::new(TICKS_PER_SECOND, TICKS_PER_SECOND * 2).unwrap(),
-            rust_app::GainRegionAction::Attenuate(0.4),
-        )
-        .unwrap();
-    project.commit_gain_edit(draft).unwrap();
-    let before = project.gain_constraints();
-    let id = project.manual_gain_edits()[0].id;
-    let mut drag = rust_app::GainPointDrag::begin(&project, track, id, 0).unwrap();
-    drag.move_to(TICKS_PER_SECOND / 2, 0.75).unwrap();
-    drag.move_to(TICKS_PER_SECOND / 4, 0.8).unwrap();
-    assert_eq!(project.gain_constraints(), before);
-    assert!(drag.move_to(TICKS_PER_SECOND, f32::NAN).is_err());
-    project.commit_gain_edit(drag.finish()).unwrap();
-    assert_eq!(project.manual_gain_edits()[0].points[0].gain, 0.8);
-    assert_eq!(
-        project.manual_gain_edits()[0].points[0].time,
-        TICKS_PER_SECOND / 4
-    );
-    assert!(project.undo_gain_edit().unwrap());
-    assert_eq!(project.gain_constraints(), before);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -725,7 +564,6 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
     let preview = rust_app::AnalysisPreview {
         stems: project.source_paths(),
         envelopes: [rust_app::GainEnvelope::constant_at_rate(48000, 48000, 0.25).unwrap()].into(),
-        protections: vec![],
         parameters: project.parameters(),
     };
     for mode in [
@@ -780,36 +618,6 @@ fn analysis_commit_identity_ignores_gain_but_rejects_new_truth_and_alignment() {
         "Withdrawing alignment blocks installation"
     );
     std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn a_gain_point_just_outside_the_view_can_still_be_grabbed() {
-    let mut viewport = rust_app::timeline::TimelineViewport::new(100 * rust_app::TICKS_PER_SECOND);
-    viewport.zoom_at(500.0, 1000.0, 1.0);
-    let time = (viewport.start() - viewport.visible_samples() * 0.004) as u64;
-    let constraints = rust_app::GainConstraints {
-        manual_edits: vec![rust_app::ManualGainEdit {
-            id: 7,
-            source: rust_app::SourceBinding {
-                track: rust_app::TrackId(1),
-                fingerprint: "test-only".into(),
-            },
-            points: vec![rust_app::EnvelopePoint { time, gain: 0.5 }],
-            interpolation: rust_app::ManualInterpolation::Linear,
-        }],
-        protections: vec![],
-    };
-    let hit = |x| {
-        let pointer = rust_app::GainPointer {
-            x,
-            y: 32.0,
-            width: 1000.0,
-            height: 64.0,
-        };
-        rust_app::hit_gain_point(&constraints, rust_app::TrackId(1), &viewport, pointer)
-    };
-    assert_eq!(hit(3.0), Some((7, 0)));
-    assert_eq!(hit(7.0), None);
 }
 
 #[test]

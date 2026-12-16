@@ -214,7 +214,7 @@ pub fn evaluate_project_command(
     let report = serde_json::json!({
         "version":1,"manifest_sha256":manifest.digest(),"claim":manifest.claim(),
         "analysis_recipe":analysis.recipe,"gain":score,
-        "parameters":project.parameters(),"manual_constraints":project.gain_constraints(),
+        "parameters":project.parameters(),
         "release_status":comparison.as_ref().map_or(score.release_status(), |c|c.release_status),"human_listening_performed":false,
         "baseline":baseline,"bleed_comparison":comparison,
         "pending":["independent real truth","owner listening and timing approval"],
@@ -649,7 +649,9 @@ pub struct FrozenEvaluationManifest {
 }
 impl FrozenEvaluationManifest {
     pub fn sound_identity(project: &Project) -> Result<String, RenderBlocker> {
-        let bytes = serde_json::to_vec(&(project.parameters(), project.gain_constraints()))
+        // The empty constraints keep digests frozen by releases that had manual gain edits.
+        let none = serde_json::json!({"manual_edits": [], "protections": []});
+        let bytes = serde_json::to_vec(&(project.parameters(), none))
             .map_err(|e| RenderBlocker(e.to_string()))?;
         Ok(crate::storage::sha256_hex(bytes))
     }
@@ -684,9 +686,7 @@ impl FrozenEvaluationManifest {
         if let Some(sound) = &input.sound_sha256
             && (!sha256_string(sound) || *sound != Self::sound_identity(project)?)
         {
-            return Err(RenderBlocker(
-                "Frozen automatic/manual sound settings changed.".into(),
-            ));
+            return Err(RenderBlocker("Frozen sound settings changed.".into()));
         }
         if let Some(recipe) = &input.analysis_recipe {
             let fields = [

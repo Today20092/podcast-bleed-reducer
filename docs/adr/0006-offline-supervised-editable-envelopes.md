@@ -1,16 +1,18 @@
 # Use supervised offline ownership and protected editable envelopes
 
-Status: accepted 2026-10-08, amended by owner decisions on 2026-10-09 and 2026-10-20. The acoustic editor pipeline is implemented; the owner accepts current sound and performance. Formal independent/long-session measurements remain unperformed rather than an active qualification ticket.
+Status: accepted 2026-10-08, amended by owner decisions on 2026-10-09, 2026-10-20 and 2026-12-16.
+
+2026-12-16 OWNER DECISION: gain editing is removed. This supersedes every part of this record about manual gain edits, gain points and protections: the envelope is automatic only and read-only. Older projects keep their records in an untouched backup ([projects with manual gain edits](../effective-envelopes.md#projects-with-manual-gain-edits)). The title keeps its original wording. The acoustic editor pipeline is implemented; the owner accepts current sound and performance. Formal independent/long-session measurements remain unperformed rather than an active qualification ticket.
 
 ## Current decision
 
 CleanSlate retains its Rust/Iced editor and uses human-reference session calibration, embedded Silero speech detection and independent per-track logistic regression ownership models. Original native-rate sources remain separate from 16 kHz analysis copies. Speech presence is one input to local ownership, not proof that a microphone's assigned person is speaking. Independent estimates allow overlap.
 
-Each track uses 0.8/0.2 ownership hysteresis. Intermediate estimates retain the previous decision; missing or invalid evidence receives unity protection. Exact human labels constrain every marked range after statistical decisions. The current editor has no uncertainty review queue. Users inspect waveforms and compare Original, Processed and Removed, then add labels or manual corrections.
+Each track uses 0.8/0.2 ownership hysteresis. Intermediate estimates retain the previous decision; missing or invalid evidence receives unity protection. Exact human labels constrain every marked range after statistical decisions. The current editor has no uncertainty review queue. Users inspect waveforms and compare Original, Processed and Removed, then add labels.
 
-Manual gain edits remain authoritative above regenerated automatic envelopes. Automatic fades use finite quintic S-shaped curves with exact endpoints and zero endpoint slope and curvature. Manual points retain linear interpolation. The live minimum-gap control operates during gain generation and cannot erase explicit human absence. The shared effective-envelope evaluator supplies display, audition and final native-rate rendering.
+Automatic fades use finite quintic S-shaped curves with exact endpoints and zero endpoint slope and curvature. The live minimum-gap control operates during gain generation and cannot erase explicit human absence. The shared effective-envelope evaluator supplies display, audition and final native-rate rendering.
 
-A source-aware versioned project binds references, manual edits and results to the recording. Analyze is explicit after label changes; gain changes update immediately without retraining. Stale analysis blocks final export. Source validation, cancellation, safe output publication and source preservation remain required.
+A source-aware versioned project binds references and results to the recording. Analyze is explicit after label changes; sound dial changes apply immediately without retraining. Stale analysis blocks final export. Source validation, cancellation, safe output publication and source preservation remain required.
 
 Nemotron is removed from the application, GUI, dependencies and package. No diarization download, transcript or voice-identity embedding is required. Acoustic analysis runs locally with the included speech detector.
 

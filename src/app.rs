@@ -212,23 +212,6 @@ fn ownership_summary(speakers: &[SpeakerId], states: &[crate::TemporalTrackState
     summary
 }
 
-fn edit_contains(edit: &crate::ManualGainEdit, time: u64) -> bool {
-    edit.points.first().is_some_and(|point| point.time <= time)
-        && edit.points.last().is_some_and(|point| time < point.time)
-}
-
-fn region_marked(constraints: &crate::GainConstraints, track: crate::TrackId, time: u64) -> bool {
-    constraints
-        .manual_edits
-        .iter()
-        .any(|edit| edit.source.track == track && edit_contains(edit, time))
-        || constraints.protections.iter().any(|protection| {
-            protection.track == Some(track)
-                && protection.range.start <= time
-                && time < protection.range.end
-        })
-}
-
 fn ownership_meter_left(playhead_x: f32, width: f32, meter_width: f32) -> f32 {
     (playhead_x - meter_width / 2.0).clamp(0.0, (width - meter_width).max(0.0))
 }
@@ -415,7 +398,6 @@ mod tests {
         app.timeline.set_selection(Some((10, 20)));
         app.timeline.seek(15);
         app.audition.solo = 3;
-        app.gain_tool = true;
         app.audition.mode = super::AuditionMode::Processed;
         let selection = app.timeline.selection();
         let render = app.export.generation().current();
@@ -430,7 +412,6 @@ mod tests {
         assert_eq!(serde_json::to_value(&app.project).unwrap(), project);
         assert_eq!(app.timeline.playhead(), 15);
         assert_eq!(app.audition.solo, 3);
-        assert!(app.gain_tool);
         assert_eq!(app.audition.mode, super::AuditionMode::Processed);
         assert_eq!(app.export.generation().current(), render);
         assert_eq!(app.analysis.generations(), generations);
@@ -744,64 +725,6 @@ mod tests {
     }
 
     #[test]
-    fn editing_target_tracks_active_tool_range_and_escape_without_reassigning_time() {
-        use super::Message;
-        let (root, project, _) = export_fixture::session();
-        let t = crate::TICKS_PER_SECOND;
-        let mut app = super::CleanSlateApp {
-            project: Some(project),
-            gain_tool: true,
-            timeline: super::TimelineViewport::new(3 * t),
-            ..Default::default()
-        };
-        app.timeline.set_selection(Some((t / 10, t / 5)));
-        app.selection_track = Some(0);
-        let _ = app.update(Message::GainAction(1, false));
-        let edit = app
-            .project
-            .as_ref()
-            .unwrap()
-            .manual_gain_edits()
-            .last()
-            .unwrap()
-            .id;
-        let _ = app.update(Message::GainEvent(
-            1,
-            crate::GainEditorEvent::Begin(edit, 0),
-        ));
-        let _ = app.update(Message::GainEvent(1, crate::GainEditorEvent::End));
-        assert_eq!(app.editing_track(), Some(1));
-        let range = app.timeline.selection();
-        let _ = app.update(Message::GainTool(false));
-        assert_eq!(app.editing_track(), Some(0));
-        assert_eq!(app.timeline.selection(), range);
-        let _ = app.update(Message::GainTool(true));
-        assert_eq!(app.editing_track(), Some(1));
-        let _ = app.update(Message::TrackTimeline(
-            0,
-            super::TimelineEvent::Select(t / 3, t / 2),
-        ));
-        assert_eq!(app.editing_track(), Some(0));
-        assert!(app.selected_gain_point.is_none());
-        let _ = app.update(Message::KeyPressed(
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-            iced::keyboard::Modifiers::empty(),
-        ));
-        assert_eq!(app.editing_track(), None);
-        let label = app.project.as_ref().unwrap().reference_labels()[0].id;
-        app.selected_gain_point = Some((1, edit, 0));
-        app.select_example(label);
-        assert!(app.selected_gain_point.is_none());
-        assert_eq!(
-            app.editing_track(),
-            None,
-            "examples describe a session-wide range"
-        );
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn export_dialog_cancel_and_submit_keep_destination_transient_and_solo_out_of_delivery() {
         let (root, mut project, audio) = export_fixture::session();
         project
@@ -1060,18 +983,15 @@ mod tests {
             .unwrap();
         app.timeline
             .set_selection(Some((0, crate::TICKS_PER_SECOND / 2)));
-        let _ = app.update(super::Message::GainAction(0, false));
         app.timeline.seek(crate::TICKS_PER_SECOND / 4);
         app.track_name_draft = Some((0, "Draft".into()));
         app.selected_example = Some(1);
         app.reference_menu = Some((0, iced::Point::ORIGIN));
-        app.gain_tool = true;
         app.audition.solo = 1;
         app.audition.wait_for(Some((0, crate::TICKS_PER_SECOND)));
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![source.clone()],
             envelopes: vec![crate::GainEnvelope::constant(48_000, 1.0)].into(),
-            protections: vec![],
             parameters: Default::default(),
         });
         app.project.as_ref().unwrap().flush_recovery().unwrap();
@@ -1104,13 +1024,10 @@ mod tests {
         assert_eq!(app.timeline.playhead(), 0);
         assert!(app.timeline.selection().is_none());
         assert!(app.track_name_draft.is_none() && app.selected_example.is_none());
-        assert!(app.reference_menu.is_none() && app.gain_menu.is_none());
-        assert!(app.reference_speakers.is_empty() && app.gain_drag.is_none());
-        assert!(app.gain_constraints.manual_edits.is_empty());
-        assert!(app.gain_constraints.protections.is_empty());
-        assert!(!app.gain_tool && app.audition.solo == 0);
+        assert!(app.reference_menu.is_none());
+        assert!(app.reference_speakers.is_empty());
+        assert_eq!(app.audition.solo, 0);
         assert!(!app.imports.is_busy());
-        let _ = app.update(super::Message::UndoGain);
         let _ = app.update(super::Message::UndoReferences);
         assert!(app.project.is_none());
 
@@ -1118,14 +1035,6 @@ mod tests {
         finish_import(&mut app);
         assert_ne!(app.project.as_ref().unwrap().path(), old_path);
         assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
-        assert!(
-            app.project
-                .as_ref()
-                .unwrap()
-                .gain_constraints()
-                .manual_edits
-                .is_empty()
-        );
         assert_eq!(std::fs::read(old_path).unwrap(), project_bytes);
         assert_eq!(std::fs::read(source).unwrap(), source_bytes);
         app.stop_audition();
@@ -1423,63 +1332,6 @@ mod tests {
     }
 
     #[test]
-    fn right_click_removes_only_the_pointed_track_mark_with_undo() {
-        use super::Message;
-        let root =
-            std::env::temp_dir().join(format!("cleanslate-delete-region-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let sources = (0..2)
-            .map(|i| {
-                let path = root.join(format!("track-{i}.wav"));
-                write_wav(&path, &vec![0.0; 48000]);
-                path
-            })
-            .collect();
-        let mut project = synchronized_project(root.join("session.cleanslate"), sources).unwrap();
-        let range = crate::TimeRange::new(0, crate::TICKS_PER_SECOND / 2).unwrap();
-        for (track, action) in [
-            (0, crate::GainRegionAction::Preserve),
-            (1, crate::GainRegionAction::Attenuate(0.1)),
-        ] {
-            let draft = project
-                .region_gain_edit(project.sources[track].track_id, range, action)
-                .unwrap();
-            project.commit_gain_edit(draft).unwrap();
-        }
-        let before = project.gain_constraints();
-        let mut app = super::CleanSlateApp {
-            project: Some(project),
-            ..Default::default()
-        };
-        let time = crate::TICKS_PER_SECOND / 4;
-        for track in 0..2 {
-            let _ = app.update(Message::OpenGainMenu(track, time, iced::Point::ORIGIN));
-            assert!(app.gain_menu.is_some());
-            let _ = app.update(Message::DeleteRegion(track, time));
-            let after = app.project.as_ref().unwrap().gain_constraints();
-            assert!(!super::region_marked(
-                &after,
-                app.project.as_ref().unwrap().sources[track].track_id,
-                time
-            ));
-            assert!(super::region_marked(
-                &after,
-                app.project.as_ref().unwrap().sources[1 - track].track_id,
-                time
-            ));
-            let project = app.project.as_mut().unwrap();
-            assert!(project.undo_gain_edit().unwrap());
-            assert_eq!(project.gain_constraints(), before);
-            assert!(project.redo_gain_edit().unwrap());
-            assert_eq!(project.gain_constraints(), after);
-            assert!(project.undo_gain_edit().unwrap());
-        }
-        let _ = app.update(Message::OpenGainMenu(0, range.end, iced::Point::ORIGIN));
-        assert!(app.gain_menu.is_none());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn solo_buttons_combine_and_do_not_change_the_saved_project() {
         use super::Message;
         let root =
@@ -1495,7 +1347,6 @@ mod tests {
         let path = root.join("session.cleanslate");
         let project = crate::Project::create(&path, sources).unwrap();
         let saved = std::fs::read(&path).unwrap();
-        let constraints = project.gain_constraints();
         let mut app = super::CleanSlateApp {
             project: Some(project),
             ..Default::default()
@@ -1504,10 +1355,6 @@ mod tests {
             let _ = app.update(Message::SoloTrack(track));
             assert_eq!(app.audition.solo, expected);
         }
-        assert_eq!(
-            app.project.as_ref().unwrap().gain_constraints(),
-            constraints
-        );
         assert_eq!(std::fs::read(path).unwrap(), saved);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1529,7 +1376,6 @@ mod tests {
             playback_scroll: PlaybackScroll::Locked,
             selected_example: Some(7),
             selection_track: Some(0),
-            selected_gain_point: Some((0, 8, 0)),
             ..Default::default()
         };
         app.timeline
@@ -1566,7 +1412,6 @@ mod tests {
         );
         assert_eq!(app.selected_example, Some(7));
         assert_eq!(app.selection_track, Some(0));
-        assert_eq!(app.selected_gain_point, Some((0, 8, 0)));
         assert_eq!(app.timeline.selection(), selection);
         assert_eq!(app.preview_parameters, parameters);
         assert_eq!(std::fs::read(&path).unwrap(), saved);
@@ -1659,7 +1504,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_help_and_escape_respect_edit_owners_and_idle_gain_mode() {
+    fn shortcut_help_and_escape_respect_edit_owners() {
         use super::Message;
         use iced::keyboard::{Key, Modifiers, key::Named};
         let mut app = super::CleanSlateApp::default();
@@ -1681,7 +1526,6 @@ mod tests {
             .is_none()
         );
         app.timeline.set_selection(Some((1, 2)));
-        app.gain_tool = true;
         let _ = app.update(Message::KeyPressed(
             Key::Named(Named::Escape),
             Modifiers::empty(),
@@ -1787,20 +1631,14 @@ mod tests {
     }
 
     #[test]
-    fn fit_keys_and_gain_alt_drag_preserve_session_decisions_and_playback() {
+    fn fit_keys_preserve_session_decisions_and_playback() {
         use super::Message;
-        use iced::{
-            Point, Rectangle, Size,
-            keyboard::{Key, Modifiers},
-            mouse,
-            widget::canvas::{self, Program},
-        };
+        use iced::keyboard::{Key, Modifiers};
         let root = std::env::temp_dir().join(format!("cleanslate-fit-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let source = root.join("source.wav");
         write_wav(&source, &vec![0.0; 48000 * 100]);
         let mut app = super::CleanSlateApp {
-            gain_tool: true,
             project: Some(
                 synchronized_project(root.join("session.cleanslate"), vec![source]).unwrap(),
             ),
@@ -1813,8 +1651,6 @@ mod tests {
             40 * crate::TICKS_PER_SECOND,
             50 * crate::TICKS_PER_SECOND,
         )));
-        let _ = app.update(Message::GainAction(0, false));
-        assert!(!app.project.as_ref().unwrap().manual_gain_edits().is_empty());
         app.selection_track = Some(0);
         app.selected_example = Some(77);
         app.audition.wait_for(Some((2, 3)));
@@ -1838,86 +1674,8 @@ mod tests {
             app.timeline.visible_samples(),
             100.0 * crate::TICKS_PER_SECOND as f64
         );
-        let project = app.project.as_ref().unwrap();
-        let constraints = project.gain_constraints();
-        assert!(
-            crate::hit_gain_point(
-                &constraints,
-                project.sources[0].track_id,
-                &app.timeline,
-                crate::GainPointer {
-                    x: 40.0,
-                    y: 11.0,
-                    width: 100.0,
-                    height: 20.0
-                }
-            )
-            .is_some()
-        );
-        let gain = crate::gain_editor::GainCanvas {
-            project,
-            constraints: &constraints,
-            track: project.sources[0].track_id,
-            viewport: &app.timeline,
-            automatic: None,
-            effective: None,
-            editing: true,
-            selected_point: None,
-            on_event: Box::new(|event| event),
-        };
-        let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 20.0));
-        let mut state = crate::gain_editor::GainCanvasState::default();
-        let point = mouse::Cursor::Available(Point::new(40.0, 11.0));
-        let hover = gain
-            .update(
-                &mut state,
-                &canvas::Event::Mouse(mouse::Event::CursorMoved {
-                    position: Point::new(40.0, 11.0),
-                }),
-                bounds,
-                point,
-            )
-            .unwrap()
-            .into_inner();
-        assert!(hover.0.is_none());
-        assert_eq!(
-            gain.mouse_interaction(&state, bounds, point),
-            mouse::Interaction::Grab
-        );
-        gain.update(
-            &mut state,
-            &canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::ALT)),
-            bounds,
-            mouse::Cursor::Unavailable,
-        );
-        let start = gain
-            .update(
-                &mut state,
-                &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                bounds,
-                mouse::Cursor::Available(Point::new(40.0, 11.0)),
-            )
-            .unwrap()
-            .into_inner();
-        assert!(start.0.is_none());
-        let end = gain
-            .update(
-                &mut state,
-                &canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-                bounds,
-                mouse::Cursor::Available(Point::new(50.0, 8.0)),
-            )
-            .unwrap()
-            .into_inner();
-        let Some(crate::GainEditorEvent::FitRange(start, end)) = end.0 else {
-            panic!("Alt must fit instead of editing gain");
-        };
-        drop(gain);
         let selection = app.timeline.selection();
-        let _ = app.update(Message::GainEvent(
-            0,
-            crate::GainEditorEvent::FitRange(start, end),
-        ));
+        let (start, end) = (40 * crate::TICKS_PER_SECOND, 50 * crate::TICKS_PER_SECOND);
         let _ = app.update(Message::TrackTimeline(
             0,
             crate::timeline::TimelineEvent::FitRange(start, end),
@@ -1957,13 +1715,10 @@ mod tests {
 
     type Drawing = Vec<std::sync::Arc<[iced_tiny_skia::Primitive]>>;
 
-    /// The cached layers of each track: shading, waveform, labels, automatic and effective gain.
+    /// The cached layers of each track: shading, waveform and labels.
     fn cached_layers(
         app: &super::CleanSlateApp,
-        states: &[(
-            crate::timeline_canvas::TimelineCanvasState,
-            crate::gain_editor::GainCanvasState,
-        )],
+        states: &[crate::timeline_canvas::TimelineCanvasState],
         renderer: &iced::Renderer,
     ) -> Vec<Drawing> {
         use iced::widget::canvas::{Geometry, Program};
@@ -1974,14 +1729,10 @@ mod tests {
         states
             .iter()
             .enumerate()
-            .map(|(index, (waveform, gain))| {
+            .map(|(index, waveform)| {
                 app.waveform_canvas(project, index, &app.waveforms[index])
                     .draw(waveform, renderer, &theme, bounds, cursor)
                     .into_iter()
-                    .chain(
-                        app.gain_canvas(project, index)
-                            .draw(gain, renderer, &theme, bounds, cursor),
-                    )
                     .filter_map(|geometry| match geometry {
                         Geometry::<iced::Renderer>::Secondary(
                             iced_tiny_skia::geometry::Geometry::Cache(cache),
@@ -1999,17 +1750,16 @@ mod tests {
             .iter()
             .zip(after)
             .map(|(before, after)| {
-                assert_eq!((before.len(), after.len()), (5, 5));
-                (0..5)
+                assert_eq!((before.len(), after.len()), (3, 3));
+                (0..3)
                     .filter(|&layer| !std::sync::Arc::ptr_eq(&before[layer], &after[layer]))
                     .collect()
             })
             .collect()
     }
 
-    /// An analyzed two-track session with one attenuated region on the second track.
+    /// An analyzed two-track session with a selection.
     fn analyzed_app() -> (std::path::PathBuf, super::CleanSlateApp) {
-        use super::Message;
         let (root, mut project, audio) = export_fixture::session();
         let analysis = crate::EditorAnalysisWorker::default()
             .analyze_acoustic_evidence(
@@ -2033,19 +1783,23 @@ mod tests {
                 builder.finish(48_000)
             })
             .collect();
+        let preview = crate::AnalysisPreview {
+            stems: project.source_paths(),
+            envelopes: effective.envelopes.clone(),
+            parameters: project.parameters(),
+        };
         let mut app = super::CleanSlateApp {
             preview_parameters: project.parameters(),
             analysis: crate::analysis_session::AnalysisSession::with_result(analysis, effective),
             project: Some(project),
             waveforms,
-            gain_tool: true,
             timeline: super::TimelineViewport::new(4 * crate::TICKS_PER_SECOND),
             ..Default::default()
         };
         app.timeline
             .set_selection(Some((crate::TICKS_PER_SECOND, 2 * crate::TICKS_PER_SECOND)));
-        let _ = app.update(Message::GainAction(1, false));
-        assert!(app.analysis.preview.is_some());
+        app.analysis.preview = Some(preview);
+        app.refresh_readiness();
         (root, app)
     }
 
@@ -2104,40 +1858,7 @@ mod tests {
             direction: 1.0,
         }));
         let zoomed = cached_layers(&app, &states, &renderer);
-        assert_eq!(rebuilt(&selected, &zoomed), vec![vec![0, 1, 2, 3, 4]; 2]);
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn dragging_a_gain_point_redraws_only_the_edited_tracks_effective_curve() {
-        use super::Message;
-        let (root, mut app) = analyzed_app();
-        let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
-            iced::Font::DEFAULT,
-            iced::Pixels(16.0),
-        ));
-        let states = [Default::default(), Default::default()];
-        let edit = app.project.as_ref().unwrap().manual_gain_edits()[0].clone();
-        let _ = app.update(Message::GainEvent(
-            1,
-            crate::GainEditorEvent::Begin(edit.id, 1),
-        ));
-        let mut before = cached_layers(&app, &states, &renderer);
-        for step in 1..4 {
-            let _ = app.update(Message::GainEvent(
-                1,
-                crate::GainEditorEvent::Move(edit.points[1].time, 0.1 * step as f32),
-            ));
-            let after = cached_layers(&app, &states, &renderer);
-            // The waveform shows processed sound, so it follows the edited track's curve too.
-            assert_eq!(rebuilt(&before, &after), vec![vec![], vec![0, 1, 4]]);
-            before = after;
-        }
-        let _ = app.update(Message::GainEvent(1, crate::GainEditorEvent::End));
-        let committed = cached_layers(&app, &states, &renderer);
-        assert_eq!(rebuilt(&before, &committed)[0], Vec::<usize>::new());
-        assert!(!rebuilt(&before, &committed)[1].contains(&3));
+        assert_eq!(rebuilt(&selected, &zoomed), vec![vec![0, 1, 2]; 2]);
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2284,7 +2005,6 @@ mod tests {
         };
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: vec![],
-            protections: vec![],
             envelopes: vec![crate::GainEnvelope::constant_at_rate(4096, 48_000, 0.25).unwrap()]
                 .into(),
             parameters: Default::default(),
@@ -2331,7 +2051,6 @@ mod tests {
 
     #[test]
     fn follow_canvases_rebuild_truthfully_across_themes_and_logical_scales() {
-        use iced::widget::canvas::{Geometry, Program};
         use std::sync::Arc;
         let root =
             std::env::temp_dir().join(format!("cleanslate-follow-colors-{}", std::process::id()));
@@ -2351,31 +2070,15 @@ mod tests {
         };
         app.analysis.preview = Some(crate::AnalysisPreview {
             stems: app.project.as_ref().unwrap().source_paths(),
-            envelopes: vec![envelope.clone()].into(),
-            protections: vec![],
+            envelopes: vec![envelope].into(),
             parameters: app.project.as_ref().unwrap().parameters(),
         });
-        let project = app.project.as_ref().unwrap();
-        let constraints = project.gain_constraints();
-        let gain = crate::gain_editor::GainCanvas {
-            project,
-            constraints: &constraints,
-            track: project.sources[0].track_id,
-            viewport: &app.timeline,
-            automatic: None,
-            effective: Some(&envelope),
-            editing: true,
-            selected_point: None,
-            on_event: Box::new(|_| ()),
-        };
         let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
         ));
         let waveform_state = crate::timeline_canvas::TimelineCanvasState::default();
-        let gain_state = crate::gain_editor::GainCanvasState::default();
         let mut previous_waveform = None;
-        let mut previous_gain = None;
         for (appearance, scale) in [
             (crate::appearance::Appearance::Dark, 1.0),
             (crate::appearance::Appearance::Light, 1.0),
@@ -2396,47 +2099,7 @@ mod tests {
                 assert!(!Arc::ptr_eq(&previous, &waveform));
                 assert_ne!(format!("{previous:?}"), format!("{waveform:?}"));
             }
-            let bounds = iced::Rectangle::with_size(iced::Size::new(640.0 * scale, 64.0 * scale));
-            let draw = |state| {
-                gain.draw(
-                    state,
-                    &renderer,
-                    &theme,
-                    bounds,
-                    iced::mouse::Cursor::Unavailable,
-                )
-            };
-            let retained = draw(&gain_state);
-            let fresh_state = Default::default();
-            let fresh = draw(&fresh_state);
-            assert_eq!(format!("{retained:?}"), format!("{fresh:?}"));
-            let Geometry::<iced::Renderer>::Secondary(iced_tiny_skia::geometry::Geometry::Cache(
-                cached,
-            )) = &retained[0]
-            else {
-                panic!("expected cached gain canvas");
-            };
-            assert_eq!(cached.clip_bounds.size(), bounds.size());
-            let repeated = draw(&gain_state);
-            let Geometry::<iced::Renderer>::Secondary(iced_tiny_skia::geometry::Geometry::Cache(
-                repeated,
-            )) = &repeated[0]
-            else {
-                panic!("expected repeated gain canvas");
-            };
-            assert!(Arc::ptr_eq(&cached.primitives, &repeated.primitives));
-            if let Some(previous) = previous_gain.replace(cached.primitives.clone()) {
-                assert!(!Arc::ptr_eq(&previous, &cached.primitives));
-                assert_ne!(format!("{previous:?}"), format!("{:?}", cached.primitives));
-            }
-            let curve = crate::visible_gain_curve(&app.timeline, bounds.width, &envelope);
-            assert_eq!((curve[0].time, curve[0].gain), (0, 0.25));
-            assert_eq!(
-                (curve.last().unwrap().time, curve.last().unwrap().gain),
-                (envelope.duration(), 1.0)
-            );
         }
-        drop(gain);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2629,27 +2292,6 @@ mod tests {
         assert!(!app.audition.is_preparing());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn gain_hints_follow_effective_bindings_and_unbinding() {
-        use super::{CleanSlateApp, Message};
-        use crate::shortcuts::Command;
-        use iced::keyboard::{Key, Modifiers};
-        let mut app = CleanSlateApp::default();
-        let _ = app.update(Message::Settings);
-        let _ = app.update(Message::CaptureShortcut(Command::Earlier));
-        let _ = app.update(Message::KeyPressed(
-            Key::Character("j".into()),
-            Modifiers::empty(),
-        ));
-        let _ = app.update(Message::ApplyShortcut);
-        app.collect_saves(true);
-        let _ = app.update(Message::UnbindShortcut(Command::DeleteGain));
-        assert_eq!(
-            app.gain_key_hint(),
-            "Drag pink points to adjust gain and fades.\nEarlier: J; later: Right; up: Up; down: Down; remove: Unbound."
-        );
     }
 
     #[test]
@@ -2847,15 +2489,6 @@ mod tests {
             Modifiers::empty(),
         ));
         assert_eq!(app.project.as_ref().unwrap().reference_labels().len(), 1);
-        let _ = app.update(Message::GainTool(true));
-        let _ = app.update(Message::GainAction(0, false));
-        assert_eq!(app.project.as_ref().unwrap().manual_gain_edits().len(), 1);
-        remap(&mut app, Command::UndoGain, "u");
-        let _ = app.update(Message::KeyPressed(
-            Key::Character("u".into()),
-            Modifiers::empty(),
-        ));
-        assert!(app.project.as_ref().unwrap().manual_gain_edits().is_empty());
         remap(&mut app, Command::FitRecording, "g");
         app.timeline.zoom_at(0.0, 1000.0, 1.0);
         let visible = app.timeline.visible_samples();
@@ -2947,7 +2580,6 @@ mod tests {
             Message::TrackTimeline(0, zoom),
             Message::Timeline(TimelineEvent::FitRange(t, 2 * t)),
             Message::TrackTimeline(0, TimelineEvent::FitRange(t, 2 * t)),
-            Message::GainEvent(0, crate::GainEditorEvent::FitRange(t, 2 * t)),
             Message::KeyPressed(Key::Character("f".into()), Modifiers::empty()),
             Message::KeyPressed(Key::Character("f".into()), Modifiers::SHIFT),
         ];
@@ -2962,7 +2594,6 @@ mod tests {
                     let mut app = CleanSlateApp {
                         project: Some(crate::Project::open(&path).unwrap()),
                         timeline: TimelineViewport::new(4 * t),
-                        gain_tool: index == 4,
                         unlock_playhead_when_zooming: unlock,
                         playback_scroll: if locked { PlaybackScroll::Off } else { mode },
                         ..Default::default()
@@ -3493,7 +3124,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_original_playback_and_transient_gain_feedback_do_not_require_analysis() {
+    fn fresh_original_playback_does_not_require_analysis() {
         let root =
             std::env::temp_dir().join(format!("cleanslate-fresh-editor-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -3511,78 +3142,6 @@ mod tests {
         assert!(app.analysis.running().is_none());
         assert!(app.analysis.preview.is_none());
         let _ = app.update(super::Message::Stop);
-        let _ = app.update(super::Message::Timeline(
-            crate::timeline::TimelineEvent::Select(
-                crate::TICKS_PER_SECOND / 4,
-                crate::TICKS_PER_SECOND * 3 / 4,
-            ),
-        ));
-        let _ = app.update(super::Message::GainAction(0, false));
-        let before = app.project.as_ref().unwrap().gain_constraints();
-        let id = before.manual_edits[0].id;
-        let saved = std::fs::read(app.project.as_ref().unwrap().path()).unwrap();
-        let _ = app.update(super::Message::GainEvent(
-            0,
-            crate::GainEditorEvent::Begin(id, 0),
-        ));
-        assert!(
-            app.gain_drag.is_none(),
-            "The hidden strip cannot receive gain input"
-        );
-        let _ = app.update(super::Message::GainTool(true));
-        let _ = app.update(super::Message::GainTool(false));
-        let _ = app.update(super::Message::GainTool(true));
-        assert_eq!(app.project.as_ref().unwrap().gain_constraints(), before);
-        assert_eq!(
-            std::fs::read(app.project.as_ref().unwrap().path()).unwrap(),
-            saved
-        );
-        let _ = app.update(super::Message::GainEvent(
-            0,
-            crate::GainEditorEvent::Begin(id, 0),
-        ));
-        let _ = app.update(super::Message::GainEvent(
-            0,
-            crate::GainEditorEvent::Move(crate::TICKS_PER_SECOND / 8, 0.7),
-        ));
-        assert_eq!(
-            app.gain_drag
-                .as_ref()
-                .unwrap()
-                .draft()
-                .constraints
-                .manual_edits[0]
-                .points[0]
-                .gain,
-            0.7
-        );
-        assert_eq!(app.project.as_ref().unwrap().gain_constraints(), before);
-        let _ = app.update(super::Message::GainEvent(0, crate::GainEditorEvent::Cancel));
-        assert!(app.gain_drag.is_none());
-        assert_eq!(app.gain_constraints, before);
-        let arrow = iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp);
-        assert!(
-            super::keyboard_message(
-                arrow.clone(),
-                iced::keyboard::Modifiers::empty(),
-                iced::event::Status::Captured
-            )
-            .is_none(),
-            "Text input owns captured editing keys"
-        );
-        let key = super::keyboard_message(
-            arrow,
-            iced::keyboard::Modifiers::empty(),
-            iced::event::Status::Ignored,
-        )
-        .unwrap();
-        let _ = app.update(key);
-        assert!(
-            app.project.as_ref().unwrap().manual_gain_edits()[0].points[0].gain
-                > before.manual_edits[0].points[0].gain
-        );
-        let _ = app.update(super::Message::UndoGain);
-        assert_eq!(app.project.as_ref().unwrap().gain_constraints(), before);
         assert_eq!(app.analysis.inference_passes(), 0);
         app.audition.stop();
         std::fs::remove_dir_all(root).unwrap();
@@ -3677,7 +3236,6 @@ mod tests {
             crate::timebase::detector_time(100),
             crate::timebase::detector_time(30_000),
         );
-        assert!(app.project.as_ref().unwrap().protections().is_empty());
         let source = app.project.as_ref().unwrap().source_paths()[0].clone();
         write_wav(&source, &vec![0.0; 96_000]);
         app.reference_speakers.clear();
@@ -3694,7 +3252,7 @@ mod tests {
     }
 
     #[test]
-    fn calibration_drag_saves_outward_examples_without_protection_and_refreshes_preview() {
+    fn calibration_drag_saves_outward_examples_and_refreshes_preview() {
         let directory =
             std::env::temp_dir().join(format!("calibration-editor-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -3733,7 +3291,6 @@ mod tests {
                 crate::timebase::detector_time(24_001)
             )
         );
-        assert!(app.project.as_ref().unwrap().protections().is_empty());
         assert!(app.analysis.stale);
         assert!(!app.analysis.is_busy());
         app.reference_speakers = vec![app.project.as_ref().unwrap().sources[0].speaker_id];
@@ -3771,7 +3328,6 @@ mod tests {
         let preview = crate::AnalysisPreview {
             stems: vec![path.clone()],
             envelopes: vec![crate::GainEnvelope::constant(1537, 1.0)].into(),
-            protections: vec![],
             parameters: Default::default(),
         };
         app.analysis.preview = Some(preview.clone());
@@ -4541,7 +4097,7 @@ mod tests {
     }
 
     #[test]
-    fn gap_control_persists_without_starting_inference_or_changing_manual_edits() {
+    fn gap_control_persists_without_starting_inference() {
         let directory =
             std::env::temp_dir().join(format!("cleanslate-gap-ui-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -4553,18 +4109,11 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
-        app.timeline.set_selection(Some((10, 40)));
-        let _ = app.update(super::Message::GainAction(0, false));
-        let constraints = app.project.as_ref().unwrap().gain_constraints();
         for value in [10.0, 5000.0, 768.0] {
             let _ = app.update(super::Message::MinimumGap(value));
             assert_eq!(
                 app.project.as_ref().unwrap().parameters().minimum_gap_ms,
                 value
-            );
-            assert_eq!(
-                app.project.as_ref().unwrap().gain_constraints(),
-                constraints
             );
             assert!(app.analysis.running().is_none());
         }
@@ -4942,42 +4491,6 @@ mod tests {
             std::fs::read(directory.join("CleanSlate export")).unwrap(),
             b"existing"
         );
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn shift_selected_range_protects_all_tracks_at_exact_bounds() {
-        let directory =
-            std::env::temp_dir().join(format!("cleanslate-editor-test-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let source = directory.join("voice.wav");
-        write_wav(&source, &[0.0; 100]);
-        let mut app = super::CleanSlateApp {
-            project: Some(
-                synchronized_project(directory.join("episode.cleanslate"), vec![source.clone()])
-                    .unwrap(),
-            ),
-            ..Default::default()
-        };
-        let _ = app.update(super::Message::Timeline(
-            crate::timeline::TimelineEvent::Select(40, 10),
-        ));
-        assert!(app.can_protect_selection());
-        let _ = app.update(super::Message::ProtectSelection);
-        assert_eq!(
-            app.project.as_ref().unwrap().protections(),
-            &[crate::Protection {
-                track: None,
-                start: 10,
-                end: 40
-            }]
-        );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.analysis.is_busy() {
-            app.poll_analysis();
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -5734,7 +5247,6 @@ pub struct CleanSlateApp {
     reference_menu: Option<(usize, iced::Point)>,
     selected_example: Option<u64>,
     example_draft: Option<TimeRange>,
-    gain_menu: Option<(usize, u64, iced::Point)>,
     setup_details: bool,
     analysis_details_open: bool,
     waveforms: Vec<WaveformCache>,
@@ -5751,11 +5263,6 @@ pub struct CleanSlateApp {
     /// Work installed during this update can change `readiness`.
     readiness_due: bool,
     analysis: AnalysisSession,
-    gain_tool: bool,
-    gain_drag: Option<crate::GainPointDrag>,
-    gain_constraints: crate::GainConstraints,
-    selected_gain_point: Option<(usize, u64, usize)>,
-    replace_gain_constraints: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5862,7 +5369,6 @@ impl Default for CleanSlateApp {
             reference_menu: None,
             selected_example: None,
             example_draft: None,
-            gain_menu: None,
             setup_details: false,
             analysis_details_open: false,
             waveforms: vec![],
@@ -5877,14 +5383,6 @@ impl Default for CleanSlateApp {
             readiness: Readiness::default(),
             readiness_due: false,
             analysis: AnalysisSession::default(),
-            gain_tool: false,
-            gain_drag: None,
-            gain_constraints: crate::GainConstraints {
-                manual_edits: vec![],
-                protections: vec![],
-            },
-            selected_gain_point: None,
-            replace_gain_constraints: false,
         }
     }
 }
@@ -5959,8 +5457,6 @@ enum Message {
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
     OpenReferenceMenu(usize, iced::Point),
     OpenTimelineMenu(usize, u64, iced::Point),
-    OpenGainMenu(usize, u64, iced::Point),
-    DeleteRegion(usize, u64),
     DismissReferenceMenu,
     ContextReference(Vec<SpeakerId>, bool),
     SuppliedAlignment(bool),
@@ -6016,19 +5512,10 @@ enum Message {
     RedoReferences,
     AnalyzeReferences,
     CancelAnalysis,
-    GainTool(bool),
-    GainEvent(usize, crate::GainEditorEvent),
-    GainAction(usize, bool),
-    ReplaceGainConstraints(bool),
-    UndoGain,
-    RedoGain,
-    DeleteGain,
-    InsertGainPoint,
     RebindSource(usize),
     SaveProject,
     PresetSelected(String),
     PresetName(String),
-    ProtectSelection,
     Export,
     ExportLayout(crate::ExportLayout),
     ExportEncoding(crate::ExportEncoding),
@@ -6073,16 +5560,12 @@ legacy_buttons! {
     ContextReference(a: Vec<SpeakerId>, b: bool) => "ContextReference: Explicit item arguments; current source, range and selection validation retained.",
     CopyProjectPath => "CopyProjectPath: Legacy command pending migration; existing availability and keyboard binding retained.",
     CopyVersion => "CopyVersion: Transient dialog, capture or menu navigation.",
-    DeleteGain => "DeleteGain: Legacy command pending migration; existing availability and keyboard binding retained.",
-    DeleteRegion(a: usize, b: u64) => "DeleteRegion: Explicit item arguments; current source, range and selection validation retained.",
     DismissReferenceMenu => "DismissReferenceMenu: Transient dialog, capture or menu navigation.",
     EditSound(a: SoundParameter) => "EditSound: Text/value editor or disclosure with local input ownership.",
     EditTrackName(a: usize) => "EditTrackName: Text/value editor or disclosure with local input ownership.",
     Export => "Export: Legacy command pending migration; existing availability and keyboard binding retained.",
     ExportDestination => "ExportDestination: Transient dialog, capture or menu navigation.",
-    GainAction(a: usize, b: bool) => "GainAction: Explicit item arguments; current source, range and selection validation retained.",
     ImportStems => "ImportStems: Legacy command pending migration; existing availability and keyboard binding retained.",
-    InsertGainPoint => "InsertGainPoint: Explicit item arguments; current source, range and selection validation retained.",
     KeyboardShortcuts => "KeyboardShortcuts: Transient dialog, capture or menu navigation.",
     Menu => "Menu: Transient dialog, capture or menu navigation.",
     Mute => "Mute: Text/value editor or disclosure with local input ownership.",
@@ -6093,9 +5576,7 @@ legacy_buttons! {
     PlayExample(a: u64) => "PlayExample: Explicit item arguments; current source, range and selection validation retained.",
     Previous => "Previous: Legacy command pending migration; existing availability and keyboard binding retained.",
     Processed => "Processed: Legacy command pending migration; existing availability and keyboard binding retained.",
-    ProtectSelection => "ProtectSelection: Explicit item arguments; current source, range and selection validation retained.",
     RebindSource(a: usize) => "RebindSource: Explicit item arguments; current source, range and selection validation retained.",
-    RedoGain => "RedoGain: Legacy command pending migration; existing availability and keyboard binding retained.",
     RedoReferences => "RedoReferences: Legacy command pending migration; existing availability and keyboard binding retained.",
     Relink(a: usize) => "Relink: Explicit item arguments; current source, range and selection validation retained.",
     RemoveImport(a: u64) => "RemoveImport: Explicit item arguments; current source, range and selection validation retained.",
@@ -6113,7 +5594,6 @@ legacy_buttons! {
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
     SubmitExport => "SubmitExport: Transient dialog, capture or menu navigation.",
     UnbindShortcut(a: Command) => "UnbindShortcut: Transient dialog, capture or menu navigation.",
-    UndoGain => "UndoGain: Legacy command pending migration; existing availability and keyboard binding retained.",
     UndoReferences => "UndoReferences: Legacy command pending migration; existing availability and keyboard binding retained.",
     Validate => "Validate: Legacy command pending migration; existing availability and keyboard binding retained.",
     WaveformDisplay(a: timeline_canvas::WaveformDisplay) => "WaveformDisplay: Text/value editor or disclosure with local input ownership.",
@@ -6494,7 +5974,6 @@ impl CleanSlateApp {
         self.close_reference_menu();
         self.selected_example = None;
         self.example_draft = None;
-        self.gain_menu = None;
         self.reference_menu = None;
         self.selection_track = None;
         self.calibrating = false;
@@ -6503,14 +5982,6 @@ impl CleanSlateApp {
         self.reference_speakers.clear();
         self.analysis.reset(self.project.as_ref());
         self.audition.reset();
-        self.gain_drag = None;
-        self.gain_constraints = self.project.as_ref().map_or(
-            crate::GainConstraints {
-                manual_edits: vec![],
-                protections: vec![],
-            },
-            Project::gain_constraints,
-        );
         if let Some(cache) = waveforms.first() {
             self.timeline.set_total_samples(cache.duration());
         }
@@ -6573,7 +6044,6 @@ impl CleanSlateApp {
         let Some(project) = &self.project else { return };
         self.waveforms.extend(waveforms);
         self.analysis.sources_added();
-        self.gain_constraints = project.gain_constraints();
         if self
             .audition
             .sources_added(project, self.analysis.source_generation())
@@ -6724,11 +6194,10 @@ impl CleanSlateApp {
     /// Checks the source files; `view` uses `export_available` instead.
     fn can_prepare_export(&self) -> bool {
         self.export_unblocked()
-            && self.project.as_ref().is_some_and(|project| {
-                self.analysis
-                    .current_snapshot(project, self.gain_drag.is_some())
-                    .is_ok()
-            })
+            && self
+                .project
+                .as_ref()
+                .is_some_and(|project| self.analysis.current_snapshot(project, false).is_ok())
     }
 
     fn export_available(&self) -> bool {
@@ -6738,7 +6207,6 @@ impl CleanSlateApp {
     fn export_unblocked(&self) -> bool {
         self.imports.loading().is_none()
             && !self.export.is_busy()
-            && self.gain_drag.is_none()
             && self
                 .project
                 .as_ref()
@@ -6747,11 +6215,10 @@ impl CleanSlateApp {
 
     /// Read everything `view` shows that needs source files or digests.
     fn refresh_readiness(&mut self) {
-        if self.gain_drag.is_some()
-            || self
-                .project
-                .as_ref()
-                .is_some_and(|project| project.parameters() != self.preview_parameters)
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|project| project.parameters() != self.preview_parameters)
         {
             // Mid-drag; the message that ends the drag refreshes.
             return;
@@ -6813,7 +6280,7 @@ impl CleanSlateApp {
             None => Err("Final export requires current supervised analysis.".into()),
             Some(project) => self
                 .analysis
-                .current_snapshot(project, self.gain_drag.is_some())
+                .current_snapshot(project, false)
                 .and_then(|current| self.export.prepare_render(project, current, then)),
         };
         if delivering {
@@ -6856,7 +6323,6 @@ impl CleanSlateApp {
     }
     fn export_ready(&self) -> bool {
         self.imports.loading().is_none()
-            && self.gain_drag.is_none()
             && self.project.as_ref().is_some_and(|project| {
                 self.analysis.is_current(project)
                     && project.parameters() == self.preview_parameters
@@ -7016,9 +6482,6 @@ impl CleanSlateApp {
         if update == AnalysisUpdate::Installed {
             self.messages.clear();
         }
-        if let Some(project) = &self.project {
-            self.gain_constraints = project.gain_constraints();
-        }
         self.envelopes_changed();
     }
 
@@ -7028,13 +6491,6 @@ impl CleanSlateApp {
         }
     }
 
-    fn rebuild_effective(&mut self) {
-        let Some(project) = &self.project else { return };
-        self.gain_constraints = project.gain_constraints();
-        if self.analysis.rebuild(project) {
-            self.envelopes_changed();
-        }
-    }
     fn play(&mut self, selection_only: bool) {
         let Some(project) = &self.project else { return };
         if let Err(error) = self.audition.start(
@@ -7081,125 +6537,15 @@ impl CleanSlateApp {
         }
     }
 
-    fn gain_event(&mut self, track: usize, event: crate::GainEditorEvent) {
-        if let crate::GainEditorEvent::FitRange(start, end) = event {
-            let _ = self.apply(Message::Timeline(TimelineEvent::FitRange(start, end)));
-            return;
-        }
-        self.export.invalidate();
-        match event {
-            crate::GainEditorEvent::FitRange(_, _) => unreachable!(),
-            crate::GainEditorEvent::Begin(id, point) => {
-                if let Some(project) = &self.project
-                    && let Some(source) = project.sources.get(track)
-                {
-                    match crate::GainPointDrag::begin(project, source.track_id, id, point) {
-                        Ok(drag) => {
-                            self.gain_drag = Some(drag);
-                            self.selected_example = None;
-                            self.example_draft = None;
-                            self.selected_gain_point = Some((track, id, point));
-                        }
-                        Err(error) => self.analysis.error = Some(error.to_string()),
-                    }
-                }
-            }
-            crate::GainEditorEvent::Move(time, gain) => {
-                let Some(drag) = &mut self.gain_drag else {
-                    return;
-                };
-                if let Err(error) = drag.move_to(time, gain) {
-                    self.analysis.error = Some(error.to_string());
-                    return;
-                }
-                if let Some(project) = &self.project
-                    && self.analysis.preview_gain_drag(project, drag)
-                {
-                    self.envelopes_changed();
-                }
-            }
-            crate::GainEditorEvent::End => {
-                if let (Some(drag), Some(project)) = (self.gain_drag.take(), self.project.as_mut())
-                    && let Err(error) = project.commit_gain_edit(drag.finish())
-                {
-                    self.analysis.error = Some(error.to_string());
-                }
-                self.rebuild_effective();
-            }
-            crate::GainEditorEvent::Cancel => {
-                self.gain_drag = None;
-                self.rebuild_effective();
-            }
-        }
-    }
-
-    fn gain_action(&mut self, track: usize, preserve: bool) {
-        let (Some(project), Some((start, end))) = (&mut self.project, self.timeline.selection())
-        else {
-            return;
-        };
-        let Some(source) = project.sources.get(track) else {
-            return;
-        };
-        let track_id = source.track_id;
-        let Ok(range) = TimeRange::new(start.min(end), start.max(end)) else {
-            return;
-        };
-        let action = if preserve {
-            crate::GainRegionAction::Preserve
-        } else {
-            crate::GainRegionAction::Attenuate(
-                10_f32.powf(self.preview_parameters.attenuation_db / 20.0),
-            )
-        };
-        let result = project
-            .region_gain_edit(track_id, range, action)
-            .and_then(|mut draft| {
-                if self.replace_gain_constraints {
-                    let new_edit = draft.constraints.manual_edits.last().map(|edit| edit.id);
-                    draft.constraints.manual_edits.retain(|edit| {
-                        (!preserve && Some(edit.id) == new_edit)
-                            || edit.source.track != track_id
-                            || edit.points.last().is_none_or(|p| p.time <= range.start)
-                            || edit.points.first().is_none_or(|p| p.time >= range.end)
-                    });
-                    let last = draft.constraints.protections.len().saturating_sub(1);
-                    draft.constraints.protections = draft
-                        .constraints
-                        .protections
-                        .into_iter()
-                        .enumerate()
-                        .filter_map(|(index, protection)| {
-                            (preserve && index == last
-                                || !protection.sources.iter().any(|s| s.track == track_id)
-                                || protection.range.end <= range.start
-                                || protection.range.start >= range.end)
-                                .then_some(protection)
-                        })
-                        .collect();
-                }
-                project.commit_gain_edit(draft)
-            });
-        if let Err(error) = result {
-            self.analysis.error = Some(format!(
-                "Edit not saved: {error}. Select explicit replacement to replace overlapping edits."
-            ));
-        } else {
-            self.analysis.error = None;
-        }
-        self.rebuild_effective();
-    }
-
     fn handle_edit_key(
         &mut self,
         key: &keyboard::Key,
         modifiers: keyboard::Modifiers,
     ) -> Option<Task<Message>> {
         use keyboard::{Key, key::Named};
-        if self.sound_menu.is_some() || self.gain_menu.is_some() {
+        if self.sound_menu.is_some() {
             if *key == Key::Named(Named::Escape) {
                 self.sound_menu = None;
-                self.gain_menu = None;
             }
             return Some(Task::none());
         }
@@ -7209,11 +6555,6 @@ impl CleanSlateApp {
                 self.close_reference_menu();
                 return Some(Task::none());
             }
-            if self.gain_tool && self.gain_drag.is_some() {
-                self.gain_drag = None;
-                self.rebuild_effective();
-                return Some(Task::none());
-            }
             return None;
         }
         if popup && *key == Key::Named(Named::Enter) && modifiers.is_empty() {
@@ -7221,8 +6562,6 @@ impl CleanSlateApp {
         }
         let context = if popup {
             Context::Popup
-        } else if self.gain_tool {
-            Context::Gain
         } else {
             Context::Labels
         };
@@ -7321,9 +6660,6 @@ impl CleanSlateApp {
             }
             UndoLabels => Some(Message::UndoReferences),
             RedoLabels => Some(Message::RedoReferences),
-            UndoGain => Some(Message::UndoGain),
-            RedoGain => Some(Message::RedoGain),
-            DeleteGain => Some(Message::DeleteGain),
             FitRecording | FitSelection => {
                 if self.project.is_some() {
                     if command == FitRecording {
@@ -7335,34 +6671,6 @@ impl CleanSlateApp {
                         self.timeline.fit_range(start, end);
                         self.user_zoomed();
                     }
-                }
-                None
-            }
-            Earlier | Later | Louder | Quieter => {
-                let (time_delta, gain_delta) = match command {
-                    Earlier => (-1_i64, 0.0),
-                    Later => (1, 0.0),
-                    Louder => (0, 0.01),
-                    _ => (0, -0.01),
-                };
-                if let (Some((track, id, point)), Some(project)) =
-                    (self.selected_gain_point, &self.project)
-                    && let Some(old) = project
-                        .manual_gain_edits()
-                        .iter()
-                        .find(|edit| edit.id == id)
-                        .and_then(|edit| edit.points.get(point))
-                        .copied()
-                {
-                    let time = old
-                        .time
-                        .saturating_add_signed(time_delta * (TICKS_PER_SECOND / 100) as i64);
-                    self.gain_event(track, crate::GainEditorEvent::Begin(id, point));
-                    self.gain_event(
-                        track,
-                        crate::GainEditorEvent::Move(time, (old.gain + gain_delta).clamp(0.0, 1.0)),
-                    );
-                    self.gain_event(track, crate::GainEditorEvent::End);
                 }
                 None
             }
@@ -7439,10 +6747,6 @@ impl CleanSlateApp {
         self.audition.seek(start);
     }
 
-    fn can_protect_selection(&self) -> bool {
-        self.project.is_some() && self.timeline.selection().is_some()
-    }
-
     fn mark_reference_edit(&mut self) {
         self.analysis.mark_stale();
         self.calibration_error = None;
@@ -7450,7 +6754,6 @@ impl CleanSlateApp {
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
         self.example_draft = None;
-        self.selected_gain_point = None;
         let Some(project) = &self.project else {
             return;
         };
@@ -7573,7 +6876,6 @@ impl CleanSlateApp {
             && !self.import_dialog
             && self.export.dialog.is_none()
             && self.reference_menu.is_none()
-            && self.gain_menu.is_none()
     }
 
     fn sound_input_owns_keyboard(&self) -> bool {
@@ -7581,11 +6883,7 @@ impl CleanSlateApp {
     }
 
     fn editing_track(&self) -> Option<usize> {
-        if self.gain_tool
-            && let Some((track, _, _)) = self.selected_gain_point
-        {
-            Some(track)
-        } else if self.selected_example.is_some() {
+        if self.selected_example.is_some() {
             None
         } else {
             self.selection_track
@@ -7660,17 +6958,6 @@ impl CleanSlateApp {
         }
     }
 
-    fn gain_key_hint(&self) -> String {
-        format!(
-            "Drag pink points to adjust gain and fades.\nEarlier: {}; later: {}; up: {}; down: {}; remove: {}.",
-            self.shortcuts.hint(Command::Earlier),
-            self.shortcuts.hint(Command::Later),
-            self.shortcuts.hint(Command::Louder),
-            self.shortcuts.hint(Command::Quieter),
-            self.shortcuts.hint(Command::DeleteGain)
-        )
-    }
-
     fn action_hint(&self, command: Command) -> String {
         let binding = self.shortcuts.hint(command);
         if binding == "Unbound" {
@@ -7690,7 +6977,6 @@ impl CleanSlateApp {
                     && !self.app_support_open()
                     && !self.import_dialog
                     && self.export.dialog.is_none()
-                    && self.gain_menu.is_none()
                     && self.imports.loading().is_none()
                     && !self.export.is_rendering()
                     && self.sound_draft.is_none()
@@ -7836,7 +7122,6 @@ impl CleanSlateApp {
             || self.sound_draft.is_some()
             || self.track_name_draft.is_some()
             || self.example_draft.is_some()
-            || self.gain_drag.is_some()
             || self.calibrating
             || self.selecting_range
             || self.import_dialog
@@ -8030,8 +7315,7 @@ impl CleanSlateApp {
             | Message::DragSound(..)
             | Message::Timeline(_)
             | Message::TrackTimeline(..)
-            | Message::Example(ExampleEvent::Resize(_, _, false))
-            | Message::GainEvent(_, crate::GainEditorEvent::Move(..)) => false,
+            | Message::Example(ExampleEvent::Resize(_, _, false)) => false,
             _ => true,
         }
     }
@@ -8577,7 +7861,6 @@ impl CleanSlateApp {
             &message
             && !self.app_support_open()
             && self.reference_menu.is_none()
-            && self.gain_menu.is_none()
             && !self.sound_input_owns_keyboard()
             && (self.track_name_draft.is_none()
                 || self.import_dialog
@@ -8610,13 +7893,12 @@ impl CleanSlateApp {
             self.update_playback_position();
             return Task::none();
         }
-        if (self.reference_menu.is_some() || self.gain_menu.is_some())
+        if self.reference_menu.is_some()
             && matches!(
                 message,
                 Message::TrackTimeline(_, _)
                     | Message::CompleteTrackSelection(_, _, _, _)
                     | Message::Timeline(_)
-                    | Message::GainEvent(_, _)
                     | Message::Example(_)
             )
         {
@@ -8649,12 +7931,6 @@ impl CleanSlateApp {
                 | Message::OpenTime(_)
                 | Message::CloseTime(_)
                 | Message::MinimumGap(_)
-                | Message::GainEvent(_, _)
-                | Message::GainAction(_, _)
-                | Message::UndoGain
-                | Message::RedoGain
-                | Message::DeleteGain
-                | Message::InsertGainPoint
                 | Message::SaveReference(_)
                 | Message::Example(ExampleEvent::Resize(_, _, true))
                 | Message::RemoveReference(_)
@@ -8662,7 +7938,6 @@ impl CleanSlateApp {
                 | Message::RedoReferences
                 | Message::SuppliedAlignment(_)
                 | Message::RebindSource(_)
-                | Message::ProtectSelection
                 | Message::ImportStems
                 | Message::OpenProject
                 | Message::FileDropped(_)
@@ -8822,7 +8097,6 @@ impl CleanSlateApp {
                 self.close_reference_menu();
                 self.selected_example = None;
                 self.example_draft = None;
-                self.gain_menu = None;
                 self.reference_menu = None;
                 if let TimelineEvent::Select(start, end) = event
                     && start == end
@@ -8832,7 +8106,6 @@ impl CleanSlateApp {
                 let selecting = matches!(event, TimelineEvent::Select(_, _));
                 let task = self.apply(Message::Timeline(event));
                 if selecting {
-                    self.selected_gain_point = None;
                     self.selection_track = Some(track);
                 }
                 return task;
@@ -8841,7 +8114,6 @@ impl CleanSlateApp {
                 self.close_reference_menu();
                 self.selected_example = None;
                 self.example_draft = None;
-                self.gain_menu = None;
                 self.reference_menu = None;
                 if self.selection_track == Some(track)
                     && let Some(speaker) = self
@@ -8871,50 +8143,14 @@ impl CleanSlateApp {
                 }) {
                     self.select_example(id);
                     self.selection_track = Some(track);
-                    self.gain_menu = None;
                     self.reference_menu = Some((track, point));
                     self.begin_reference_audition();
                     return Task::none();
                 }
-                return self.apply(Message::OpenGainMenu(track, time, point));
-            }
-            Message::OpenGainMenu(track, time, point) => {
-                self.close_reference_menu();
-                self.gain_menu = self.project.as_ref().and_then(|project| {
-                    let track_id = project.sources.get(track)?.track_id;
-                    region_marked(&project.gain_constraints(), track_id, time)
-                        .then_some((track, time, point))
-                });
-                if self.gain_menu.is_none() {
-                    return self.apply(Message::OpenReferenceMenu(track, point));
-                }
-            }
-            Message::DeleteRegion(track, time) => {
-                self.gain_menu = None;
-                if let Some(project) = &mut self.project
-                    && let Some(source) = project.sources.get(track)
-                {
-                    let track_id = source.track_id;
-                    let mut constraints = project.gain_constraints();
-                    constraints
-                        .manual_edits
-                        .retain(|edit| edit.source.track != track_id || !edit_contains(edit, time));
-                    constraints.protections.retain(|protection| {
-                        protection.track != Some(track_id)
-                            || time < protection.range.start
-                            || time >= protection.range.end
-                    });
-                    self.selected_gain_point = None;
-                    self.analysis.error = project
-                        .replace_gain_constraints(constraints)
-                        .err()
-                        .map(|error| error.to_string());
-                    self.rebuild_effective();
-                }
+                return self.apply(Message::OpenReferenceMenu(track, point));
             }
             Message::DismissReferenceMenu => {
                 self.close_reference_menu();
-                self.gain_menu = None;
             }
             Message::SetupDetails(show) => self.setup_details = show,
             Message::AnalysisDetails(show) => self.analysis_details_open = show,
@@ -9186,7 +8422,6 @@ impl CleanSlateApp {
                     return task;
                 }
                 if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
-                    self.selected_gain_point = None;
                     self.timeline.set_selection(None);
                     self.selection_track = None;
                     self.calibration_selection = None;
@@ -9249,72 +8484,6 @@ impl CleanSlateApp {
                 self.analysis.cancel();
                 self.messages = vec!["Analysis cancelled; previous preview retained.".into()];
             }
-            Message::GainTool(enabled) => {
-                self.gain_tool = enabled;
-                self.gain_drag = None;
-                self.gain_menu = None;
-                self.rebuild_effective();
-            }
-            Message::GainEvent(track, event) => {
-                if self.gain_tool {
-                    self.gain_event(track, event);
-                }
-            }
-            Message::GainAction(track, preserve) => self.gain_action(track, preserve),
-            Message::ReplaceGainConstraints(replace) => self.replace_gain_constraints = replace,
-            Message::UndoGain | Message::RedoGain => {
-                self.gain_drag = None;
-                if let Some(project) = &mut self.project {
-                    let result = if matches!(message, Message::UndoGain) {
-                        project.undo_gain_edit()
-                    } else {
-                        project.redo_gain_edit()
-                    };
-                    if let Err(error) = result {
-                        self.analysis.error = Some(error.to_string());
-                    }
-                }
-                self.rebuild_effective();
-            }
-            Message::DeleteGain => {
-                if let (Some((_, id, _)), Some(project)) =
-                    (self.selected_gain_point.take(), self.project.as_mut())
-                {
-                    let mut constraints = project.gain_constraints();
-                    constraints.manual_edits.retain(|edit| edit.id != id);
-                    if let Err(error) = project.replace_gain_constraints(constraints) {
-                        self.analysis.error = Some(error.to_string());
-                    }
-                    self.rebuild_effective();
-                }
-            }
-            Message::InsertGainPoint => {
-                if let (Some((_, id, _)), Some(project)) =
-                    (self.selected_gain_point, self.project.as_mut())
-                {
-                    let time = self.timeline.playhead();
-                    let mut constraints = project.gain_constraints();
-                    if let Some(edit) = constraints
-                        .manual_edits
-                        .iter_mut()
-                        .find(|edit| edit.id == id)
-                        && let after = edit.points.partition_point(|point| point.time < time)
-                        && let Some(&left) = after.checked_sub(1).and_then(|i| edit.points.get(i))
-                        && let Some(&right) = edit.points.get(after)
-                        && right.time != time
-                    {
-                        let gain = left.gain
-                            + (right.gain - left.gain) * (time - left.time) as f32
-                                / (right.time - left.time) as f32;
-                        edit.points
-                            .insert(after, crate::EnvelopePoint { time, gain });
-                        if let Err(error) = project.replace_gain_constraints(constraints) {
-                            self.analysis.error = Some(error.to_string());
-                        }
-                        self.rebuild_effective();
-                    }
-                }
-            }
             Message::RebindSource(index) => {
                 if let Some(project) = &mut self.project
                     && let Some(source) = project.sources.get(index)
@@ -9328,15 +8497,6 @@ impl CleanSlateApp {
             }
             Message::SaveProject => {
                 return self.save_project(false, None);
-            }
-            Message::ProtectSelection => {
-                if let (Some(project), Some((start, end))) =
-                    (self.project.as_mut(), self.timeline.selection())
-                    && let Err(error) = project.protect_range(start.min(end), start.max(end))
-                {
-                    self.messages.push(error.to_string());
-                }
-                self.start_preview();
             }
             Message::Export => self.export_current(),
             Message::ExportLayout(layout) => {
@@ -10574,100 +9734,6 @@ impl CleanSlateApp {
         controls.into()
     }
 
-    fn gain_controls(&self) -> Element<'_, Message> {
-        let mut controls = column![
-            iced::widget::checkbox(self.gain_tool)
-                .label("Edit gain points")
-                .on_toggle(Message::GainTool),
-        ]
-        .spacing(8);
-        if let Some(label) = self.selected_example.and_then(|id| {
-            self.project
-                .as_ref()?
-                .reference_labels()
-                .iter()
-                .find(|label| label.id == id)
-        }) {
-            controls = controls.push(
-                text(format!("Example · {}", example_speakers(label)))
-                    .size(13)
-                    .color(self.appearance.colors().muted),
-            );
-        }
-        let target = self.editing_track();
-        if let Some(source) = target.and_then(|track| self.project.as_ref()?.sources.get(track)) {
-            let range = if self.gain_tool && self.selected_gain_point.is_some() {
-                String::new()
-            } else {
-                self.timeline
-                    .selection()
-                    .map_or_else(String::new, |(start, end)| {
-                        format!(" · {}–{}", example_time(start), example_time(end))
-                    })
-            };
-            controls = controls.push(
-                text(format!(
-                    "{} · Speaker {}{range}",
-                    if self.gain_tool && self.selected_gain_point.is_some() {
-                        "Gain point"
-                    } else {
-                        "Selected range"
-                    },
-                    source.speaker_id.0
-                ))
-                .size(13)
-                .color(self.appearance.colors().muted),
-            );
-        }
-        if self.gain_tool {
-            controls = controls
-                .push(text(self.gain_key_hint()).size(14))
-                .push(
-                    row![
-                        self.shortcut_control(
-                            Command::UndoGain,
-                            button("Undo gain")
-                                .style(secondary_button)
-                                .on_press(LegacyButton::UndoGain)
-                        ),
-                        self.shortcut_control(
-                            Command::RedoGain,
-                            button("Redo gain")
-                                .style(secondary_button)
-                                .on_press(LegacyButton::RedoGain)
-                        ),
-                    ]
-                    .spacing(6),
-                )
-                .push(
-                    button("Add point at cursor")
-                        .style(secondary_button)
-                        .on_press(LegacyButton::InsertGainPoint),
-                )
-                .push(
-                    self.shortcut_control(
-                        Command::DeleteGain,
-                        button("Remove selected override")
-                            .style(secondary_button)
-                            .on_press(LegacyButton::DeleteGain),
-                    ),
-                )
-                .push(
-                    iced::widget::checkbox(self.replace_gain_constraints)
-                        .label("Replace overlapping overrides and protections")
-                        .on_toggle(Message::ReplaceGainConstraints),
-                );
-            if self.can_protect_selection() {
-                controls = controls.push(
-                    button("Preserve selection on all tracks")
-                        .style(secondary_button)
-                        .on_press(LegacyButton::ProtectSelection),
-                );
-            }
-        }
-        controls.into()
-    }
-
     fn source_controls(&self) -> Element<'_, Message> {
         let Some(project) = &self.project else {
             return column![].into();
@@ -10950,37 +10016,6 @@ impl CleanSlateApp {
         })
     }
 
-    fn gain_canvas<'a>(
-        &'a self,
-        project: &'a Project,
-        index: usize,
-    ) -> crate::gain_editor::GainCanvas<'a, Message> {
-        crate::gain_editor::GainCanvas {
-            project,
-            constraints: self
-                .gain_drag
-                .as_ref()
-                .map_or(&self.gain_constraints, |drag| &drag.draft().constraints),
-            track: project.sources[index].track_id,
-            viewport: &self.timeline,
-            automatic: self
-                .analysis
-                .effective
-                .as_ref()
-                .and_then(|result| result.automatic.get(index)),
-            effective: self
-                .analysis
-                .preview
-                .as_ref()
-                .and_then(|preview| preview.envelopes.get(index)),
-            editing: true,
-            selected_point: self
-                .selected_gain_point
-                .and_then(|(track, edit, point)| (track == index).then_some((edit, point))),
-            on_event: Box::new(move |event| Message::GainEvent(index, event)),
-        }
-    }
-
     fn workspace(&self, compact: bool, _height: f32, width: f32) -> Element<'_, Message> {
         let ownership_stale = self.analysis.stale;
         let ownership_states = self
@@ -11252,20 +10287,6 @@ impl CleanSlateApp {
                     .size(12)
                     .color(self.appearance.colors().muted),
                     Space::new().width(Fill),
-                    button(text("Preserve").size(14))
-                        .style(secondary_button)
-                        .on_press_maybe(
-                            self.timeline
-                                .selection()
-                                .map(|_| LegacyButton::GainAction(index, true))
-                        ),
-                    button(text("Attenuate").size(14))
-                        .style(secondary_button)
-                        .on_press_maybe(
-                            self.timeline
-                                .selection()
-                                .map(|_| LegacyButton::GainAction(index, false))
-                        ),
                 ]
                 .spacing(8)
                 .align_y(iced::Center);
@@ -11357,13 +10378,6 @@ impl CleanSlateApp {
                     track_content = track_content.push(meter);
                 }
                 track_content = track_content.push(waveform);
-                if self.gain_tool {
-                    track_content = track_content.push(
-                        canvas(self.gain_canvas(project, index))
-                            .width(Fill)
-                            .height(20),
-                    );
-                }
                 timeline_content = timeline_content.push(
                     container(track_content)
                         .padding(4)
@@ -11708,7 +10722,6 @@ impl CleanSlateApp {
             iced::widget::rule::horizontal(1),
             attenuation,
             transitions,
-            self.gain_controls(),
             iced::widget::rule::horizontal(1),
             setup,
         ]
@@ -11920,49 +10933,10 @@ impl CleanSlateApp {
                 .height(Fill)
                 .into();
         let base = crate::gui_controls::focus_scope(base, self.workspace_input_active());
-        let Some(point) = self
-            .gain_menu
-            .map(|(_, _, point)| point)
-            .or_else(|| self.reference_menu.map(|(_, point)| point))
-        else {
+        let Some(point) = self.reference_menu.map(|(_, point)| point) else {
             return base;
         };
         let overlay = responsive(move |size| {
-            if let Some((track, time, _)) = self.gain_menu {
-                let panel = container(
-                    column![
-                        button("Remove manual gain adjustment")
-                            .style(primary_button)
-                            .on_press(LegacyButton::DeleteRegion(track, time)),
-                        text("Restore automatic gain for this section.").size(14),
-                        button("Cancel")
-                            .style(secondary_button)
-                            .on_press(LegacyButton::DismissReferenceMenu),
-                    ]
-                    .spacing(6),
-                )
-                .padding(10)
-                .style(editor_panel);
-                let positioned =
-                    iced::widget::float(opaque(panel)).translate(move |bounds, viewport| {
-                        iced::Vector::new(
-                            point.x.clamp(
-                                viewport.x,
-                                (viewport.x + viewport.width - bounds.width).max(viewport.x),
-                            ) - bounds.x,
-                            point.y.clamp(
-                                viewport.y,
-                                (viewport.y + viewport.height - bounds.height).max(viewport.y),
-                            ) - bounds.y,
-                        )
-                    });
-                return opaque(
-                    mouse_area(container(positioned).width(Fill).height(Fill))
-                        .on_press(Message::DismissReferenceMenu)
-                        .on_right_press(Message::DismissReferenceMenu)
-                        .on_scroll(|_| Message::DismissReferenceMenu),
-                );
-            }
             let mut menu = column![
                 text("Who is talking?").size(16),
                 text("None selected = room tone").size(14),

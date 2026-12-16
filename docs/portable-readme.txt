@@ -12,7 +12,7 @@ a working desktop/audio system. If FUSE is unavailable, run the AppImage with
 No installation, Python, model download or internet connection is required for editing.
 Acoustic analysis uses your reference labels and the embedded Silero VAD.
 
-The 1.0 stable workflow supports aligned tracks, speaker examples, editable gain,
+The 1.0 stable workflow supports aligned tracks, speaker examples, automatic gain,
 project save/reopen and processed WAV export. Keep original recordings and project
 backups. Windows builds are unsigned; macOS builds use ad-hoc signing and are not
 notarized. Your operating system may show a security warning.

@@ -190,14 +190,10 @@ pub(crate) struct Colors {
     pub waveform: Color,
     pub original_waveform: Color,
     pub gain: Color,
-    pub automatic_gain: Color,
-    pub manual_gain: Color,
-    pub protection: Color,
     pub label: Color,
     pub active_label: Color,
     pub selected_label: Color,
     pub label_text: Color,
-    pub inactive: Color,
     pub playhead: Color,
 }
 impl Appearance {
@@ -236,14 +232,10 @@ impl Appearance {
                 waveform: iced::color!(0x6FBEB7),
                 original_waveform: Color::from_rgba8(111, 190, 183, 0.65),
                 gain: iced::color!(0xD282F5),
-                automatic_gain: iced::color!(0x8FABC7),
-                manual_gain: iced::color!(0xEB96F5),
-                protection: iced::color!(0xDCAF41),
                 label: iced::color!(0x6E87BE),
                 active_label: iced::color!(0x5A87FF),
                 selected_label: iced::color!(0xA0B9FF),
                 label_text: iced::color!(0x101824),
-                inactive: iced::color!(0xA0A9BB),
                 playhead: iced::color!(0xFFFFFF),
             },
             Self::Light => Colors {
@@ -272,14 +264,10 @@ impl Appearance {
                 waveform: iced::color!(0x176D66),
                 original_waveform: Color::from_rgba8(23, 109, 102, 0.75),
                 gain: iced::color!(0x76359A),
-                automatic_gain: iced::color!(0x536D83),
-                manual_gain: iced::color!(0x843C95),
-                protection: iced::color!(0x856009),
                 label: iced::color!(0xB9CBE5),
                 active_label: iced::color!(0x285A91),
                 selected_label: iced::color!(0x92B2DD),
                 label_text: iced::color!(0x101824),
-                inactive: iced::color!(0x667589),
                 playhead: iced::color!(0x17283D),
             },
         }
@@ -380,13 +368,7 @@ mod tests {
                     contrast(c.text, combined) >= 4.5,
                     "{appearance:?} combined overlays"
                 );
-                for foreground in [
-                    c.waveform,
-                    c.gain,
-                    c.automatic_gain,
-                    c.manual_gain,
-                    c.protection,
-                ] {
+                for foreground in [c.waveform, c.gain] {
                     assert!(
                         contrast(foreground, background) >= 3.0,
                         "{appearance:?} drawing role {foreground:?}"

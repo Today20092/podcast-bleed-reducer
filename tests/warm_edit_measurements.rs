@@ -1,10 +1,9 @@
 //! Opt-in component observations, not device latency or two-hour PCM qualification.
 use rust_app::{
-    EffectiveEnvelopeCache, GainFadeSettings, GainRegionAction, OWNERSHIP_FRAME_TICKS, Project,
-    TICKS_PER_SECOND, TemporalEvidence, TemporalEvidenceGrid, TemporalOwnershipCache,
-    TemporalSettings, TimeRange,
+    EffectiveEnvelopeCache, GainFadeSettings, OWNERSHIP_FRAME_TICKS, Project, TICKS_PER_SECOND,
+    TemporalEvidence, TemporalEvidenceGrid, TemporalOwnershipCache, TemporalSettings,
 };
-use std::{hint::black_box, sync::Arc, time::Instant};
+use std::{hint::black_box, time::Instant};
 
 fn summary(mut samples: Vec<f64>) -> serde_json::Value {
     let runs = samples.clone();
@@ -102,9 +101,7 @@ fn measure_source_bound_warm_edits() {
         let initial_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert!(initial.analysis_current);
         let mut dial = vec![];
-        let mut drafts = vec![];
         let mut copies = vec![];
-        let mut reused_tracks = vec![];
         for iteration in 0..25 {
             settings.attenuation = if iteration % 2 == 0 { 0.125 } else { 0.25 };
             let started = Instant::now();
@@ -115,27 +112,6 @@ fn measure_source_bound_warm_edits() {
             black_box(accepted.envelopes.clone());
             black_box(accepted.envelopes.clone());
             copies.push(started.elapsed().as_secs_f64() * 1000.0);
-            let builds = cache.automatic_builds();
-            let gain = if iteration % 2 == 0 { 0.4 } else { 0.6 };
-            let draft = project
-                .region_gain_edit(
-                    project.sources[0].track_id,
-                    TimeRange::new(TICKS_PER_SECOND, 2 * TICKS_PER_SECOND).unwrap(),
-                    GainRegionAction::Attenuate(gain),
-                )
-                .unwrap();
-            let started = Instant::now();
-            let preview = cache
-                .preview_edit(&project, &ownership, settings, &draft, None)
-                .unwrap();
-            drafts.push(started.elapsed().as_secs_f64() * 1000.0);
-            reused_tracks.push(preview.reused_tracks);
-            assert_eq!(preview.envelopes[0].gain_at_time(TICKS_PER_SECOND), gain);
-            assert!(Arc::ptr_eq(cache.last_completed().unwrap(), &accepted));
-            assert_eq!(cache.automatic_builds(), builds);
-            assert!(Arc::ptr_eq(&preview.automatic[0], &accepted.automatic[0]));
-            assert!(project.manual_gain_edits().is_empty());
-            black_box(preview);
         }
         assert_eq!(cache.automatic_builds(), 26);
         assert_eq!(std::fs::read(project.path()).unwrap(), saved);
@@ -145,11 +121,9 @@ fn measure_source_bound_warm_edits() {
             "ownership_regions": ownership.regions().len(),
             "activity_half_period_frames": half_period,
             "initial_composition_ms": initial_ms,
-            "warm_dial": summary(dial), "warm_draft": summary(drafts),
+            "warm_dial": summary(dial),
             "two_envelope_vec_deliveries": summary(copies),
             "automatic_builds": cache.automatic_builds(),
-            "drafts_reuse_automatic": true,
-            "draft_reused_track_counts": reused_tracks,
             "inference_invoked": false,
         }));
         std::fs::remove_dir_all(root).unwrap();

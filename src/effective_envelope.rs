@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 pub const EFFECTIVE_ENVELOPE_RECIPE: &str =
-    "finite-smootherstep5-zero-fades-mute-live-bounded-gap-source-time-halfopen-linear-manual-v5";
+    "finite-smootherstep5-zero-fades-mute-live-bounded-gap-source-time-halfopen-v6";
 
 /// Linear attenuation on this envelope's source-frame grid, with project-time queries.
-/// The current effective-envelope path composes automatic gain with manual constraints;
+/// The current effective-envelope path evaluates the automatic gain curve;
 /// legacy point envelopes retain their sample-grid interpolation behavior.
 /// See the [effective-envelope contract](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/effective-envelopes.md).
 #[derive(Clone, Debug, PartialEq)]
@@ -439,25 +439,9 @@ mod envelope_tests {
 mod span_tests {
     use super::*;
 
-    /// The plain definition, one search per layer and frame: manual, then protection, then curve.
+    /// The plain definition, one search per frame.
     fn reference(envelope: &EffectiveTrackEnvelope, time: u64) -> f32 {
         if time >= envelope.automatic.duration {
-            return 1.0;
-        }
-        for edit in &envelope.manual {
-            for pair in edit.points.windows(2) {
-                if pair[0].time <= time && time < pair[1].time {
-                    let (left, right) = (f64::from(pair[0].gain), f64::from(pair[1].gain));
-                    let u = (time - pair[0].time) as f64 / (pair[1].time - pair[0].time) as f64;
-                    return (left + (right - left) * u) as f32;
-                }
-            }
-        }
-        if envelope
-            .protections
-            .iter()
-            .any(|range| range.0 <= time && time < range.1)
-        {
             return 1.0;
         }
         envelope
@@ -491,43 +475,12 @@ mod span_tests {
             });
             (start, level) = (end, to);
         }
-        let source = crate::SourceBinding {
-            track: TrackId(1),
-            fingerprint: String::new(),
-        };
-        let point = |part: u64, gain| crate::EnvelopePoint {
-            time: duration * part / 97,
-            gain,
-        };
-        let constraints = crate::GainConstraints {
-            manual_edits: vec![crate::ManualGainEdit {
-                id: 1,
-                source: source.clone(),
-                points: vec![
-                    point(31, 0.9),
-                    point(35, 0.2),
-                    point(38, 0.2),
-                    point(47, 0.7),
-                ],
-                interpolation: Default::default(),
-            }],
-            protections: [(5, 9), (28, 33), (60, 71)]
-                .map(|(start, end)| crate::BoundProtection {
-                    track: Some(TrackId(1)),
-                    sources: vec![source.clone()],
-                    range: crate::TimeRange::new(duration * start / 97, duration * end / 97)
-                        .unwrap(),
-                })
-                .to_vec(),
-        };
         let automatic = Arc::new(AutomaticEnvelope {
             duration,
             segments,
             preserved: vec![],
         });
-        let effective =
-            EffectiveTrackEnvelope::prepare(automatic, TrackId(1), grid, &constraints, None)
-                .unwrap();
+        let effective = EffectiveTrackEnvelope::prepare(automatic, grid, None).unwrap();
         GainEnvelope::from_effective(grid, effective).unwrap()
     }
 
@@ -583,13 +536,7 @@ mod span_tests {
             preserved: vec![],
         });
         assert_eq!(automatic.gain_at_time(0), 1.0);
-        let constraints = crate::GainConstraints {
-            manual_edits: vec![],
-            protections: vec![],
-        };
-        let effective =
-            EffectiveTrackEnvelope::prepare(automatic, TrackId(1), grid, &constraints, None)
-                .unwrap();
+        let effective = EffectiveTrackEnvelope::prepare(automatic, grid, None).unwrap();
         let effective = GainEnvelope::from_effective(grid, effective).unwrap();
         for envelope in [legacy, effective] {
             let mut samples = [0.5; 20];
@@ -657,24 +604,13 @@ mod zoom_tests {
                 .collect(),
             preserved: vec![],
         });
-        let constraints = crate::GainConstraints {
-            manual_edits: vec![],
-            protections: vec![],
-        };
         let envelopes: Vec<_> = [44100, 48000, 96000]
             .into_iter()
             .map(|rate| {
                 let grid = SourceTimebase::new(rate, u64::from(rate) * 600).unwrap();
                 crate::GainEnvelope::from_effective(
                     grid,
-                    EffectiveTrackEnvelope::prepare(
-                        automatic.clone(),
-                        TrackId(1),
-                        grid,
-                        &constraints,
-                        None,
-                    )
-                    .unwrap(),
+                    EffectiveTrackEnvelope::prepare(automatic.clone(), grid, None).unwrap(),
                 )
                 .unwrap()
             })
@@ -689,12 +625,6 @@ mod zoom_tests {
                 for _ in 0..3 {
                     std::hint::black_box(crate::visible_gain_buckets(&viewport, width, envelope));
                 }
-                std::hint::black_box(crate::visible_gain_curve(&viewport, width, envelope));
-                std::hint::black_box(crate::editor_drawing::sample_visible_curve(
-                    &viewport,
-                    width,
-                    |time| automatic.gain_at_time(time),
-                ));
             }
             times.push(start.elapsed().as_secs_f64() * 1000.0);
         }
@@ -736,18 +666,12 @@ impl Default for GainFadeSettings {
 enum GainSpan {
     Constant(f32),
     Fade(FadeSegment),
-    Line(FadeSegment),
 }
 impl GainSpan {
     fn gain(&self, time: u64) -> f32 {
         match self {
             Self::Constant(gain) => *gain,
             Self::Fade(fade) => fade.gain(time),
-            Self::Line(line) if time == line.start => line.from,
-            Self::Line(line) => {
-                let u = (time - line.start) as f64 / (line.end - line.start) as f64;
-                (f64::from(line.from) + (f64::from(line.to) - f64::from(line.from)) * u) as f32
-            }
         }
     }
 }
@@ -1039,50 +963,18 @@ impl AutomaticEnvelope {
 pub(crate) struct EffectiveTrackEnvelope {
     automatic: Arc<AutomaticEnvelope>,
     grid: SourceTimebase,
-    manual: Vec<crate::ManualGainEdit>,
-    protections: Vec<(u64, u64)>,
     edges: Vec<u64>,
 }
 impl EffectiveTrackEnvelope {
     fn prepare(
         automatic: Arc<AutomaticEnvelope>,
-        track: TrackId,
         grid: SourceTimebase,
-        constraints: &crate::GainConstraints,
         previous: Option<&Arc<Self>>,
     ) -> Result<Arc<Self>, RenderBlocker> {
-        let mut manual: Vec<_> = constraints
-            .manual_edits
-            .iter()
-            .filter(|edit| edit.source.track == track)
-            .cloned()
-            .collect();
-        manual.sort_by_key(|edit| edit.points[0].time);
-        let mut protections = constraints
-            .protections
-            .iter()
-            .filter(|p| {
-                p.track.is_none_or(|id| id == track)
-                    && p.sources.iter().any(|binding| binding.track == track)
-            })
-            .map(|p| rounded_range(grid, p.range.start, p.range.end))
-            .collect::<Result<Vec<_>, _>>()?;
-        protections.sort_unstable();
-        let mut united: Vec<(u64, u64)> = vec![];
-        for (start, end) in protections {
-            if let Some(previous) = united.last_mut().filter(|previous| start <= previous.1) {
-                previous.1 = previous.1.max(end);
-            } else {
-                united.push((start, end));
-            }
-        }
-        // A draft on another track cannot change this track's dense edge list.
-        // Compare all source-grid, automatic and constraint inputs before reuse.
+        // Compare the source grid and automatic curve before reusing the dense edge list.
         if let Some(previous) = previous
             && previous.grid == grid
             && Arc::ptr_eq(&previous.automatic, &automatic)
-            && previous.manual == manual
-            && previous.protections == united
         {
             return Ok(previous.clone());
         }
@@ -1090,61 +982,21 @@ impl EffectiveTrackEnvelope {
             .segments
             .iter()
             .flat_map(|s| [s.start, s.end])
-            .chain(
-                manual
-                    .iter()
-                    .flat_map(|edit| edit.points.iter().map(|p| p.time)),
-            )
-            .chain(united.iter().flat_map(|&(start, end)| [start, end]))
             .collect();
         edges.sort_unstable();
         edges.dedup();
         Ok(Arc::new(Self {
             automatic,
             grid,
-            manual,
-            protections: united,
             edges,
         }))
     }
     /// The gain in force at `time` and the first later tick at which another span takes over.
-    /// Manual edits override protections, which override the automatic curve.
     fn span_at(&self, time: u64) -> (GainSpan, u64) {
         if time >= self.automatic.duration {
             return (GainSpan::Constant(1.0), u64::MAX);
         }
-        let mut end = self.automatic.duration;
-        let next = self
-            .manual
-            .partition_point(|edit| edit.points.last().unwrap().time <= time);
-        if let Some(edit) = self.manual.get(next) {
-            let right = edit.points.partition_point(|point| point.time <= time);
-            if right > 0 {
-                let (left, right) = (&edit.points[right - 1], &edit.points[right]);
-                let line = FadeSegment {
-                    start: left.time,
-                    end: right.time,
-                    from: left.gain,
-                    to: right.gain,
-                };
-                return (
-                    if left.gain == right.gain {
-                        GainSpan::Constant(left.gain)
-                    } else {
-                        GainSpan::Line(line)
-                    },
-                    right.time.min(end),
-                );
-            }
-            end = end.min(edit.points[0].time);
-        }
-        let next = self.protections.partition_point(|range| range.1 <= time);
-        if let Some(range) = self.protections.get(next) {
-            if range.0 <= time {
-                return (GainSpan::Constant(1.0), range.1.min(end));
-            }
-            end = end.min(range.0);
-        }
+        let end = self.automatic.duration;
         let segments = &self.automatic.segments;
         let Some(segment) = segments.get(segments.partition_point(|s| s.end <= time)) else {
             return (GainSpan::Constant(1.0), end);
@@ -1216,37 +1068,6 @@ pub struct EffectiveEnvelopes {
     /// Tracks whose complete effective preparation was retained from the preceding result.
     pub reused_tracks: usize,
 }
-impl EffectiveEnvelopes {
-    /// Preview an uncommitted gain edit of one track; every other curve is shared unchanged.
-    /// The result is never export-current, and the commit rebuilds it with full validation.
-    pub(crate) fn with_track_draft(
-        &self,
-        index: usize,
-        source: &crate::SourceIdentity,
-        constraints: &crate::GainConstraints,
-    ) -> Result<Arc<Self>, RenderBlocker> {
-        let (Some(automatic), true) = (self.automatic.get(index), index < self.envelopes.len())
-        else {
-            return Err(RenderBlocker("Track is unavailable.".into()));
-        };
-        let track = EffectiveTrackEnvelope::prepare(
-            automatic.clone(),
-            source.track_id,
-            source.metadata.grid,
-            constraints,
-            None,
-        )?;
-        let mut envelopes = self.envelopes.to_vec();
-        envelopes[index] = crate::GainEnvelope::from_effective(source.metadata.grid, track)?;
-        Ok(Arc::new(Self {
-            cache_key: String::new(),
-            analysis_current: false,
-            envelopes: envelopes.into(),
-            automatic: self.automatic.clone(),
-            reused_tracks: self.envelopes.len() - 1,
-        }))
-    }
-}
 #[derive(Clone, Default)]
 pub struct EffectiveEnvelopeCache {
     accepted: Option<Arc<EffectiveEnvelopes>>,
@@ -1272,58 +1093,12 @@ impl EffectiveEnvelopeCache {
         settings: GainFadeSettings,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<EffectiveEnvelopes>, RenderBlocker> {
-        self.build(
-            project,
-            ownership,
-            settings,
-            &project.gain_constraints(),
-            cancelled,
-            true,
-        )
-    }
-    pub fn preview_edit(
-        &self,
-        project: &crate::Project,
-        ownership: &TemporalOwnership,
-        settings: GainFadeSettings,
-        draft: &crate::GainEditDraft,
-        cancelled: Option<&AtomicBool>,
-    ) -> Result<Arc<EffectiveEnvelopes>, RenderBlocker> {
-        project
-            .validate_gain_edit(draft)
-            .map_err(|e| RenderBlocker(e.to_string()))?;
-        Self {
-            automatic: self.automatic.clone(),
-            effective: self.effective.clone(),
-            ..Self::default()
-        }
-        .build(
-            project,
-            ownership,
-            settings,
-            &draft.constraints,
-            cancelled,
-            false,
-        )
-    }
-    fn build(
-        &mut self,
-        project: &crate::Project,
-        ownership: &TemporalOwnership,
-        settings: GainFadeSettings,
-        constraints: &crate::GainConstraints,
-        cancelled: Option<&AtomicBool>,
-        install: bool,
-    ) -> Result<Arc<EffectiveEnvelopes>, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
         project
             .require_alignment()
             .map_err(|e| RenderBlocker(e.to_string()))?;
         project
             .validate_interactive_sources()
-            .map_err(|e| RenderBlocker(e.to_string()))?;
-        project
-            .validate_gain_constraints(constraints)
             .map_err(|e| RenderBlocker(e.to_string()))?;
         if !ownership.sources_match(project) {
             return Err(RenderBlocker("Automatic ownership belongs to different source audio; Analyze current recordings.".into()));
@@ -1335,7 +1110,6 @@ impl EffectiveEnvelopeCache {
                 &ownership.cache_key,
                 analysis_current,
                 settings,
-                constraints,
             ))
             .map_err(|e| RenderBlocker(e.to_string()))?,
         );
@@ -1386,13 +1160,8 @@ impl EffectiveEnvelopeCache {
         for (index, (source, auto)) in project.sources.iter().zip(&automatic).enumerate() {
             crate::storage::check_cancelled(cancelled)?;
             let previous = self.effective.get(index);
-            let effective = EffectiveTrackEnvelope::prepare(
-                auto.clone(),
-                source.track_id,
-                source.metadata.grid,
-                constraints,
-                previous,
-            )?;
+            let effective =
+                EffectiveTrackEnvelope::prepare(auto.clone(), source.metadata.grid, previous)?;
             if previous.is_some_and(|old| Arc::ptr_eq(old, &effective)) {
                 reused_tracks += 1;
             }
@@ -1413,15 +1182,13 @@ impl EffectiveEnvelopeCache {
             automatic,
             reused_tracks,
         });
-        if install {
-            if new_automatic {
-                self.automatic_builds += 1;
-            }
-            self.automatic = Some((automatic_key, result.automatic.clone()));
-            self.effective = effective_tracks;
-            self.builds += 1;
-            self.accepted = Some(result.clone());
+        if new_automatic {
+            self.automatic_builds += 1;
         }
+        self.automatic = Some((automatic_key, result.automatic.clone()));
+        self.effective = effective_tracks;
+        self.builds += 1;
+        self.accepted = Some(result.clone());
         Ok(result)
     }
 }
