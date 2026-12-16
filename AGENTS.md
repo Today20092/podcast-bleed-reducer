@@ -14,7 +14,7 @@ CleanSlate turns down microphone bleed in recorded podcasts. The owner labels sp
 
 ## Claim the work
 
-The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadmap. Before planning or implementation, read it and the [accepted specification](.scratch/offline-supervised-migration/spec.md). The [implementation sequence](.scratch/offline-supervised-migration/implementation.md) gives status and dependencies, and build tickets live in `.scratch/offline-supervised-editor/issues/`.
+The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadmap. Before planning or implementation, read the newest entries at the top of the map and the parts of the [accepted specification](.scratch/offline-supervised-migration/spec.md) that cover your task. The [implementation sequence](.scratch/offline-supervised-migration/implementation.md) gives status and dependencies, and build tickets live in `.scratch/offline-supervised-editor/issues/`.
 
 1. Choose an unblocked implementation ticket. Every `Blocked by` ticket must be done; `ready-for-agent` only says the specification is ready.
 2. Claim it before editing: `scripts/ticket.ps1 claim <NN> -Owner t3/<thread-id>`.
