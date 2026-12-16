@@ -20,7 +20,7 @@ The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadm
 2. Claim it before editing: `scripts/ticket.ps1 claim <NN> -Owner t3/<thread-id>`.
 3. Complete its scoped acceptance checks and record the results in the ticket before marking it done.
 
-Documentation changes and small fixes follow the same steps. See the [tracker conventions](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when updating tickets. List unfinished tickets with `scripts/ticket.ps1 status`. Some efforts keep their own `.scratch/<feature>/issues/`; pass `-Tracker` to the script for those.
+A small documentation fix needs no ticket: record its scope and checks in the PR. Larger documentation changes and small code fixes follow the same steps. See the [tracker conventions](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when updating tickets. List unfinished tickets with `scripts/ticket.ps1 status`. Some efforts keep their own `.scratch/<feature>/issues/`; pass `-Tracker` to the script for those.
 
 ## Route the task
 
