@@ -1,10 +1,14 @@
 use crate::{RenderBlocker, parallel::try_map, storage::check_cancelled};
 use ort::{
+    environment::Environment,
     inputs,
     session::Session,
     value::{Tensor, TensorRef},
 };
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+};
 
 pub(crate) const SPEECH_PROBABILITY: f32 = 0.5;
 pub(crate) const ENERGY_MARGIN_DB: f32 = 6.0;
@@ -108,10 +112,12 @@ pub(crate) fn silero_frames(
     mut frame_samples: impl FnMut(usize, &mut [f32]) -> Result<(), RenderBlocker>,
 ) -> Result<Vec<f32>, RenderBlocker> {
     // Callers run one session per track; a frame is too small to split across more threads.
-    let mut session = Session::builder()
-        .and_then(|builder| builder.with_intra_threads(1))
-        .and_then(|builder| builder.commit_from_memory(MODEL))
-        .map_err(|error| RenderBlocker(format!("Silero detector could not start: {error}")))?;
+    let mut session = Session::builder(environment()?)
+        .map_err(start_error)?
+        .with_intra_threads(1)
+        .map_err(start_error)?
+        .commit_from_memory(MODEL)
+        .map_err(start_error)?;
     let rate = Tensor::from_array((Vec::<usize>::new(), vec![16_000_i64].into_boxed_slice()))
         .map_err(detector_error)?;
     let mut state = [0.0_f32; 256];
@@ -147,6 +153,19 @@ pub(crate) fn silero_frames(
         state.copy_from_slice(next_state);
     }
     Ok(probabilities)
+}
+
+/// The process's ONNX Runtime environment; ort allows only one per process, ever.
+fn environment() -> Result<&'static Environment, RenderBlocker> {
+    static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
+    ENVIRONMENT
+        .get_or_init(|| ort::init().build().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(start_error)
+}
+
+fn start_error(error: impl std::fmt::Display) -> RenderBlocker {
+    RenderBlocker(format!("Silero detector could not start: {error}"))
 }
 
 fn detector_error(error: ort::Error) -> RenderBlocker {
