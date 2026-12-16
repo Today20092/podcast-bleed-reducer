@@ -1,6 +1,6 @@
 # Find the parallel lib-test crash (0xc0000409)
 
-Status: claimed
+Status: done
 Assignee: t3/31d27c67
 Readiness: ready-for-agent
 Type: bug
@@ -39,3 +39,5 @@ The crash needed the updater's TLS cancellation test running under the full para
 **Fix.** `.cargo/config.toml` sets `AWS_LC_SYS_NO_JITTER_ENTROPY=1` for every build, the aws-lc-sys build option documented in the aws-lc-rs book (checked through Context7). aws-lc then seeds from the operating system's generator, with RDRAND as extra input. No test was serialized, skipped or weakened. `updater::tests::tls_randomness_is_built_without_cpu_jitter_seeding` fails if a build loses the setting. [Branch and build workflow](../../../docs/branch-workflow.md) records why it must stay.
 
 **After the fix** (aws-lc-sys rebuilt): 10 of 10 full parallel `cargo test --lib` runs passed (283 passed, 11 ignored), and 8 of 8 runs of the formerly 8-of-8 crashing set (`--skip app::`) passed.
+
+**Checks.** `scripts/check.ps1 -Local` passed on this branch: formatting, strict Clippy, the no-default-features check, and `cargo test --all-targets` (449 passed, 0 failed, the lib target included).
