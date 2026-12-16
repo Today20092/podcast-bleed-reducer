@@ -16,7 +16,7 @@ pub const ANALYSIS_SAMPLE_RATE: u32 = 16_000;
 pub const AUDIO_DECODER_RECIPE: &str =
     "bwavfile-2.0.1-pcm-f32/symphonia-0.6.1-mono-f64-to-f32-timing-v3";
 pub const ANALYSIS_RESAMPLER_RECIPE: &str =
-    "rubato-0.16.2-fft-fixed-in-checked-rational-pow2-max4096-sub2-delay-ceil-tail-v2";
+    "rubato-5.1.0-fft-fixed-in-checked-rational-pow2-max4096-sub2-delay-ceil-tail-v2";
 static STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -632,65 +632,5 @@ mod publication_tests {
         assert!(publish_staging(&staging.0, destination, manifest(), None).is_err());
         drop(staging);
         fs::remove_dir_all(root).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod resampler_golden {
-    use super::*;
-
-    /// Temporary: dumps StreamResampler output so two rubato versions can be compared.
-    #[test]
-    fn dump_stream_resampler_outputs() {
-        let Ok(out) = std::env::var("RUBATO_GOLDEN_OUT") else {
-            return;
-        };
-        let out = PathBuf::from(out);
-        fs::create_dir_all(&out).unwrap();
-        let pairs = [
-            (48_000, 16_000),
-            (44_100, 16_000),
-            (22_050, 16_000),
-            (8_000, 16_000),
-            (96_000, 16_000),
-            (16_000, 48_000),
-            (44_100, 48_000),
-            (48_000, 44_100),
-            (11_025, 16_000),
-        ];
-        let mut seed = 0x1234_5678_u32;
-        for (rate, output_rate) in pairs {
-            let frames = rate as usize * 3 + 123;
-            let signal: Vec<f32> = (0..frames)
-                .map(|n| {
-                    let t = n as f64 / f64::from(rate);
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let noise = f64::from(seed >> 8) / f64::from(1_u32 << 24) - 0.5;
-                    (0.4 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()
-                        + 0.2 * (2.0 * std::f64::consts::PI * (100.0 + 3000.0 * t) * t).sin()
-                        + 0.1 * noise) as f32
-                })
-                .collect();
-            let path = out.join(format!("{rate}-{output_rate}.f32"));
-            let mut converter = StreamResampler::new(
-                rate,
-                output_rate,
-                BufWriter::new(File::create(&path).unwrap()),
-            )
-            .unwrap();
-            let mut rest = &signal[..];
-            let mut packet = 1;
-            while !rest.is_empty() {
-                let count = (packet * 397 % 2311 + 1).min(rest.len());
-                converter.feed(&rest[..count], None).unwrap();
-                rest = &rest[count..];
-                packet += 1;
-            }
-            converter.finish(None).unwrap();
-            assert_eq!(
-                converter.written,
-                analysis_length(frames as u64, rate, output_rate).unwrap()
-            );
-        }
     }
 }
