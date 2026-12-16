@@ -1,5 +1,7 @@
 # Offline supervised editor implementation sequence
 
+2026-12-16: Owner-requested export feedback, [118](../offline-supervised-editor/issues/118-export-feedback.md), recovered from `origin/wip/development-snapshot-2026-12-16` and ported to `ExportSession` on `main`: a persistent completion or failure notice beside the export controls. The owner's SD-card error was not reproduced; storage behavior is unchanged.
+
 2026-12-14 OWNER DECISION, plugins paused: Smart Gate and Podcast are set aside to be rethought. Tickets 75, 76, 78, 80, 81, 82, 83, 85, 86, 93, 94, 103, 114, 115, 116 and 117 are deferred, and the plugin source left `main`. This supersedes every plugin entry below. [Paused plugins](../../docs/product-workspaces.md) lists the restore tag, branches and how to resume. Active work is the desktop app: 22, 72, 74, 100 and 109.
 
 2026-10-31 Smart Gate draft completion plan (ticket planning, not execution):

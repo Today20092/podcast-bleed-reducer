@@ -983,10 +983,20 @@ mod tests {
                 .starts_with(working.join("renders"))
         );
         assert_eq!(std::fs::read(&blocked).unwrap(), b"retain existing file");
+        assert!(
+            matches!(&app.export.outcome, Some(Err(error)) if error.contains("Could not create export parent folder")),
+            "{:?}",
+            app.export.outcome
+        );
+        let _ = app.view();
         app.export_current();
         let delivery = super::available_export_path(&destination);
         app.export.dialog.as_mut().unwrap().destination = Some(delivery.clone());
         app.submit_export();
+        assert!(
+            app.export.outcome.is_none(),
+            "a new export clears the old outcome and claims nothing until published"
+        );
         finish(&mut app);
         assert!(
             app.messages[0].starts_with("WAV files saved"),
@@ -994,6 +1004,10 @@ mod tests {
             app.messages
         );
         assert!(delivery.join("speaker-0-clean.wav").is_file());
+        assert_eq!(app.export.outcome, Some(Ok(delivery.clone())));
+        app.messages = vec!["Another status update".into()];
+        assert_eq!(app.export.outcome, Some(Ok(delivery.clone())));
+        let _ = app.view();
         assert_eq!(std::fs::read(&original_project).unwrap(), saved);
         assert_eq!(
             std::fs::read_dir(&media)
@@ -10487,6 +10501,40 @@ impl CleanSlateApp {
                 button("Cancel saving")
                     .style(secondary_button)
                     .on_press(LegacyButton::Cancel),
+            );
+        }
+        if let Some(outcome) = &self.export.outcome {
+            let (heading, detail, color) = match outcome {
+                Ok(destination) => (
+                    "Export complete",
+                    format!("WAV files saved to:\n{}", destination.display()),
+                    self.appearance.colors().success,
+                ),
+                Err(error) => (
+                    "Export not completed",
+                    format!("{error}\nChoose another destination or try exporting again."),
+                    self.appearance.colors().error,
+                ),
+            };
+            controls = controls.push(
+                container(
+                    column![
+                        text(heading).size(18).color(color),
+                        text(detail).size(14).wrapping(text::Wrapping::WordOrGlyph),
+                    ]
+                    .spacing(6),
+                )
+                .padding(12)
+                .width(Fill)
+                .style(move |theme| container::Style {
+                    background: Some(colors(theme).panel.into()),
+                    border: iced::Border {
+                        color,
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }),
             );
         }
         if let Some(error) = &self.export.error {
