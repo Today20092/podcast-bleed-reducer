@@ -14,13 +14,13 @@ CleanSlate turns down microphone bleed in recorded podcasts. The owner labels sp
 
 ## Claim the work
 
-The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadmap. Before planning or implementation, read it and the [accepted specification](.scratch/offline-supervised-migration/spec.md). The [implementation sequence](.scratch/offline-supervised-migration/implementation.md) gives status and dependencies, and build tickets live in `.scratch/offline-supervised-editor/issues/`.
+The [map](.scratch/offline-supervised-migration/map.md) is the sole active roadmap. Before planning or implementation, read the newest entries at the top of the map and the parts of the [accepted specification](.scratch/offline-supervised-migration/spec.md) that cover your task. The [implementation sequence](.scratch/offline-supervised-migration/implementation.md) gives status and dependencies, and build tickets live in `.scratch/offline-supervised-editor/issues/`.
 
 1. Choose an unblocked implementation ticket. Every `Blocked by` ticket must be done; `ready-for-agent` only says the specification is ready.
-2. Claim it before editing.
+2. Claim it before editing: `scripts/ticket.ps1 claim <NN> -Owner t3/<thread-id>`.
 3. Complete its scoped acceptance checks and record the results in the ticket before marking it done.
 
-Documentation changes and small fixes follow the same steps. See the [tracker conventions](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when updating tickets. For ticket inventories, use context-mode to extract only status, dependencies and scope before returning results.
+A small documentation fix needs no ticket: record its scope and checks in the PR. Larger documentation changes and small code fixes follow the same steps. See the [tracker conventions](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when updating tickets. List unfinished tickets with `scripts/ticket.ps1 status`. Some efforts keep their own `.scratch/<feature>/issues/`; pass `-Tracker` to the script for those.
 
 ## Route the task
 
@@ -34,6 +34,7 @@ Routes add up: read **every** row that matches, not only the closest one. Then r
 | The website in `site/` or its workflow | [Website](docs/website.md) |
 | Smart Gate, Podcast or another plugin | [Paused plugins](docs/product-workspaces.md). The source is not on `main`; plugin work needs the owner to reopen it. |
 | Build scripts, CI, branches or worktrees | [Branch and build workflow](docs/branch-workflow.md) |
+| Updater or update signing | [Update signing](docs/update-signing.md). The private key stays with the owner, outside the repository and CI. |
 | Version choice, release-status wording or a release | [Releases](docs/releasing.md), including its [versioning and stability policy](docs/releasing.md#versioning-and-stability) |
 | Detector comparison | Commit `6a60cc2` is the frozen baseline when the acceptance ticket requires it. See the [benchmark protocol](VERIFICATION.md#benchmark-protocol). |
 
@@ -54,6 +55,7 @@ The map and implementation sequence are dated logs: the newest entry on a topic 
 
 ## Change the code
 
+- Build and test through `scripts/check.ps1`, not bare `cargo`, which skips the build guard and shared cache. While editing use `-Local -Fast` or `-Local -Test <name>`; run `-Local` before the PR. See [local check modes](docs/development.md#local-check-modes).
 - Fix the root cause in the layer that owns the behavior. Update its callers, tests, fixtures and docs in the same change.
 - Choose the smallest coherent solution, judged by the lifetime cost of understanding, testing and changing it. Reuse established project patterns. Record unrelated cleanup separately.
 - Discover code with `rg` and targeted reads. Use the code graph for cross-module callers and impact, and index this checkout first if its coverage is absent or from an old branch.

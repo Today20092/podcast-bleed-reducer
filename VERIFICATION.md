@@ -12,7 +12,7 @@ Pick checks by what the change can break. Run every row that matches, plus the t
 | Detector, gain, playback or export | Focused tests | The same, plus a [listening check](#listening-check) |
 | `scripts/` or workflows | The matching `scripts/test-*.ps1` | `scripts/check.ps1 -Local` |
 
-`check.ps1 -Local` runs the script fixtures, formatting, strict Clippy and all tests that are not ignored. GitHub runs the same checks without `-Local` on Windows, Linux and both Mac architectures.
+`check.ps1 -Local` runs the script fixtures, formatting, strict Clippy and all tests that are not ignored. GitHub runs the same checks without `-Local` on Windows x64, Linux x64 and macOS Apple Silicon.
 
 ### Commands in docs
 
@@ -22,7 +22,7 @@ Never run a command as a docs check if it deletes or overwrites other work, chan
 
 ### Focused tests
 
-From the repository root in PowerShell 7:
+For one test or module, use `scripts/check.ps1 -Local -Test <name>`, which fails when nothing matches. To run whole test files, run this from the repository root in PowerShell 7:
 
 ```powershell
 $settings = & ./scripts/local-build-settings.ps1
