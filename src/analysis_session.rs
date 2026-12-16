@@ -247,7 +247,8 @@ impl AnalysisSession {
             EditorAnalysisIdentity::capture(project).map_err(|error| error.to_string())?;
         self.generation += 1;
         let sources = project.source_stamps().map_err(|error| error.to_string())?;
-        let cache_directory = crate::storage::working_directory(project.path())
+        // Keyed by source fingerprint, so every copy of a project shares the decoded audio.
+        let cache_directory = crate::storage::root()
             .map_err(|error| error.to_string())?
             .join("analysis-cache");
         let source_project = project.clone();
@@ -653,6 +654,50 @@ mod tests {
         let flag = session.stall();
         session.suspend();
         assert!(flag.load(Ordering::Relaxed) && !session.is_busy());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_reopened_copy_reuses_the_decoded_analysis_audio() {
+        let (root, mut project, _audio) = fixture::session();
+        // Every decoded analysis copy of these sources in working storage, with its write time.
+        let decoded = |project: &Project| {
+            let mut found = vec![];
+            let mut folders = vec![crate::storage::root().unwrap()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.file_name() == Some("identity.json".as_ref())
+                        && std::fs::read_to_string(&path).is_ok_and(|identity| {
+                            project
+                                .sources
+                                .iter()
+                                .any(|source| identity.contains(&source.fingerprint))
+                        })
+                    {
+                        found.push((path.clone(), entry.metadata().unwrap().modified().unwrap()));
+                    }
+                }
+            }
+            found.sort();
+            found
+        };
+        let mut session = AnalysisSession::default();
+        session.request_analysis(&project);
+        assert_eq!(settle(&mut session, &mut project), [AnalysisUpdate::Installed]);
+        let first = decoded(&project);
+        assert_eq!(first.len(), project.sources.len());
+
+        // Opening a named project edits a new local copy at a new path.
+        let mut reopened = Project::open(project.path()).unwrap();
+        assert!(reopened.localize_for_editing().unwrap());
+        let mut session = AnalysisSession::default();
+        session.request_analysis(&reopened);
+        assert_eq!(settle(&mut session, &mut reopened), [AnalysisUpdate::Installed]);
+        assert_eq!(decoded(&reopened), first, "no source was decoded again");
+        std::fs::remove_dir_all(reopened.path().parent().unwrap()).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

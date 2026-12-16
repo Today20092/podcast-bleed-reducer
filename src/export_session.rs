@@ -8,12 +8,14 @@ use crate::{
     RenderState, SupervisedRenderSnapshot, analysis_session::CurrentAnalysis,
 };
 use std::{
+    fs,
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc,
     },
+    time::{Duration, SystemTime},
 };
 
 pub(crate) struct ExportDialog {
@@ -230,6 +232,7 @@ impl ExportSession {
                     Err(error) => format!("WAV preparation failed validation: {error}"),
                     Ok(()) => {
                         self.check_prepared(project);
+                        prune_renders(project, SystemTime::now());
                         deliver = rendering.then.take();
                         "WAV files prepared Â· ready to save".into()
                     }
@@ -253,6 +256,42 @@ impl ExportSession {
             && self.error.is_none()
             && project.sources.iter().all(|source| source.available)
             && matches!(project.render(), RenderState::Current { identity } if identity.is_file())
+    }
+}
+
+/// How long a render folder another process left may still be in use.
+const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Delete the render folders `project` no longer points to: this process's earlier renders, and
+/// those another process left more than a day ago, since a recent one may belong to another
+/// running CleanSlate. Only the project's own private `renders` folder is touched; a folder that
+/// cannot be removed stays for the next render.
+fn prune_renders(project: &Project, now: SystemTime) {
+    let (Some(record), Ok(working)) = (
+        project.render_record(),
+        crate::storage::working_directory(project.path()),
+    ) else {
+        return;
+    };
+    let renders = working.join("renders");
+    let Some(accepted) = record
+        .report
+        .parent()
+        .filter(|accepted| accepted.parent() == Some(renders.as_path()))
+    else {
+        return;
+    };
+    let ours = format!("{}-", std::process::id());
+    for entry in fs::read_dir(&renders).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let abandoned = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified + ABANDONED < now);
+        if path != accepted && (entry.file_name().to_string_lossy().starts_with(&ours) || abandoned)
+        {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 
@@ -356,6 +395,46 @@ mod tests {
             update.message
         );
         assert!(destination.is_dir() && !session.is_busy());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_accepted_render_removes_the_renders_nothing_points_to() {
+        let (root, mut project, analysis) = analyzed();
+        let renders = crate::storage::working_directory(project.path())
+            .unwrap()
+            .join("renders");
+        // A render of another running CleanSlate, which may still be delivering from it.
+        let foreign = renders.join(format!("{}-1-1", u32::MAX));
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("report.json"), b"{}").unwrap();
+        let mut session = ExportSession::default();
+        let mut accepted = vec![];
+        for _ in 0..2 {
+            let current = analysis.current_snapshot(&project, false).unwrap();
+            session.prepare_render(&project, current, None).unwrap();
+            let update = settle(&mut session, &mut project);
+            assert_eq!(update.message, "WAV files prepared · ready to save");
+            let report = &project.render_record().unwrap().report;
+            accepted.push(report.parent().unwrap().to_owned());
+        }
+        let left = || {
+            let mut left: Vec<_> = std::fs::read_dir(&renders)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            left.sort();
+            left
+        };
+        let mut expected = vec![accepted[1].clone(), foreign.clone()];
+        expected.sort();
+        assert_eq!(left(), expected, "the first render was replaced");
+        assert!(session.is_ready(&project));
+
+        // A day later the other process's folder counts as abandoned.
+        prune_renders(&project, SystemTime::now() + ABANDONED * 2);
+        assert_eq!(left(), [accepted[1].clone()]);
+        assert!(session.is_ready(&project));
         std::fs::remove_dir_all(root).unwrap();
     }
 
