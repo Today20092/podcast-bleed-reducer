@@ -24,7 +24,7 @@ See the [two-microphone illustration](acoustic-evidence.md#a-simple-example) for
 
 ## The process
 
-The calculation order is: prepare analysis audio, measure fixed speech and acoustic evidence, use references to fit room and bleed relationships, build labeled feature rows, train one model per track, estimate ownership throughout the recording, apply decisions and human truth, then compose gain. The steps below start with your labels because you supply them before pressing Analyze. The diagram groups learning and whole-recording use; training itself needs measurements from the labeled frames first.
+The calculation order is: prepare analysis audio, measure fixed speech and acoustic evidence, use references to fit room and bleed relationships, build labeled feature rows, train one model per track, estimate ownership throughout the recording, apply decisions and human truth, then compose gain. The steps below start with your labels because you supply them before pressing Analyze. The diagram groups learning and whole-recording use; training itself needs measurements from the labeled frames first. The first two steps do not depend on labels, so CleanSlate runs them in the background while you listen and label.
 
 [![How examples become a gain curve.](diagrams/ownership.svg)](diagrams/ownership.svg)
 

@@ -139,6 +139,8 @@ On `codex/fabfilter-controls`, ticket 58 replaces the timeline toolbar artwork w
 
 Analyze reports source integrity checks, the current track during audio preparation, decoded recording position while making a new analysis copy, and track/recording position during speech detection. Cached copies are checked without displaying invented decoding progress. Later stages identify example checking, acoustic measurement, learning, timeline processing and preview construction. Elapsed wall time and Cancel analysis remain available throughout the job.
 
+Analysis audio, acoustic facts and speech detection need no examples, so they start in the background once a project with synchronized, available sources opens or a track is added. The inspector shows the stage under "Getting ready to analyze". Analyze pressed meanwhile waits for that work and continues from it; Cancel analysis leaves it running. Loading other sources, opening another project or closing the app cancels it.
+
 After successful result installation, the message area reports total elapsed time and measured source-check, audio-preparation, example-check, speaker-analysis and timeline times. Recording position describes audio already processed, not estimated time remaining. This feedback does not establish a processing speedup or long-session qualification.
 
 ## Hot reload assessment
