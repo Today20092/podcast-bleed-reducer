@@ -1,7 +1,7 @@
 # Cover recorder split takes with tests
 
-Status: open
-Assignee:
+Status: claimed
+Assignee: t3/c2cb2cf7
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
