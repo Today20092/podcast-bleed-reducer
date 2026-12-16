@@ -604,7 +604,11 @@ mod tests {
         project.remove_reference_label(quiet).unwrap();
         session.mark_stale();
         session.request_analysis(&project);
-        assert_eq!(session.rejected_examples(), [quiet], "kept while the next run works");
+        assert_eq!(
+            session.rejected_examples(),
+            [quiet],
+            "kept while the next run works"
+        );
         settle(&mut session, &mut project);
         assert!(session.rejected_examples().is_empty() && session.error.is_none());
         std::fs::remove_dir_all(root).unwrap();
