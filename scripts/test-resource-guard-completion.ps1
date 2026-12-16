@@ -38,3 +38,19 @@ if ($escape.reason -ne 'containment-escape' -or $escape.status -ne 'failed') { t
 if ($escapedId -notin @($escape.escaped_process_ids)) { throw 'The escaped descendant PID is missing from the receipt.' }
 if (-not $escape.cleanup_verified -or (Get-Process -Id $escapedId -ErrorAction SilentlyContinue)) { throw 'The escaped descendant was not stopped.' }
 Write-Output "Resource guard escaped-descendant detection passed; evidence: $temporary"
+
+# Ticket 109: MSVC's VCTIP.EXE helper outlives the linker for many minutes. After the root exits,
+# it alone must not hold the run (and the global lock); cleanup stops it. PING.EXE stands in for it.
+$helper = Join-Path $temporary 'VCTIP.EXE'
+Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $helper
+$helperIdPath = Join-Path $temporary 'helper-id.txt'
+$helperReceipt = Join-Path $temporary 'helper.json'
+$helperRoot = "(Start-Process -FilePath '$helper' -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru).Id | Set-Content -LiteralPath '$helperIdPath'; exit 0"
+# A non-packaged root, so the helper stays in the job (see the escape case above).
+& $guard -FilePath $desktopShell -ArgumentList @('-NoProfile','-Command',$helperRoot) -ReceiptPath $helperReceipt -TimeoutSeconds 30
+$helperResult = Get-Content -LiteralPath $helperReceipt -Raw | ConvertFrom-Json
+$helperId = [int](Get-Content -LiteralPath $helperIdPath -Raw)
+if ($helperResult.status -ne 'done' -or $helperResult.exit_code -ne 0 -or $helperResult.elapsed_seconds -ge 20) { throw "The lingering helper held the run: $($helperResult.reason) after $($helperResult.elapsed_seconds) s." }
+if ($helperId -notin @($helperResult.stopped_helper_process_ids)) { throw 'The stopped helper PID is missing from the receipt.' }
+if (-not $helperResult.cleanup_verified -or (Get-Process -Id $helperId -ErrorAction SilentlyContinue)) { throw 'The helper was not stopped.' }
+Write-Output "Resource guard lingering-helper completion passed; evidence: $temporary"

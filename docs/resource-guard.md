@@ -24,6 +24,11 @@ The root process is created suspended, assigned to a Windows Job Object and
 resumed. Its job has kill-on-close enabled, with no memory-limit flags. Failure to
 assign the root fails before execution. A timeout or cancellation stops the
 recorded owned job; normal completion waits for its recorded processes to exit.
+The one exception is MSVC's telemetry helper `VCTIP.EXE`, which `link.exe` and
+`cl.exe` start and which can stay alive for many minutes after a build. Once the
+root has exited and only `VCTIP.EXE` job members remain, the run finishes with the
+root's exit code. Cleanup stops those members with the job, and the receipt lists
+them in `stopped_helper_process_ids`.
 The sequential plugin-host runner retains its 90-second outer timeout and each
 host's own 30-second deadline and isolated child cache.
 
@@ -73,12 +78,18 @@ When the root exits before other recorded job members, an adjacent
 `.diagnostics.log` records its exit, active count and actual job PIDs. The final
 receipt includes `root_exit_code` and `remaining_process_ids`.
 
+`resource-guard.cs` declares its types in a versioned namespace
+(`CleanSlate.Build.V2`). A PowerShell process keeps the first copy it loads, so
+rename the namespace when a public member changes. Other worktrees can then run
+the old and new wrappers in the same process.
+
 ## Verification
 
 Run `scripts/test-resource-guard.ps1` and
 `scripts/test-resource-guard-completion.ps1`. They verify native job flags have
 no memory limits, output/exit propagation, timeout, nested execution, lock
-exclusion, controller-death cleanup and delayed-child completion. No allocation
+exclusion, controller-death cleanup, delayed-child completion, escaped
+descendants and a lingering `VCTIP.EXE` helper. No allocation
 stress or low-memory refusal fixture remains. Evidence is retained in fresh
 temporary directories.
 

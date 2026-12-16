@@ -6,7 +6,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace CleanSlate.Build {
+// A PowerShell process keeps the first type it loads: rename the namespace whenever a public member changes.
+namespace CleanSlate.Build.V2 {
     public sealed class MemorySample {
         public ulong AvailablePhysical, AvailableCommit;
     }
