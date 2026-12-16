@@ -1,19 +1,11 @@
 ---
+import Icon, { type IconName } from '@/components/ui/Icon.astro';
 import { docs } from '@/data/site';
 
-const limits = [
-  {
-    title: 'Tracks must already line up',
-    body: 'Import tracks that are already synchronized, one dedicated microphone per person. CleanSlate does not align them for you.',
-  },
-  {
-    title: 'Listen before you export',
-    body: 'The analysis gives estimates, not guarantees. Listen to the Removed audio in particular. Quiet overlapping speech needs good examples.',
-  },
-  {
-    title: 'It does one job',
-    body: 'CleanSlate reduces bleed. Do the rest of your production in the audio editor you already use.',
-  },
+const limits: { icon: IconName; title: string; body: string }[] = [
+  { icon: 'audio-lines', title: 'Tracks must be in sync', body: 'CleanSlate does not align them.' },
+  { icon: 'headphones', title: 'Listen before you export', body: 'Results are estimates. No benchmarks yet.' },
+  { icon: 'info', title: 'Bleed only', body: 'Mix in the editor you already use.' },
 ];
 ---
 
@@ -24,34 +16,44 @@ const limits = [
       {
         limits.map((l) => (
           <li>
-            <h3>{l.title}</h3>
-            <p>{l.body}</p>
+            <Icon name={l.icon} class="limit-icon" />
+            <div>
+              <h3>{l.title}</h3>
+              <p>{l.body}</p>
+            </div>
           </li>
         ))
       }
     </ul>
-    <p class="more">
-      No independent quality benchmarks exist yet. See the <a href={docs('README.md#defaults-and-limits')}
-        >defaults and limits</a
-      > for details.
-    </p>
+    <p class="more"><a href={docs('README.md#defaults-and-limits')}>Defaults and limits</a></p>
   </div>
 </section>
 
 <style>
   ul {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-    gap: 2rem 3rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1.75rem 3rem;
     margin: 2rem 0 0;
     padding: 0;
     list-style: none;
   }
+  li {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+  }
+  li :global(.limit-icon) {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    color: var(--accent);
+  }
   h3 {
-    font-size: 1.25rem;
+    font-size: 1.2rem;
   }
   li p {
-    margin: 0.5rem 0 0;
+    margin: 0.3rem 0 0;
     color: var(--muted-foreground);
   }
   .more {

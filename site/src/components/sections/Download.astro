@@ -1,4 +1,5 @@
 ---
+import Icon, { type IconName } from '@/components/ui/Icon.astro';
 import type { Download, Release } from '@/lib/releases';
 import { docs, site } from '@/data/site';
 
@@ -9,133 +10,185 @@ interface Props {
 
 const { release, downloads } = Astro.props;
 const version = release?.tag.replace(/^v/, '') ?? '';
+const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 'apple', linux: 'linux' };
 ---
 
 <section class="band" id="download" aria-labelledby="download-title">
   <div class="wrap">
-    <h2 class="band-title" id="download-title">Download CleanSlate {version}</h2>
-    <p class="band-lede">
-      The desktop app for your computer. It runs without Python, a model download or an internet connection. Each package
-      has a matching SHA-256 checksum file.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="download-title">Download CleanSlate {version}</h2>
+      <p class="band-lede">Free. Runs offline, with no Python or model download.</p>
+    </header>
 
     {
       downloads.length === 0 && (
         <p class="empty">
-          No stable package is published right now. Earlier and preview builds are listed under{' '}
-          <a href="#whats-new">What's new</a> and on <a href={`${site.repoUrl}/releases`}>GitHub</a>.
+          No stable package is published right now. See <a href="#whats-new">What's new</a> or{' '}
+          <a href={`${site.repoUrl}/releases`}>GitHub</a>.
         </p>
       )
     }
+    <p class="mobile-note" data-mobile-note hidden>
+      <Icon name="info" /> CleanSlate is a desktop app. Open this page on your computer to download it.
+    </p>
     <ul class="downloads">
       {
         downloads.map((d) => (
-          <li>
-            <div class="platform">
-              <h3>{d.platform}</h3>
-              <p>{d.requirement}</p>
-            </div>
-            <p class="how">{d.howTo}</p>
-            <div class="get">
-              <a class="button primary" href={d.url}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
-                Download<span class="visually-hidden"> for {d.platform}</span>
+          <li data-os={d.os}>
+            <Icon name={logo[d.os]} class="logo" />
+            <h3>
+              {d.platform}{' '}
+              <span class="yours" hidden>
+                Your system
+              </span>
+            </h3>
+            <p class="req">{d.requirement}</p>
+            <a class="button" href={d.url}>
+              <Icon name="download" />
+              Download<span class="visually-hidden"> for {d.platform}</span>
+            </a>
+            <p class="file mono">
+              {d.sizeMb} MB ·{' '}
+              <a href={d.sha256Url}>
+                SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
               </a>
-              <p class="file mono">
-                {d.file} · {d.sizeMb} MB ·{' '}
-                <a href={d.sha256Url}>
-                  SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
-                </a>
-              </p>
-            </div>
+            </p>
+            <p class="how">{d.howTo}</p>
+            <details>
+              <summary>
+                Won't open?<span class="visually-hidden"> {d.platform}</span>
+              </summary>
+              <p>{d.blocked}</p>
+            </details>
           </li>
         ))
       }
     </ul>
 
-    <div class="notes">
-      <p>
-        Mac packages need Apple silicon; v1.0.0 is the last release for Intel Macs. Windows and Linux packages after
-        v1.0.0 need an x86-64-v3 processor (AVX2, about 2015 or newer). If Linux cannot mount the AppImage, run it with
-        <code>--appimage-extract-and-run</code>.
-      </p>
-      <p>
-        Windows packages are unsigned. Mac packages are ad-hoc signed and not notarized, so your system may ask you to
-        approve them before they open. <a href={docs('docs/releasing.md')}>How releases are built and checked</a>. To
-        build from source, follow the <a href={docs('docs/development.md')}>developer guide</a>.
-      </p>
-    </div>
+    <p class="notes">
+      Mac: Apple silicon only; 1.0.0 is the last Intel release. After 1.0.0, Windows and Linux need an AVX2 processor
+      (about 2015 or newer). Windows builds are unsigned; Mac builds are not notarized.{' '}
+      <a href={docs('docs/releasing.md')}>How releases are checked</a> ·{' '}
+      <a href={docs('docs/development.md')}>Build from source</a>
+    </p>
   </div>
 </section>
+
+<script>
+  // Same check as the hero: only Windows is reliable. Browsers report Apple silicon Macs as Intel,
+  // and Chromium's reduced user agent always says "Linux x86_64". No match leaves every row secondary.
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad/.test(ua)) {
+    document.querySelector<HTMLElement>('[data-mobile-note]')!.hidden = false;
+  } else if (/Windows/.test(ua)) {
+    const row = document.querySelector<HTMLElement>('.downloads li[data-os="windows"]');
+    row?.querySelector<HTMLElement>('.yours')!.removeAttribute('hidden');
+    row?.querySelector('.button')!.classList.add('primary');
+  }
+</script>
 
 <style>
   .downloads {
     display: grid;
-    grid-template-columns: minmax(12rem, 1fr) minmax(14rem, 1.4fr) auto;
-    column-gap: 2.5rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2.5rem 1.5rem;
     margin: clamp(2rem, 4vw, 3rem) 0 0;
     padding: 0;
     list-style: none;
-    border-top: 2px solid var(--foreground);
   }
-  li {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    align-items: center;
-    row-gap: 1rem;
-    padding-block: 1.5rem;
-    border-bottom: 1px solid var(--rule);
+  @media (min-width: 64rem) {
+    .downloads {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
-  h3 {
-    font-size: 1.35rem;
-  }
-  .platform p {
-    margin: 0.25rem 0 0;
-    color: var(--muted-foreground);
-    font-size: 0.95rem;
-  }
-  .how {
-    margin: 0;
-    max-width: 48ch;
-  }
-  .get {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.5rem;
-  }
-  .file {
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.78rem;
-    overflow-wrap: anywhere;
-    text-align: right;
-  }
-  .notes {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-    gap: 0 3rem;
-    margin-top: 1.75rem;
-    color: var(--muted-foreground);
-    font-size: 0.95rem;
-  }
-  .notes p {
-    margin: 0.75rem 0 0;
-  }
-  .empty {
-    margin: 2rem 0 0;
-  }
-  /* Stacks early enough to survive WCAG 1.4.12 text-spacing overrides. */
-  @media (max-width: 64rem) {
+  @media (max-width: 30rem) {
     .downloads {
       grid-template-columns: 1fr;
     }
-    .get {
-      align-items: flex-start;
-    }
-    .file {
-      text-align: left;
-    }
+  }
+  li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding-top: 1.5rem;
+    border-top: 2px solid var(--foreground);
+  }
+  li :global(.logo) {
+    width: 2rem;
+    height: 2rem;
+  }
+  h3 {
+    margin-top: 1rem;
+    font-size: 1.25rem;
+  }
+  .req {
+    margin: 0.2rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+  }
+  .yours {
+    display: inline-block;
+    margin-inline-start: 0.35rem;
+    padding: 0.05rem 0.45rem;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    font: 600 0.75rem/1.4 var(--font-body);
+    letter-spacing: 0;
+    vertical-align: middle;
+  }
+  .yours[hidden] {
+    display: none;
+  }
+  .button {
+    margin-top: 1rem;
+  }
+  .file {
+    margin: 0.5rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.78rem;
+  }
+  .how {
+    margin: 1rem 0 0;
+    font-size: 0.95rem;
+  }
+  details {
+    margin-top: 0.4rem;
+    font-size: 0.9rem;
+    color: var(--muted-foreground);
+  }
+  summary {
+    cursor: pointer;
+    padding-block: 0.4rem;
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 0.2em;
+  }
+  details p {
+    margin: 0.25rem 0 0;
+    overflow-wrap: anywhere;
+  }
+  .mobile-note {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: clamp(2rem, 4vw, 3rem) 0 0;
+  }
+  .mobile-note[hidden] {
+    display: none;
+  }
+  .mobile-note :global(.icon) {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--accent);
+  }
+  .notes {
+    margin: 2.5rem 0 0;
+    max-width: var(--measure);
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+  }
+  .empty {
+    margin: 2rem 0 0;
   }
 </style>

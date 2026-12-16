@@ -5,17 +5,13 @@ import { site } from '@/data/site';
 <section class="band support" id="support" aria-labelledby="support-title">
   <div class="wrap layout">
     <div>
-      <h2 class="band-title" id="support-title">Free to use. Support it if it helps.</h2>
-      <p class="band-lede">
-        I make a lot of podcasts and wanted a local tool without a monthly automixing fee. The whole app stays free. If
-        CleanSlate helps your show, an optional one-time payment pays for maintenance, testing and reliable packages. It
-        does not buy a promise of future features.
-      </p>
+      <h2 class="band-title" id="support-title">Free. Support it if it helps.</h2>
+      <p class="band-lede">I built it to skip a monthly automixer fee. Tips pay for upkeep and testing.</p>
     </div>
     <div class="actions">
       <a class="button primary" href={site.koFiUrl}>Pay what you want on Ko-fi</a>
       <a class="button" href={site.sponsorsUrl}>Sponsor on GitHub</a>
-      <a class="button" href={site.issuesUrl}>Report a bug or idea</a>
+      <p class="issues">Bug or idea? <a href={site.issuesUrl}>Open an issue</a>.</p>
     </div>
   </div>
 </section>
@@ -36,6 +32,11 @@ import { site } from '@/data/site';
   .actions .button {
     justify-content: center;
   }
+  .issues {
+    margin: 0.25rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
   @media (max-width: 52rem) {
     .layout {
       grid-template-columns: 1fr;
@@ -43,6 +44,9 @@ import { site } from '@/data/site';
     .actions {
       flex-direction: row;
       flex-wrap: wrap;
+    }
+    .issues {
+      flex-basis: 100%;
     }
   }
 </style>
