@@ -8,11 +8,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'The local resource guard requires Windows Job Object containment.' }
-if (-not ('CleanSlate.Build.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
+if (-not ('CleanSlate.Build.V2.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
 $executable = (Get-Command $FilePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
 # An inherited string alone never bypasses the lock: verify membership in that live job.
-if ([CleanSlate.Build.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
+if ([CleanSlate.Build.V2.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
     if ($ReceiptPath) { throw 'Nested guarded work uses the outer task receipt; omit ReceiptPath.' }
     Push-Location -LiteralPath $WorkingDirectory
     try {
@@ -46,6 +46,8 @@ $receipt = [ordered]@{
     process_id=$null
     root_exit_code=$null
     remaining_process_ids=@()
+    escaped_process_ids=@()
+    stopped_helper_process_ids=@()
     job_limit_flags=$null
     cleanup_verified=$true
     elapsed_seconds=0
@@ -64,15 +66,15 @@ try {
     $mutex = [Threading.Mutex]::new($false, 'Global\CleanSlate.HeavyTask.v1')
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { $receipt.reason='heavy-task-busy'; throw 'Another workspace owns the global heavy-task lock.' }
-    $memory = [CleanSlate.Build.OwnedTask]::Memory()
+    $memory = [CleanSlate.Build.V2.OwnedTask]::Memory()
     $receipt.minimum_available_physical_bytes=$memory.AvailablePhysical
     $receipt.minimum_available_commit_bytes=$memory.AvailableCommit
     $receipt.competing_processes=@(Get-Process -Name cargo,rustc,rust-analyzer,link,lld-link,ida,ida64,ghidra -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
     if ($receipt.competing_processes.Count) { $receipt.reason='unowned-heavy-process'; throw 'An existing compiler/analyzer must finish before starting this task.' }
-    $task = [CleanSlate.Build.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
+    $task = [CleanSlate.Build.V2.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
     $receipt.process_id=$task.ProcessId
     while ($true) {
-        $sample=$task.Sample(); $memory=[CleanSlate.Build.OwnedTask]::Memory()
+        $sample=$task.Sample(); $memory=[CleanSlate.Build.V2.OwnedTask]::Memory()
         $receipt.remaining_process_ids=@($sample.ProcessIds)
         $receipt.job_limit_flags=$sample.JobLimitFlags
         $remaining = @()
@@ -83,14 +85,18 @@ try {
             Add-Content -LiteralPath $diagnosticPath -Value "Owned root exited: $($sample.RootExitCode); active job processes: $($sample.ActiveProcesses); job PIDs: $($sample.ProcessIds -join ','); names: $($remaining -join ',')"
         }
         # The MSVC linker leaves its telemetry (vctip) running; waiting for it held the lock until timeout. Stop() ends it below.
-        $onlyTelemetry = $remaining.Count -and -not @($remaining | Where-Object { $_ -ne 'vctip' }).Count
+        # A console host in the job only serves a live console client, here vctip, and exits with it.
+        $onlyTelemetry = ($remaining -contains 'vctip') -and -not @($remaining | Where-Object { $_ -notin 'vctip','conhost' }).Count
         $receipt.peak_private_bytes=[Math]::Max($receipt.peak_private_bytes,[long]$sample.PrivateBytes)
         $receipt.peak_working_set_bytes=[Math]::Max($receipt.peak_working_set_bytes,[long]$sample.WorkingSetBytes)
         $receipt.peak_job_commit_bytes=[Math]::Max($receipt.peak_job_commit_bytes,[long]$sample.PeakCommitBytes)
         $receipt.max_active_processes=[Math]::Max($receipt.max_active_processes,[int]$sample.ActiveProcesses)
         $receipt.minimum_available_physical_bytes=[Math]::Min([long]$receipt.minimum_available_physical_bytes,[long]$memory.AvailablePhysical)
         $receipt.minimum_available_commit_bytes=[Math]::Min([long]$receipt.minimum_available_commit_bytes,[long]$memory.AvailableCommit)
+        # A descendant outside the job is neither measured nor covered by job cleanup: fail closed and stop it.
+        if ($sample.EscapedProcessIds.Count) { $receipt.escaped_process_ids=@($sample.EscapedProcessIds); $receipt.reason='containment-escape'; break }
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { $receipt.reason='timeout'; break }
+        if ($onlyTelemetry) { $receipt.stopped_helper_process_ids=@($sample.ProcessIds) }
         if ($sample.ActiveProcesses -eq 0 -or $onlyTelemetry) {
             $receipt.exit_code=$task.ExitCode
             if ($receipt.exit_code -eq 0) { $receipt.reason='completed'; $receipt.status='done' } else { $receipt.reason='command-failed' }

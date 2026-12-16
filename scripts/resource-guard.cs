@@ -1,11 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace CleanSlate.Build {
+// A PowerShell process keeps the first type it loads: rename the namespace whenever a public member changes.
+namespace CleanSlate.Build.V2 {
     public sealed class MemorySample {
         public ulong AvailablePhysical, AvailableCommit;
     }
@@ -14,10 +16,14 @@ namespace CleanSlate.Build {
         public int[] ProcessIds;
         public uint? RootExitCode;
         public uint JobLimitFlags;
+        public int[] EscapedProcessIds;
         public ulong PrivateBytes, WorkingSetBytes, PeakCommitBytes;
     }
     public sealed class OwnedTask : IDisposable {
         IntPtr job, process;
+        // Descendants seen so far (PID -> creation time) and handles to those found outside the job.
+        readonly Dictionary<int, long> lineage = new Dictionary<int, long>();
+        readonly Dictionary<int, IntPtr> escaped = new Dictionary<int, IntPtr>();
         public uint ProcessId { get; private set; }
         public string JobName { get; private set; }
         [StructLayout(LayoutKind.Sequential)] struct MemoryStatus {
@@ -53,6 +59,17 @@ namespace CleanSlate.Build {
         }
         [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr Process, Thread; public uint Id, ThreadId; }
         [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes { public int Size; public IntPtr Descriptor; public int Inherit; }
+        [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct ProcessEntry {
+            public uint Size, Usage, Id; public UIntPtr Heap; public uint Module, Threads, ParentId; public int Priority; public uint Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Executable;
+        }
+        [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref uint size);
+        static readonly string ConsoleHost=Path.Combine(Environment.SystemDirectory, "conhost.exe");
+        [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr OpenJobObject(uint access, bool inherit, string name);
@@ -121,7 +138,7 @@ namespace CleanSlate.Build {
                     Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true, 0x08000004, IntPtr.Zero, directory, ref startup, out info));
                 } finally { Environment.SetEnvironmentVariable("CLEANSLATE_RESOURCE_JOB", previous); }
                 process=info.Process; thread=info.Thread; ProcessId=info.Id;
-                try { Check(AssignProcessToJobObject(job, process)); Check(ResumeThread(thread) != UInt32.MaxValue); }
+                try { Check(AssignProcessToJobObject(job, process)); lineage[(int)ProcessId]=Created(process); Check(ResumeThread(thread) != UInt32.MaxValue); }
                 catch { TerminateProcess(process, 125); throw; }
             } catch { Dispose(); throw; }
             finally {
@@ -150,16 +167,72 @@ namespace CleanSlate.Build {
                     catch (InvalidOperationException) { }
                 }
             } finally { Marshal.FreeHGlobal(ids); }
+            TrackDescendants(sample.ProcessIds);
+            sample.EscapedProcessIds=new List<int>(escaped.Keys).ToArray();
             return sample;
+        }
+        static long Created(IntPtr handle) { long created, exited, kernel, user; Check(GetProcessTimes(handle, out created, out exited, out kernel, out user)); return created; }
+        // True unless the PID now names a different, newer process (PID reuse after the recorded one exited).
+        static bool StillRecorded(int id, long created) {
+            IntPtr h=OpenProcess(0x1000, false, id);
+            if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 87; // 87: no such process, so the recorded one exited.
+            try { long now, exited, kernel, user; return GetProcessTimes(h, out now, out exited, out kernel, out user) && now == created; }
+            finally { CloseHandle(h); }
+        }
+        // Windows starts the console host for each console client outside the client's job; it exits with that client.
+        static bool IsConsoleHost(IntPtr h) {
+            var name=new StringBuilder(1024); uint size=(uint)name.Capacity;
+            return QueryFullProcessImageNameW(h, 0, name, ref size) && String.Equals(name.ToString(), ConsoleHost, StringComparison.OrdinalIgnoreCase);
+        }
+        // Job statistics only cover members. Some launches leave the job (ticket 109: non-packaged children of
+        // the MSIX-packaged pwsh), so walk the parent links of every recorded process and keep a handle to any
+        // descendant outside the job. Sampling can miss a descendant whose whole life falls between samples.
+        void TrackDescendants(int[] members) {
+            foreach (int id in members) {
+                if (lineage.ContainsKey(id)) continue;
+                IntPtr h=OpenProcess(0x1000, false, id);
+                if (h == IntPtr.Zero) continue; // Exited since the job query.
+                try { lineage[id]=Created(h); } finally { CloseHandle(h); }
+            }
+            var entries=new List<KeyValuePair<int,int>>();
+            IntPtr snapshot=CreateToolhelp32Snapshot(2, 0); Check(snapshot != new IntPtr(-1));
+            try {
+                var entry=new ProcessEntry { Size=(uint)Marshal.SizeOf(typeof(ProcessEntry)) };
+                for (bool more=Process32FirstW(snapshot, ref entry); more; more=Process32NextW(snapshot, ref entry))
+                    entries.Add(new KeyValuePair<int,int>((int)entry.Id, (int)entry.ParentId));
+            } finally { CloseHandle(snapshot); }
+            for (bool changed=true; changed;) {
+                changed=false;
+                foreach (var e in entries) {
+                    long parentCreated;
+                    if (lineage.ContainsKey(e.Key) || !lineage.TryGetValue(e.Value, out parentCreated)) continue;
+                    IntPtr h=OpenProcess(0x101001, false, e.Key); // Synchronize, query limited information and terminate.
+                    if (h == IntPtr.Zero) continue;
+                    long created, exited, kernel, user; bool contained;
+                    // Windows keeps a dead parent's PID in the child entry; only a child created after that parent is its descendant.
+                    if (!GetProcessTimes(h, out created, out exited, out kernel, out user) || created < parentCreated
+                        || !StillRecorded(e.Value, parentCreated) || !IsProcessInJob(h, job, out contained)) { CloseHandle(h); continue; }
+                    lineage[e.Key]=created; changed=true;
+                    if (contained || IsConsoleHost(h)) CloseHandle(h); else escaped[e.Key]=h;
+                }
+            }
         }
         public uint ExitCode { get { uint code; Check(GetExitCodeProcess(process, out code)); return code; } }
         public bool Stop() {
             Check(TerminateJobObject(job, 125));
+            // The held handles pin each escaped process's identity, so this cannot reach a reused PID.
+            foreach (IntPtr h in escaped.Values) TerminateProcess(h, 125);
             var timer=Stopwatch.StartNew();
-            while (Query<Accounting>(1).ActiveProcesses != 0 && timer.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(20);
+            while (!Stopped() && timer.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(20);
+            return Stopped();
+        }
+        bool Stopped() {
+            foreach (IntPtr h in escaped.Values) if (WaitForSingleObject(h, 0) != 0) return false;
             return Query<Accounting>(1).ActiveProcesses == 0;
         }
         public void Dispose() {
+            foreach (IntPtr h in escaped.Values) CloseHandle(h);
+            escaped.Clear();
             if (job != IntPtr.Zero) { CloseHandle(job); job=IntPtr.Zero; }
             if (process != IntPtr.Zero) { CloseHandle(process); process=IntPtr.Zero; }
         }

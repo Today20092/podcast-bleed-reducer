@@ -163,6 +163,8 @@ Low-memory work here used only deterministic rendering under [88's guard](../res
   -ReceiptPath 'C:/existing-directory/new-render-receipt.json'
 ```
 
+If `pwsh` is the Microsoft Store (MSIX) build, Windows starts Node and ImageMagick outside the guard's job. The guard then stops with `containment-escape` ([ticket 109](../../.scratch/offline-supervised-editor/issues/109-resource-guard-completion.md)). Use an MSI or zip install of PowerShell 7 as `-FilePath` instead.
+
 The renderer invokes installed Node/ImageMagick only. Geometry/control/contrast assertions precede rendering; twelve outputs are checked for exact physical dimensions and hashed. No Cargo/DAW/vendor process is launched. Native widgets, host DPI negotiation, live focus/gestures, motion feel and real DSP cannot be tested by these static PNGs.
 
 ## Acceptance mapping and review receipt
