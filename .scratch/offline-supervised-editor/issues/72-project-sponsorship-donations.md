@@ -1,8 +1,8 @@
 # Make project sponsorship visible in the GUI and repository
 
 Status: claimed
-Assignee: Codex
-Implementation readiness: needs-info (savings stage; optional purchase stage accepted)
+Assignee: t3/delegated-64ada2f7
+Implementation readiness: ready-for-agent
 Type: feature
 Blocked by: none
 Related: 63, 71
