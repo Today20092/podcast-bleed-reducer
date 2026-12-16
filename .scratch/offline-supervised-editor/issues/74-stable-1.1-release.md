@@ -1,10 +1,15 @@
 # Ship stable 1.1.0
 
-Status: in progress
+Status: superseded
+Consolidated into: 129
 Type: release
 Assignee: Codex
 Blocked by: none (72 and 73 done)
 Related: 68, 71, 72, 73
+
+## Superseded, 2026-12-16
+
+The owner superseded this release. Its `v1.1.0` tag and draft release identify October source, and `main` has moved on by many merges since. The unmet checks (final package and checksum verification, private signing, publication, the download-link update) move to [129](129-next-stable-release.md), which releases from current `main`. The `v1.1.0` tag and draft release are left as they are.
 
 ## Owner request — 2026-10-23
 

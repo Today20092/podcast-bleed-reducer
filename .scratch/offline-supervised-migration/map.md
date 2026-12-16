@@ -1,5 +1,7 @@
 # Plan the offline supervised CleanSlate migration
 
+2026-12-16 OWNER DECISIONS: [22](../offline-supervised-editor/issues/22-local-storage-cleanup.md) is done; the retired 12.6 GiB recovery `target` was deleted with the owner's approval. [74](../offline-supervised-editor/issues/74-stable-1.1-release.md) is superseded by [129](../offline-supervised-editor/issues/129-next-stable-release.md), a release from current `main` that waits for the owner. The time-saved stage of 72 moves to deferred [130](../offline-supervised-editor/issues/130-time-saved-feedback.md). Active work is the desktop app: 72, 100, 109 and 129.
+
 2026-12-14 OWNER DECISION, plugins paused: Smart Gate and Podcast are set aside to be rethought. Tickets 75, 76, 78, 80, 81, 82, 83, 85, 86, 93, 94, 103, 114, 115, 116 and 117 are deferred, and the plugin source left `main`. This supersedes every plugin entry below. [Paused plugins](../../docs/product-workspaces.md) lists the restore tag, branches and how to resume. Active work is the desktop app: 22, 72, 74, 100 and 109.
 
 2026-10-31 OWNER GUI CORRECTION: the owner rejects GUI117's first visual pass
