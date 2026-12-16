@@ -1,6 +1,8 @@
 //! Bounded native decoding into verified, disk-backed analysis-only copies.
 use crate::{RenderBlocker, SourceMetadata, storage::check_cancelled};
-use rubato::{FftFixedIn, Resampler};
+use rubato::{
+    Fft, FixedSync, Resampler, WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -396,7 +398,7 @@ fn conversion_chunk(rate: u32, output_rate: u32) -> Result<(usize, usize), Rende
     if rate == 0 {
         return Err(RenderBlocker("audio rate must be nonzero".into()));
     }
-    // Match pinned Rubato 0.16.2's gcd/subchunk geometry before it allocates.
+    // Match pinned Rubato 5.1.0's fixed-input gcd/subchunk geometry before it allocates.
     // Bound the FFT, not the nominal source rate: 7 kHz and 768 kHz can both be safe.
     const MAX_FFT_INPUT: usize = 1_048_576;
     const MAX_FFT_OUTPUT: usize = 65_536;
@@ -443,10 +445,10 @@ fn conversion_chunk(rate: u32, output_rate: u32) -> Result<(usize, usize), Rende
 struct StreamResampler {
     rate: u32,
     output_rate: u32,
-    converter: Option<FftFixedIn<f32>>,
+    converter: Option<Fft<f32>>,
     input: Vec<f32>,
     filled: usize,
-    output: Vec<Vec<f32>>,
+    output: Vec<f32>,
     skip: usize,
     native_count: u64,
     written: u64,
@@ -460,10 +462,19 @@ impl StreamResampler {
             None
         } else {
             let (chunk, output_max) = conversion_chunk(rate, output_rate)?;
-            let converter =
-                FftFixedIn::<f32>::new(rate as usize, output_rate as usize, chunk, 2, 1).map_err(
-                    |error| RenderBlocker(format!("analysis resampler could not start: {error}")),
-                )?;
+            // Two subchunks and BlackmanHarris2 keep the 0.16 FftFixedIn filter and geometry.
+            let converter = Fft::<f32>::new_custom(
+                rate as usize,
+                output_rate as usize,
+                chunk,
+                2,
+                1,
+                WindowFunction::BlackmanHarris2,
+                FixedSync::Input,
+            )
+            .map_err(|error| {
+                RenderBlocker(format!("analysis resampler could not start: {error}"))
+            })?;
             if converter.input_frames_max() > 4096 || converter.output_frames_max() > output_max {
                 return Err(RenderBlocker(
                     "resampler geometry disagrees with checked allocation bounds".into(),
@@ -473,12 +484,7 @@ impl StreamResampler {
         };
         let skip = converter.as_ref().map_or(0, Resampler::output_delay);
         let input = vec![0.0; converter.as_ref().map_or(0, Resampler::input_frames_max)];
-        let output = vec![vec![
-            0.0;
-            converter
-                .as_ref()
-                .map_or(0, Resampler::output_frames_max)
-        ]];
+        let output = vec![0.0; converter.as_ref().map_or(0, Resampler::output_frames_max)];
         Ok(Self {
             rate,
             output_rate,
@@ -522,9 +528,17 @@ impl StreamResampler {
     fn process(&mut self, limit: u64) -> Result<(), RenderBlocker> {
         let converter = self.converter.as_mut().unwrap();
         let count = converter.input_frames_next();
+        let failed = |error: &dyn std::fmt::Display| {
+            RenderBlocker(format!("analysis resampling failed: {error}"))
+        };
+        let frames = self.output.len();
+        let input =
+            InterleavedSlice::new(&self.input[..count], 1, count).map_err(|e| failed(&e))?;
+        let mut output =
+            InterleavedSlice::new_mut(&mut self.output, 1, frames).map_err(|e| failed(&e))?;
         let (_, produced) = converter
-            .process_into_buffer(&[&self.input[..count]], &mut self.output, None)
-            .map_err(|error| RenderBlocker(format!("analysis resampling failed: {error}")))?;
+            .process_into_buffer(&input, &mut output, None)
+            .map_err(|e| failed(&e))?;
         let skip = self.skip.min(produced);
         self.skip -= skip;
         let count = (produced - skip)
@@ -532,7 +546,7 @@ impl StreamResampler {
         write_samples(
             &mut self.writer,
             &mut self.hash,
-            &self.output[0][skip..skip + count],
+            &self.output[skip..skip + count],
         )?;
         self.written += count as u64;
         Ok(())
@@ -658,9 +672,12 @@ mod resampler_golden {
                 })
                 .collect();
             let path = out.join(format!("{rate}-{output_rate}.f32"));
-            let mut converter =
-                StreamResampler::new(rate, output_rate, BufWriter::new(File::create(&path).unwrap()))
-                    .unwrap();
+            let mut converter = StreamResampler::new(
+                rate,
+                output_rate,
+                BufWriter::new(File::create(&path).unwrap()),
+            )
+            .unwrap();
             let mut rest = &signal[..];
             let mut packet = 1;
             while !rest.is_empty() {
