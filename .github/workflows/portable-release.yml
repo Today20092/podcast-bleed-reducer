@@ -32,8 +32,6 @@ jobs:
             runner: windows-2025
           - platform: macos-arm64
             runner: macos-15
-          - platform: macos-x64
-            runner: macos-15-intel
           - platform: linux-x64
             runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
@@ -146,7 +144,7 @@ jobs:
           $prerelease = ($version.Contains('-')).ToString().ToLowerInvariant()
           $notes = if ($prerelease -eq 'true') { 'docs/alpha-release-notes.md' } else { 'docs/release-notes.md' }
           $assets = @()
-          foreach ($item in @('windows-x64.zip', 'macos-arm64.dmg', 'macos-x64.dmg', 'linux-x64.AppImage')) {
+          foreach ($item in @('windows-x64.zip', 'macos-arm64.dmg', 'linux-x64.AppImage')) {
             $asset = "release-assets/CleanSlate-$version-$item"
             if (-not (Test-Path -LiteralPath $asset) -or -not (Test-Path -LiteralPath "$asset.sha256")) { throw "Missing checked asset: $asset" }
             $assets += @($asset, "$asset.sha256")

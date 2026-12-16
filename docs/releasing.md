@@ -21,15 +21,19 @@ Run these before preparing a release. A draft or a running release belongs to an
 
 | Build system | Package | Target |
 | --- | --- | --- |
-| Windows x64 | `CleanSlate-VERSION-windows-x64.zip` | Windows 11 x64 |
+| Windows x64 | `CleanSlate-VERSION-windows-x64.zip` | Windows 11, x86-64-v3 CPU |
 | Mac Apple Silicon | `CleanSlate-VERSION-macos-arm64.dmg` | macOS 13+ |
-| Mac Intel | `CleanSlate-VERSION-macos-x64.dmg` | macOS 13+ |
-| Ubuntu 22.04 x64 | `CleanSlate-VERSION-linux-x64.AppImage` | glibc 2.35+, desktop and audio system |
+| Ubuntu 22.04 x64 | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.35+, desktop and audio system |
 
 Each download has an adjacent `.sha256` file. Replace `VERSION` with the Cargo
 version without `v`. Windows needs the bundled DLLs; Mac bundles its support files
 inside `CleanSlate.app`; Linux bundles them inside the AppImage. Analysis needs no
 runtime model download. Windows is unsigned; Mac is ad-hoc signed, not notarized.
+
+On 2026-12-16 the owner dropped Intel Macs (`x86_64-apple-darwin`) to adopt `ort`
+2.0.0-rc.15, whose prebuilt ONNX Runtime no longer ships for Intel macOS and needs an
+x86-64-v3 CPU (AVX2: Intel Haswell, AMD Zen or newer) on Windows and Linux.
+v1.0.0 is the last release with a `macos-x64` package.
 
 ## Versioning and stability
 
@@ -153,9 +157,9 @@ git push origin vVERSION
 ```
 
 `.github/workflows/portable-release.yml` runs on version tags. It installs the pinned
-compiler, runs checks/tests and packages on Windows x64, both Mac architectures and
-Linux x64. A single upload job runs only after all four succeed, then prepares a
-**draft release** with all four downloads and checksums. Plain stable versions use
+compiler, runs checks/tests and packages on Windows x64, Mac Apple Silicon and
+Linux x64. A single upload job runs only after all three succeed, then prepares a
+**draft release** with all three downloads and checksums. Plain stable versions use
 stable release notes and clear the prerelease flag; suffixed versions remain
 prereleases with alpha notes. It never publishes
 automatically. A rerun uploads

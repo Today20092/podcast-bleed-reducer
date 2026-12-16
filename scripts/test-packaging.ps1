@@ -10,7 +10,7 @@ function Assert-Fails([scriptblock]$Action, [string]$Expected) {
     throw "Expected failure: $Expected"
 }
 try {
-    foreach ($platform in @('windows-x64', 'macos-arm64', 'macos-x64', 'linux-x64')) {
+    foreach ($platform in @('windows-x64', 'macos-arm64', 'linux-x64')) {
         $package = Join-Path $temporary $platform
         $resources = ''
         if ($platform -eq 'windows-x64') {
@@ -75,15 +75,15 @@ try {
     @($draft, $published) | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $releaseFile
     & "$PSScriptRoot/update-downloads.ps1" -Readme $readme -ReleasesFile $releaseFile | Out-Null
     $result = Get-Content -LiteralPath $readme -Raw
-    if ($result -notmatch '/releases/download/v0.1.0-alpha.1/CleanSlate-0.1.0-alpha.1-windows-x64.zip' -or $result -match '9.0.0' -or ([regex]::Matches($result, 'Not published yet')).Count -ne 3 -or $result -notmatch '^before' -or $result -notmatch 'after\s*$') { throw 'Published alpha/draft filtering or README preservation failed' }
+    if ($result -notmatch '/releases/download/v0.1.0-alpha.1/CleanSlate-0.1.0-alpha.1-windows-x64.zip' -or $result -match '9.0.0' -or ([regex]::Matches($result, 'Not published yet')).Count -ne 2 -or $result -notmatch '^before' -or $result -notmatch 'after\s*$') { throw 'Published alpha/draft filtering or README preservation failed' }
     $published.assets = @()
     @($published) | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $releaseFile
     & "$PSScriptRoot/update-downloads.ps1" -Readme $readme -ReleasesFile $releaseFile | Out-Null
-    if (([regex]::Matches((Get-Content -LiteralPath $readme -Raw), 'Not published yet')).Count -ne 4) { throw 'Removed assets still have download links' }
+    if (([regex]::Matches((Get-Content -LiteralPath $readme -Raw), 'Not published yet')).Count -ne 3) { throw 'Removed assets still have download links' }
     # Invoke-RestMethod returns JSON arrays as one pipeline object, including an empty public release list.
     function Invoke-RestMethod { Write-Output -NoEnumerate @() }
     try { & "$PSScriptRoot/update-downloads.ps1" -Readme $readme | Out-Null } finally { Remove-Item Function:\Invoke-RestMethod }
-    if (([regex]::Matches((Get-Content -LiteralPath $readme -Raw), 'Not published yet')).Count -ne 4) { throw 'Empty public release list failed' }
+    if (([regex]::Matches((Get-Content -LiteralPath $readme -Raw), 'Not published yet')).Count -ne 3) { throw 'Empty public release list failed' }
     [IO.File]::WriteAllText($readme, 'no download markers')
     Assert-Fails { & "$PSScriptRoot/update-downloads.ps1" -Readme $readme -ReleasesFile $releaseFile } 'one downloads block'
     Write-Output 'Packaging integrity and published-download regression checks: pass'

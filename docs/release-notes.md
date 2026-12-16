@@ -8,6 +8,7 @@ This compatible update adds manual update checking and optional purchases. Exist
 - Clean, unmodified Windows x64 portable installations on supported NTFS storage can install a verified whole-package update. Signed metadata, archive and file hashes are checked before replacement; backup, rollback and recovery protect interrupted updates. Unsaved work must be saved or explicitly discarded, and background workers exit before replacement.
 - Modified or mixed folders, unsupported storage and Mac/Linux installations receive manual download guidance. Update checks and downloads require an explicit action; audio processing stays offline.
 - Optional purchases support the project without changing access to the editor or its audio features.
+- Intel Macs are no longer supported; 1.0.0 is the last Intel Mac release. Windows and Linux packages now need an x86-64-v3 processor (AVX2, about 2015 or newer), as required by the updated ONNX Runtime.
 
 The Windows update descriptor is signed with the pinned release Minisign key. This authenticates updater metadata; Windows executables remain without Authenticode signing. macOS packages remain ad-hoc signed and not notarized. Native CI and package self-checks do not establish fresh physical audio, listening or Mac/Linux desktop qualification.
 

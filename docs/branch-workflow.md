@@ -21,13 +21,13 @@ The last command prints nothing when your branch contains all of `main`. If anot
 1. Claim the task's [ticket](../AGENTS.md#claim-the-work) and work on its own scoped branch from current `main`, in a worktree the host manages. A T3 Code thread on the main checkout moves itself with `t3_worktree_handoff` before editing. Builds use the shared cache below, so a new worktree needs no separate dependency step.
 2. Commit work in progress instead of using `git stash`: stashes are shared by every worktree.
 3. End every code or docs task with a commit and a PR to `main`, without being asked. Opening a PR is safe: a merge publishes nothing.
-4. The four-platform checks run on the PR; a PR that changes only Markdown, `docs/` or `.scratch/` skips them. The required check is `ci-ok`. Watch it and fix failures until it passes. Add the desktop and audio review the ticket requires and the matching checks from [Verification](../VERIFICATION.md).
+4. The three-platform checks run on the PR; a PR that changes only Markdown, `docs/` or `.scratch/` skips them. The required check is `ci-ok`. Watch it and fix failures until it passes. Add the desktop and audio review the ticket requires and the matching checks from [Verification](../VERIFICATION.md).
 5. Merge only when the owner asks, with a merge commit. To merge without waiting, queue it with `gh pr merge --auto --merge`; GitHub merges once `ci-ok` passes. `main` does not require PRs to be up to date: the checks run again on each push to `main`, and a release comes only from a deliberate tag.
 6. After the merge, GitHub deletes the branch. Remove the worktree after preserving its needed files and executable. Keep the frozen `6a60cc2` baseline intact.
 
 Pull with `git pull --ff-only` when GitHub has commits absent locally. A PR is a review/merge request, not an application download. Changing branches or merging source does not update an existing executable until you build again.
 
-[Dependabot](../.github/dependabot.yml) opens one monthly minor-and-patch PR per ecosystem (Cargo, GitHub Actions), majors one PR each, with a 7-day cooldown. [Auto-merge](../.github/workflows/dependabot-auto-merge.yml) queues minor and patch PRs to merge once the four checks pass; majors wait for a person.
+[Dependabot](../.github/dependabot.yml) opens one monthly minor-and-patch PR per ecosystem (Cargo, GitHub Actions), majors one PR each, with a 7-day cooldown. [Auto-merge](../.github/workflows/dependabot-auto-merge.yml) queues minor and patch PRs to merge once the three checks pass; majors wait for a person.
 
 ## One local build cache
 
@@ -60,10 +60,10 @@ See [Cargo's build-cache documentation](https://doc.rust-lang.org/cargo/referenc
 | Merge an ordinary PR | Four-platform checks on `main`; no application release packages. |
 | Open/update a PR | Four-platform checks unless it changes only docs; no application release. |
 | Manually run **Desktop draft release** on a branch with `build_only: true` | Checked native packages under the Actions run's Artifacts; no release is created or updated. Set release_tag to the current Cargo version with a leading v. |
-| Deliberately push a `v*` version tag | Checks and packages four platforms, then prepares one draft after all package jobs succeed. Its stable/prerelease status follows the version tag. |
+| Deliberately push a `v*` version tag | Checks and packages three platforms, then prepares one draft after all package jobs succeed. Its stable/prerelease status follows the version tag. |
 | Publish the verified draft | Public release assets and the README-download update workflow. |
 
-Use GitHub → Actions → Desktop draft release for build progress/artifacts and GitHub → Releases for draft/public releases. Windows packages are ZIPs, Apple Silicon and Intel Mac packages are separate DMGs, and Linux packages are AppImages; each has a checksum. The workflow is [portable-release.yml](../.github/workflows/portable-release.yml), using [GitHub's documented triggers](https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md).
+Use GitHub → Actions → Desktop draft release for build progress/artifacts and GitHub → Releases for draft/public releases. Windows packages are ZIPs, Apple Silicon Mac packages are DMGs, and Linux packages are AppImages; each has a checksum. The workflow is [portable-release.yml](../.github/workflows/portable-release.yml), using [GitHub's documented triggers](https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md).
 
 There is no automatic release after a particular number of features. See [Releases](releasing.md) for choosing a version and publishing.
 

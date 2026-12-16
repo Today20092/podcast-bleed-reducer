@@ -6,13 +6,12 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') {
 $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 if ($IsWindows -and $architecture -eq 'X64') {
     $platform = 'windows-x64'; $target = 'x86_64-pc-windows-msvc'; $executable = 'CleanSlate.exe'; $extension = 'zip'
-} elseif ($IsMacOS -and $architecture -in @('Arm64', 'X64')) {
-    $platform = if ($architecture -eq 'Arm64') { 'macos-arm64' } else { 'macos-x64' }
-    $target = if ($architecture -eq 'Arm64') { 'aarch64-apple-darwin' } else { 'x86_64-apple-darwin' }
+} elseif ($IsMacOS -and $architecture -eq 'Arm64') {
+    $platform = 'macos-arm64'; $target = 'aarch64-apple-darwin'
     $executable = 'CleanSlate.app/Contents/MacOS/CleanSlate'; $extension = 'dmg'
 } elseif ($IsLinux -and $architecture -eq 'X64') {
     $platform = 'linux-x64'; $target = 'x86_64-unknown-linux-gnu'; $executable = 'usr/bin/CleanSlate'; $extension = 'AppImage'
-} else { throw 'Packaging supports Windows x64, macOS arm64/x64 and Linux x64' }
+} else { throw 'Packaging supports Windows x64, macOS arm64 and Linux x64' }
 if (-not $TargetDir) { $TargetDir = Join-Path $root 'target/release-build' }
 $TargetDir = [IO.Path]::GetFullPath($TargetDir)
 $dist = Join-Path $root 'dist'
