@@ -1,5 +1,5 @@
 use rust_app::legacy::{Comparison, ReviewWorkspace};
-use rust_app::{Project, RenderState, ReviewState};
+use rust_app::{Project, ReviewState};
 use std::{
     fs,
     path::PathBuf,
@@ -62,52 +62,5 @@ fn report_drives_selection_and_comparison_without_losing_context() {
         ReviewWorkspace::open(&report, &[]).unwrap().warnings.len(),
         1
     );
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn protections_combine_and_make_the_render_stale() {
-    let dir = temp_dir();
-    let source = dir.join("voice.wav");
-    wav(&source);
-    let guest = dir.join("guest.wav");
-    wav(&guest);
-    let third = dir.join("third.wav");
-    wav(&third);
-    let mut project =
-        Project::create(dir.join("episode.cleanslate"), vec![source, guest, third]).unwrap();
-    let rendered = dir.join("render/report.json");
-    fs::create_dir_all(rendered.parent().unwrap()).unwrap();
-    fs::write(&rendered, b"{}").unwrap();
-    project.mark_render_current(&rendered).unwrap();
-
-    project.protect_track(0).unwrap();
-    project.protect_range(10 * 588, 20 * 588).unwrap();
-    project.protect_region(&[1, 2], 30 * 588, 40 * 588).unwrap();
-    assert_eq!(
-        project.protections()[2..],
-        [
-            rust_app::Protection {
-                track: Some(1),
-                start: rust_app::SourceTimebase::new(48_000, 30)
-                    .unwrap()
-                    .duration()
-                    .unwrap(),
-                end: 40 * 588
-            },
-            rust_app::Protection {
-                track: Some(2),
-                start: rust_app::SourceTimebase::new(48_000, 30)
-                    .unwrap()
-                    .duration()
-                    .unwrap(),
-                end: 40 * 588
-            },
-        ]
-    );
-    assert_eq!(project.render(), &RenderState::Stale);
-    let reopened = Project::open(project.path()).unwrap();
-    assert_eq!(reopened.protections().len(), 4);
-    assert_eq!(reopened.review_identity(), Some(rendered.as_path()));
     fs::remove_dir_all(dir).unwrap();
 }

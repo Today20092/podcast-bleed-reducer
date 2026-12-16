@@ -5,11 +5,10 @@
 use std::path::{Path, PathBuf};
 
 /// Files that own presentation. Every other source file is headless, including new ones.
-const DESKTOP_FILES: [&str; 13] = [
+const DESKTOP_FILES: [&str; 12] = [
     "app.rs",
     "app/presets.rs",
     "appearance.rs",
-    "gain_editor.rs",
     "gui_controls.rs",
     "gui_disclosure.rs",
     "gui_icons.rs",

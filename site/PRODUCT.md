@@ -16,7 +16,7 @@ Podcasters and editors who record several people on separate microphones and hea
 
 ## Product
 
-CleanSlate Desktop is a free, open-source (MIT) offline editor for Windows, macOS and Linux. The owner labels a few speaker and room-tone examples; CleanSlate learns one model per microphone track, turns each microphone down when its own speaker is silent, and lets the owner listen to Original, Processed and Removed audio, edit gain and export WAV files. Source recordings are never modified.
+CleanSlate Desktop is a free, open-source (MIT) offline editor for Windows, macOS and Linux. The owner labels a few speaker and room-tone examples; CleanSlate learns one model per microphone track, turns each microphone down when its own speaker is silent, and lets the owner listen to Original, Processed and Removed audio and export WAV files. Source recordings are never modified.
 
 ## Mechanism
 

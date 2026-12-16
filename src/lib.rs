@@ -25,8 +25,6 @@ mod example_status;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod export_session;
 #[cfg(feature = "desktop-ui")]
-mod gain_editor;
-#[cfg(feature = "desktop-ui")]
 mod gui_controls;
 #[cfg(feature = "desktop-ui")]
 mod gui_disclosure;
@@ -87,12 +85,9 @@ pub use delivery::{
     PublishedSupervisedRender, RenderGeneration, SupervisedRenderSnapshot, export, prepare_export,
     prepare_export_in_order, prepare_export_with_settings, prepare_render, validate_export,
 };
-pub use editor_benchmark::{
-    benchmark_editor_gain_edits, benchmark_editor_project_command, measure_editor_cancellation,
-};
+pub use editor_benchmark::{benchmark_editor_project_command, measure_editor_cancellation};
 pub use editor_drawing::{
-    GainDrawingBucket, OverviewBand, OverviewState, OwnershipOverview, visible_automatic_buckets,
-    visible_gain_buckets, visible_gain_curve,
+    GainDrawingBucket, OverviewBand, OverviewState, OwnershipOverview, visible_gain_buckets,
 };
 pub use editor_workflow::{
     AnalysisPreview, EDITOR_ANALYSIS_RECIPE, EditorAnalysisIdentity, EditorAnalysisResult,
@@ -102,14 +97,12 @@ pub use effective_envelope::{
     AutomaticEnvelope, BoundedGainBounds, EFFECTIVE_ENVELOPE_RECIPE, EffectiveEnvelopeCache,
     EffectiveEnvelopes, GainCursor, GainEnvelope, GainFadeSettings,
 };
-#[cfg(feature = "desktop-ui")]
-pub use gain_editor::{GainEditorEvent, GainPointer, hit_gain_point};
+pub use legacy::Protection;
 pub use package_check::package_self_check;
 pub use project::{
-    AnalysisRecipe, BoundProtection, EnvelopePoint, GainConstraints, GainEditDraft, GainPointDrag,
-    GainRegionAction, ManualGainEdit, ManualInterpolation, Project, Protection, ReferenceLabel,
-    ReferenceReadiness, RenderState, ResultState, ReviewState, SourceBinding, SourceIdentity,
-    SpeakerId, SpeakerMapping, TrackId, WorkflowStep, reference_readiness,
+    AnalysisRecipe, Project, ReferenceLabel, ReferenceReadiness, RenderState, ResultState,
+    ReviewState, SourceBinding, SourceIdentity, SpeakerId, SpeakerMapping, TrackId, WorkflowStep,
+    reference_readiness,
 };
 pub use session_ownership::{
     OWNERSHIP_FEATURE_RECIPE, OWNERSHIP_FRAME_TICKS, OwnershipCacheStats, SessionOwnership,

@@ -13,11 +13,11 @@ _Avoid_: Multitrack file, two-track minimum
 Tracks may also reference individually selected channels of one multichannel WAV/BWF. A file path plus its zero-based interleave channel identifies that audio source; recorder channel names are editable labels, not speaker identities. Those channels already share timing. Mixing them with independent mono files retains the session synchronization checks. Import never writes split source WAVs.
 
 **Project**:
-The durable record of a session's source identities, speaker assignments, reference labels, manual edits, protections, review states and current or stale results. Moved or changed sources must be relinked and revalidated before bound decisions apply.
+The durable record of a session's source identities, speaker assignments, reference labels, review states and current or stale results. Moved or changed sources must be relinked and revalidated before bound decisions apply.
 _Avoid_: Render report, audio source
 
 **Release acceptance gate**:
-The combined independent automated and listening evidence required for stable release qualification: wanted speech and overlap remain at unity absent intentional edits, bleed improves measurably, outputs preserve integrity, transitions pass listening review and full-session operation completes safely. Experimental alpha publication does not establish this qualification.
+The combined independent automated and listening evidence required for stable release qualification: wanted speech and overlap remain at unity, bleed improves measurably, outputs preserve integrity, transitions pass listening review and full-session operation completes safely. Experimental alpha publication does not establish this qualification.
 _Avoid_: Python parity, detector benchmark
 
 **Ownership decision**:
@@ -46,7 +46,7 @@ _Avoid_: VAD score, speaker winner
 
 **Reference label**:
 A trusted, source-bound time interval identifying an active speaker set or room tone. Solo and overlap references describe known dialogue; room tone describes background without speakers.
-_Avoid_: Predicted label, gain edit
+_Avoid_: Predicted label
 
 **Session calibration**:
 Knowledge of the current recording's noise and microphone relationships learned from trusted references. Multiple references can describe small changes during one recording.
@@ -57,11 +57,11 @@ A contiguous span sharing one applied attenuation decision, presented as the pri
 _Avoid_: Frame, envelope segment
 
 **Preserved region**:
-A timeline span kept at unity in automatic gain because the track owns speech. Manual gain edits can intentionally change it.
+A timeline span kept at unity in automatic gain because the track owns speech.
 _Avoid_: Active microphone, microphone on
 
 **Attenuated region**:
-A timeline span whose effective gain is below unity. It can result from automatic absence decisions or intentional manual edits. The current editor shades applied reduction red, including fades; this is not proof that nobody is speaking.
+A timeline span whose effective gain is below unity. It can result from automatic absence decisions. The current editor shades applied reduction red, including fades; this is not proof that nobody is speaking.
 _Avoid_: Inactive microphone, microphone off
 
 **Uncertain region**:
@@ -80,14 +80,6 @@ _Avoid_: Error list
 An unsafe input or output condition that prevents rendering, such as misalignment, unsupported media, invalid samples, or failed output validation.
 _Avoid_: Warning
 
-**Protection**:
-A persisted manual preserve constraint that forces unity gain for a track or selected time range instead of automatic attenuation. Conflicting manual constraints require explicit replacement.
-_Avoid_: Rejection, envelope edit, owner reassignment
-
-**Protect this region**:
-A one-click action that creates a time-range protection using an attenuation region's exact bounds.
-_Avoid_: Reject decision
-
 **Original/processed comparison**:
 A playback toggle that preserves the playhead and selected range while switching between source audio and the current gain envelopes applied live. It does not require rendered files.
 _Avoid_: Render comparison, exported-file comparison
@@ -101,15 +93,15 @@ An identical, monitor-only headroom adjustment applied across Original, Processe
 _Avoid_: Normalization, render gain
 
 **Stale render**:
-A previously created deliverable that no longer reflects the project's current parameters or protections. It never prevents live Processed or Removed audition, but it cannot be treated as the current export.
+A previously created deliverable that no longer reflects the project's current parameters. It never prevents live Processed or Removed audition, but it cannot be treated as the current export.
 _Avoid_: Invalid source, stale preview
 
 **Editor workspace**:
-The single persistent, synchronized multitrack workspace for importing, analyzing, adjusting, auditioning, protecting, rendering, and exporting a session. Each stem has a conventional amplitude waveform on one shared timeline.
+The single persistent, synchronized multitrack workspace for importing, analyzing, adjusting, auditioning, rendering, and exporting a session. Each stem has a conventional amplitude waveform on one shared timeline.
 _Avoid_: Review workspace, workflow rail, staged wizard, restoration suite
 
 **Analysis preview**:
-The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until analysis (automatic or requested) completes, while gain edits update it immediately.
+The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until analysis (automatic or requested) completes, while sound dial changes update it immediately.
 _Avoid_: Export render
 
 **Final render**:
@@ -117,19 +109,15 @@ The deliberate creation and validation of deliverable processed WAV files after 
 _Avoid_: Preview render, playback cache
 
 **Gain-envelope preview**:
-The displayed effective gain curve over a track waveform, with automatic gain and protected manual edits distinguishable. It can be edited without changing source audio.
+The displayed effective gain curve over a track waveform, read-only. Sound dials change it without changing source audio.
 _Avoid_: Rendered audio, source waveform edit
 
 **Automatic envelope**:
-The attenuation curve generated from ownership decisions and gain settings before manual constraints apply.
-_Avoid_: Final sound, manual automation
-
-**Manual gain edit**:
-A persisted source-bound gain decision that remains authoritative until removed, even when later labels or analysis disagree.
-_Avoid_: Training label, temporary preview adjustment
+The attenuation curve generated from ownership decisions and gain settings.
+_Avoid_: Manual automation
 
 **Effective envelope**:
-The final gain curve after automatic gain and manual constraints are combined. It is the common decision used for preview, audition and rendering.
+The final gain curve, built from the automatic envelope. It is the common decision used for preview, audition and rendering.
 _Avoid_: Detector probability, alternate preview curve
 
 **Processed waveform**:
@@ -161,7 +149,7 @@ The maximum duration of the S-shaped reduction toward attenuated gain outside pr
 _Avoid_: Asymptotic Close time, silence classifier
 
 **S-shaped fade**:
-An automatic gain transition with an explicit start, end and exact target. Gain changes gently at both ends and fastest in the middle. Manual gain points retain straight-line transitions.
+An automatic gain transition with an explicit start, end and exact target. Gain changes gently at both ends and fastest in the middle.
 _Avoid_: Exponential-shaped fade, one-pole time constant
 
 **Review state**:

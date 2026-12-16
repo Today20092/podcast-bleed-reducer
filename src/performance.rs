@@ -15,9 +15,7 @@ pub enum Metric {
     AppUpdate,
     WorkerPoll,
     WaveformDraw,
-    GainDraw,
     WaveformRebuild,
-    GainRebuild,
     RedrawInterval,
     InputToCanvas,
 }
@@ -28,9 +26,7 @@ impl Metric {
             Self::AppUpdate => "application_update_elapsed_ms",
             Self::WorkerPoll => "worker_poll_update_elapsed_ms",
             Self::WaveformDraw => "waveform_canvas_draw_elapsed_ms",
-            Self::GainDraw => "gain_canvas_draw_elapsed_ms",
             Self::WaveformRebuild => "waveform_cache_build_closure_elapsed_ms",
-            Self::GainRebuild => "gain_cache_build_closure_elapsed_ms",
             Self::RedrawInterval => "redraw_request_interval_ms",
             Self::InputToCanvas => "observed_input_to_first_canvas_completion_ms",
         }
@@ -245,7 +241,7 @@ impl Drop for Measurement {
             let finished = Instant::now();
             with_capture(|capture| {
                 capture.record_duration(metric, finished.saturating_duration_since(started));
-                if matches!(metric, Metric::WaveformDraw | Metric::GainDraw)
+                if matches!(metric, Metric::WaveformDraw)
                     && let Some(input) = capture.pending_input.take()
                 {
                     capture.record_duration(

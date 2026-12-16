@@ -91,14 +91,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         eprintln!("analyzing {name}");
         let started = Instant::now();
-        let preview = cache.analyze_with_ownership(
-            &paths,
-            project.protections(),
-            parameters,
-            &settings,
-            &progress,
-            None,
-        )?;
+        let preview =
+            cache.analyze_with_ownership(&paths, &[], parameters, &settings, &progress, None)?;
         let elapsed_ms = started.elapsed().as_millis();
         let mut rows = Vec::new();
         for case in &cases {

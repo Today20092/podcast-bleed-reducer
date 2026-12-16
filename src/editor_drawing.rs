@@ -1,7 +1,6 @@
 //! Cached ownership range summaries and bounded visible gain samples.
 use crate::{
-    EnvelopePoint, GainEnvelope, RenderBlocker, TemporalOwnership, TemporalTrackState,
-    timeline::TimelineViewport,
+    GainEnvelope, RenderBlocker, TemporalOwnership, TemporalTrackState, timeline::TimelineViewport,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,13 +176,6 @@ impl OwnershipOverview {
     }
 }
 
-pub fn visible_gain_curve(
-    viewport: &TimelineViewport,
-    width: f32,
-    envelope: &GainEnvelope,
-) -> Vec<EnvelopePoint> {
-    sample_visible_curve(viewport, width, |time| envelope.gain_at_time(time))
-}
 pub fn visible_gain_buckets(
     viewport: &TimelineViewport,
     width: f32,
@@ -210,15 +202,6 @@ pub(crate) fn attenuation_spans(buckets: &[GainDrawingBucket]) -> Vec<(u64, u64)
     spans
 }
 
-pub fn visible_automatic_buckets(
-    viewport: &TimelineViewport,
-    width: f32,
-    envelope: &crate::AutomaticEnvelope,
-) -> Vec<GainDrawingBucket> {
-    visible_bounds(viewport, width, |start, end| {
-        envelope.gain_bounds_time(start, end)
-    })
-}
 fn visible_bounds(
     viewport: &TimelineViewport,
     width: f32,
@@ -244,35 +227,6 @@ fn visible_bounds(
             })
         })
         .collect()
-}
-pub(crate) fn sample_visible_curve(
-    viewport: &TimelineViewport,
-    width: f32,
-    gain: impl Fn(u64) -> f32,
-) -> Vec<EnvelopePoint> {
-    if !width.is_finite() || width <= 0.0 {
-        return vec![];
-    }
-    let columns = (width.ceil() as usize).clamp(1, 4096);
-    let mut samples: Vec<EnvelopePoint> = Vec::with_capacity(columns + 1);
-    for column in 0..=columns {
-        let time = visible_boundary(viewport, width * column as f32 / columns as f32, width);
-        let point = EnvelopePoint {
-            time,
-            gain: gain(time),
-        };
-        let count = samples.len();
-        // Keep both flat-run endpoints; every changing sample retains its exact source time.
-        if count >= 2
-            && samples[count - 2].gain == point.gain
-            && samples[count - 1].gain == point.gain
-        {
-            samples[count - 1] = point;
-        } else {
-            samples.push(point);
-        }
-    }
-    samples
 }
 
 pub(crate) fn visible_boundary(viewport: &TimelineViewport, x: f32, width: f32) -> u64 {

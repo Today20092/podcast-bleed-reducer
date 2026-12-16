@@ -91,18 +91,6 @@ fn mixed_native_exports_and_monitored_playback_share_the_effective_time_evaluato
         let analysis = rust_app::EditorAnalysisWorker::default()
             .analyze_acoustic_evidence(&project, &audio, &progress, &cancel)
             .unwrap();
-        let draft = project
-            .region_gain_edit(
-                project.sources[0].track_id,
-                rust_app::TimeRange::new(
-                    rust_app::TICKS_PER_SECOND * 3,
-                    rust_app::TICKS_PER_SECOND * 13 / 4,
-                )
-                .unwrap(),
-                rust_app::GainRegionAction::Attenuate(0.25),
-            )
-            .unwrap();
-        project.commit_gain_edit(draft).unwrap();
         let effective = analysis
             .install(
                 &mut project,
@@ -155,12 +143,6 @@ fn mixed_native_exports_and_monitored_playback_share_the_effective_time_evaluato
                 let gain = effective.envelopes[track].gain_at_time(time);
                 assert_eq!(gain, effective.envelopes[track].gain_at(frame));
                 assert!((delivered[frame] - input[frame] * gain).abs() < 1e-6);
-            }
-            let bounds = effective.envelopes[track]
-                .gain_bounds(rate as usize * 3, rate as usize * 13 / 4)
-                .unwrap();
-            if track == 0 {
-                assert_eq!(bounds, (0.25, 0.25));
             }
         }
         let device =
@@ -235,7 +217,6 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
             &project.sources,
             project.supplied_alignment(),
             project.reference_labels(),
-            project.gain_constraints(),
             project.parameters(),
             project.analysis_recipe(),
             project.result(),
@@ -348,18 +329,9 @@ fn accepted_envelopes_render_directly_and_obsolete_private_completion_cannot_pub
         let cancelled = std::sync::atomic::AtomicBool::new(change == 0);
         match change {
             1 => {
-                let draft = project
-                    .region_gain_edit(
-                        project.sources[0].track_id,
-                        rust_app::TimeRange::new(
-                            3 * rust_app::TICKS_PER_SECOND,
-                            4 * rust_app::TICKS_PER_SECOND,
-                        )
-                        .unwrap(),
-                        rust_app::GainRegionAction::Attenuate(0.2),
-                    )
-                    .unwrap();
-                project.commit_gain_edit(draft).unwrap();
+                let mut parameters = project.parameters();
+                parameters.attenuation_db = -6.0;
+                project.set_parameters(parameters).unwrap();
             }
             2 => {
                 let mut changed = original.clone();

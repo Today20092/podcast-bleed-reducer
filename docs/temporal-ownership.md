@@ -1,6 +1,6 @@
 # Ownership decisions over time
 
-This stage follows the independent [supervised ownership models](supervised-ownership-models.md). It turns per-frame estimates into track states, then applies every current human reference over its exact time range. Gain settings and manual edits are later inputs to the [effective envelope](effective-envelopes.md). Start with the [reader explanation](ownership-explained.md#5-ownership-becomes-a-gain-curve).
+This stage follows the independent [supervised ownership models](supervised-ownership-models.md). It turns per-frame estimates into track states, then applies every current human reference over its exact time range. Gain settings are later inputs to the [effective envelope](effective-envelopes.md). Start with the [reader explanation](ownership-explained.md#5-ownership-becomes-a-gain-curve).
 
 ## Current acoustic editor policy
 
@@ -21,13 +21,13 @@ The general temporal defaults include a two-frame gap guard, but `EditorAnalysis
 
 All current reference intervals apply after statistical decisions, including frames omitted by training sampling. Their exact half-open source-time boundaries split the timeline. Solo and overlap labels mark the selected speakers `Owned` and the other tracks `Absent`; room-tone truth makes every track absent. Consistent overlapping labels are united, contradictory labels block installation, and statistical warnings are clipped out of current human-truth intervals.
 
-These labels are both training examples and direct constraints. A mislabeled section can therefore force a wrong decision inside its own range. Manual gain edits remain a separate, intentional correction layer.
+These labels are both training examples and direct constraints. A mislabeled section can therefore force a wrong decision inside its own range.
 
 ## Identity and failure boundaries
 
 `TemporalOwnershipCache::optimize` consumes the source-bound supervised result. Project source order, duration, synchronization, reference bindings, evidence identity, settings and the temporal recipe must match. Source fingerprints are checked before computation and again before installation. Changed labels cannot be applied to an old supervised result. Cancellation or validation failure leaves the previous completed result intact.
 
-The result retains probabilities, per-track states, exact regions and grouped preservation warnings. The current GUI lets users inspect waveforms and audition directly; it has no uncertainty review queue. Internal uncertainty protection remains. Owned and uncertain regions stay at unity in automatic gain, while absent regions are eligible for attenuation. Manual constraints are composed afterward.
+The result retains probabilities, per-track states, exact regions and grouped preservation warnings. The current GUI lets users inspect waveforms and audition directly; it has no uncertainty review queue. Internal uncertainty protection remains. Owned and uncertain regions stay at unity in automatic gain, while absent regions are eligible for attenuation.
 
 ## Historical policy and validation
 
