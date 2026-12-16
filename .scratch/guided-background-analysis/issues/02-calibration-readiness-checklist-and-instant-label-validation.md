@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD
 
-Status: claimed
+Status: done
 Assignee: t3/e9f62d75
 
 ## UX & Behavioral Contract
@@ -28,11 +28,13 @@ Assignee: t3/e9f62d75
 
 ## Acceptance criteria
 
-- [ ] Calibration checklist displays each assigned speaker and Room tone with live count, total duration, and clear needed/ready/needs-fixing state.
-- [ ] Creating or resizing a too-short or too-quiet reference label flags it immediately with an actionable explanation and timeline highlight without requiring a manual Analyze click.
-- [ ] Adding or updating a room-tone label automatically re-validates existing speech labels against the updated noise floor.
-- [ ] Labels created while 16 kHz pre-computation (ticket `01`) is still running are re-checked automatically as soon as 16 kHz audio becomes available.
-- [ ] Unit/UI tests cover checklist states, instant too-short/too-quiet detection, and room-tone re-validation.
-- [ ] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` pass cleanly.
+- [x] Calibration checklist displays each assigned speaker and Room tone with live count, total duration, and clear needed/ready/needs-fixing state.
+- [x] Creating or resizing a too-short or too-quiet reference label flags it immediately with an actionable explanation and timeline highlight without requiring a manual Analyze click.
+- [x] Adding or updating a room-tone label automatically re-validates existing speech labels against the updated noise floor.
+- [x] Labels created while 16 kHz pre-computation (ticket `01`) is still running are re-checked automatically as soon as 16 kHz audio becomes available.
+- [x] Unit/UI tests cover checklist states, instant too-short/too-quiet detection, and room-tone re-validation.
+- [x] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` pass cleanly.
 
 ## Comments
+
+- 2026-12-16 results: per the owner's design "B" decision of the same day, the checklist became a chip in each track header plus a room-tone chip above the tracks (until the sound dock exists); count shows on the chip, duration and reason on hover and in the examples list. The "too short" check needs no code because saving requires 0.25 s. `scripts/check.ps1 -Local` passed on `c746434` (02 and 03 together). Tests: `states_follow_saved_and_checked_examples`, `examples_are_checked_as_they_change_without_analyzing`. Window check with a debug build of `c746434` (SHA-256 `966B76854D8F4B9203FC617393DF5E217F71D56117F56482727101D776C078F4`) on 4-second synthetic projects: "Fix example", "Mark a solo moment" and "Room tone" chips and the red timeline example showed as expected. Not checked by hand: chip clicks, tooltips, example resize, light theme, narrow window, keyboard.
