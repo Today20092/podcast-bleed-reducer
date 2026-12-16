@@ -626,7 +626,8 @@ struct Unfocused<'a>(&'a mut dyn Operation);
 
 impl Operation for Unfocused<'_> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        self.0.traverse(&mut |operation| operate(&mut Unfocused(operation)));
+        self.0
+            .traverse(&mut |operation| operate(&mut Unfocused(operation)));
     }
     fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: Rectangle) {
         self.0.container(id, bounds);
@@ -1047,7 +1048,11 @@ mod tests {
         }
         struct Scroll;
         impl Scrollable for Scroll {
-            fn snap_to(&mut self, _: iced::advanced::widget::operation::scrollable::RelativeOffset<Option<f32>>) {}
+            fn snap_to(
+                &mut self,
+                _: iced::advanced::widget::operation::scrollable::RelativeOffset<Option<f32>>,
+            ) {
+            }
             fn scroll_to(&mut self, _: AbsoluteOffset<Option<f32>>) {}
             fn scroll_by(&mut self, _: AbsoluteOffset, _: Rectangle, _: Rectangle) {}
         }

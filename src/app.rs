@@ -5000,8 +5000,10 @@ mod app_menu_tests {
 
     #[test]
     fn purchase_message_startup_follows_persisted_dismissal_across_restarts() {
-        let dir =
-            std::env::temp_dir().join(format!("cleanslate-purchase-startup-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "cleanslate-purchase-startup-{}",
+            std::process::id()
+        ));
         let path = dir.join("preferences.json");
         let _ = std::fs::remove_dir_all(&dir);
         let start = || {
