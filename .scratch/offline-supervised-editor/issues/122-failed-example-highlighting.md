@@ -1,6 +1,7 @@
 # Show which speaker examples analysis rejected
 
-Status: open
+Status: claimed
+Assignee: t3/69e22c80-d283c317e4ce9c58
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
