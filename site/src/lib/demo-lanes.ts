@@ -15,6 +15,8 @@ const TURNS: [number, number][][] = [
 export interface Lane {
   speech: string; // SVG path data, mirrored bars around y = 50
   bleed: string;
+  bleedProcessed: string; // bleed times the gain curve
+  bleedRemoved: string; // bleed times (1 - gain): what Removed plays
   gain: string; // polyline points, y = 6 at full volume
   reduced: [number, number][]; // column ranges below full volume
 }
@@ -78,9 +80,13 @@ export function buildLanes(): Lane[] {
       const last = reduced.at(-1);
       if (g < 1) last && last[1] === col ? (last[1] = col + 1) : reduced.push([col, col + 1]);
     });
+    // Bleed hidden under the lane's own speech is not drawn.
+    const visible = bleed.map((b, col) => (envelopes[lane][col] > 0 ? 0 : b));
     return {
       speech: bars(envelopes[lane]),
-      bleed: bars(bleed.map((b, col) => (envelopes[lane][col] > 0 ? 0 : b))),
+      bleed: bars(visible),
+      bleedProcessed: bars(visible.map((b, col) => b * gain[col])),
+      bleedRemoved: bars(visible.map((b, col) => b * (1 - gain[col]))),
       gain: gain.map((g, col) => `${col + 0.5},${(6 + (1 - g) * 14).toFixed(2)}`).join(' '),
       reduced,
     };

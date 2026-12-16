@@ -1,6 +1,7 @@
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcfd" />
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b24" />
+<!-- Dark is the default scene; System and Light are explicit choices. -->
 <script is:inline>
   (() => {
     const KEY = 'theme';
@@ -9,9 +10,9 @@
     const read = () => {
       try {
         const v = localStorage.getItem(KEY);
-        return v === 'light' || v === 'dark' ? v : 'system';
+        return v === 'light' || v === 'system' ? v : 'dark';
       } catch {
-        return 'system';
+        return 'dark';
       }
     };
     const apply = (pref = read()) => {
@@ -23,10 +24,11 @@
       for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
         meta.content = pref === 'system' ? (meta.media.includes('dark') ? COLORS.dark : COLORS.light) : COLORS[pref];
       }
+      dispatchEvent(new Event('themechange'));
     };
     const set = (pref) => {
       try {
-        pref === 'system' ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, pref);
+        localStorage.setItem(KEY, pref);
       } catch {}
       const root = document.documentElement;
       root.classList.add('no-transitions');

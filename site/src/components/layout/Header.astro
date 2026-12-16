@@ -31,18 +31,16 @@ const themes = ['system', 'light', 'dark'] as const;
 </header>
 
 <script>
-  type Theme = { read: () => string; set: (v: string) => void };
+  type Theme = { set: (v: string) => void };
   const theme = (window as unknown as { __theme: Theme }).__theme;
   const buttons = document.querySelectorAll<HTMLButtonElement>('[data-theme-option]');
+  // Reflect the applied preference, including changes from other tabs.
   const sync = () => {
-    const pref = theme.read();
+    const pref = document.documentElement.dataset.themePreference;
     for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.themeOption === pref));
   };
-  for (const b of buttons)
-    b.addEventListener('click', () => {
-      theme.set(b.dataset.themeOption!);
-      sync();
-    });
+  for (const b of buttons) b.addEventListener('click', () => theme.set(b.dataset.themeOption!));
+  addEventListener('themechange', sync);
   sync();
 </script>
 
@@ -113,7 +111,10 @@ const themes = ['system', 'light', 'dark'] as const;
     cursor: pointer;
   }
   .theme button[aria-pressed='true'] {
-    background: var(--surface-raised);
+    background: var(--foreground);
+    color: var(--background);
+  }
+  .theme button[aria-pressed='false']:hover {
     color: var(--foreground);
   }
   /* Sticky only where the header is one row; on phones it would cover the page. */

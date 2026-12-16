@@ -71,7 +71,7 @@ Values above are the dark theme with the light theme's paper and deep variants l
 
 ## Overview
 
-A night studio console. The page is built like the editor's timeline: lanes, a timecode ruler, a transport bar, thin rules. The visitor sees the mechanism before reading about it. Dark is the default scene (an editor working late at a screen); light is a complete theme, not an inversion.
+A night studio console. The page is built like the editor's timeline: lanes, a timecode ruler, a transport bar, thin rules. The visitor sees the mechanism before reading about it. Dark is the default for every first visit (an editor working late at a screen); Light and System are explicit choices, and light is a complete theme, not an inversion.
 
 ## Colors
 
@@ -119,7 +119,7 @@ Primary: mint fill. Secondary: surface fill with a rule border that turns foregr
 
 ### Mode switch (signature)
 
-Native radio inputs styled as a segmented row: Original, Processed, Removed. The selected option inverts to foreground on background. Changing it animates the hero lanes once, 450ms ease-out; reduced motion makes it instant.
+Native radio inputs styled as a segmented row: Original, Processed, Removed. The selected option inverts to foreground on background. Changing it crossfades precomputed bars (bleed times the gain curve, or times one minus it) in 450ms ease-out; reduced motion makes it instant.
 
 ### Release entry
 

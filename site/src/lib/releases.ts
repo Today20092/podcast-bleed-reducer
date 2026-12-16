@@ -30,7 +30,7 @@ export interface Download {
   os: 'windows' | 'mac-arm' | 'mac-intel' | 'linux';
   file: string;
   url: string;
-  sha256Url: string | undefined;
+  sha256Url: string;
   sizeMb: number;
   howTo: string;
 }
@@ -43,11 +43,15 @@ const PLATFORMS: Omit<Download, 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
 ];
 
 const SUFFIX: Record<Download['os'], string> = {
-  windows: '-windows-x64.zip',
-  'mac-arm': '-macos-arm64.dmg',
-  'mac-intel': '-macos-x64.dmg',
-  linux: '-linux-x64.AppImage',
+  windows: 'windows-x64.zip',
+  'mac-arm': 'macos-arm64.dmg',
+  'mac-intel': 'macos-x64.dmg',
+  linux: 'linux-x64.AppImage',
 };
+
+// Same tag rules as scripts/update-downloads.ps1; other tags are not shown.
+const DESKTOP_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+const SMART_GATE_TAG = /^smart-gate-v\d/;
 
 // Release bodies start with their own "# CleanSlate x.y.z" title, and their
 // headings start at h1/h2: shift them below the page's h3 release titles.
@@ -60,62 +64,57 @@ const markdown = new Marked({
   },
 });
 
-function stripTitle(body: string): string {
-  return body.replace(/^\s*#\s[^\n]*\n+/, '');
-}
-
-// The first plain paragraph becomes the summary; the notes start after it.
-function splitSummary(body: string): { summary: string; rest: string } {
-  const blocks = stripTitle(body).split(/\n\s*\n/);
-  const i = blocks.findIndex((b) => {
-    const t = b.trim();
-    return t && !t.startsWith('#') && !t.startsWith('|') && !t.startsWith('-');
-  });
-  if (i < 0) return { summary: '', rest: blocks.join('\n\n') };
-  // Plain text for the summary line: drop Markdown links, code ticks and emphasis.
-  const summary = blocks[i]
-    .trim()
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[`*_]/g, '')
-    .replace(/\s+/g, ' ');
-  return { summary, rest: blocks.filter((_, j) => j !== i).join('\n\n') };
+// The first top-level paragraph becomes the summary; the notes are the rest.
+function render(body: string): { summary: string; notesHtml: string } {
+  const tokens = markdown.lexer(body.replace(/\r\n/g, '\n').replace(/^\s*#\s[^\n]*\n+/, ''));
+  const i = tokens.findIndex((t) => t.type === 'paragraph');
+  let summary = '';
+  if (i >= 0) {
+    // Plain text: drop Markdown links, code ticks and emphasis.
+    summary = tokens[i].raw
+      .trim()
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[`*_]/g, '')
+      .replace(/\s+/g, ' ');
+    tokens.splice(i, 1);
+  }
+  return { summary, notesHtml: markdown.parser(tokens) };
 }
 
 export function toReleases(raw: ApiRelease[]): Release[] {
   return raw
-    .filter((r) => !r.draft && r.published_at)
+    .filter((r) => !r.draft && r.published_at && (DESKTOP_TAG.test(r.tag_name) || SMART_GATE_TAG.test(r.tag_name)))
     .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))
-    .map((r) => {
-      const { summary, rest } = splitSummary((r.body ?? '').replace(/\r\n/g, '\n'));
-      return {
-        tag: r.tag_name,
-        title: r.name?.trim() || r.tag_name,
-        product: r.tag_name.startsWith('smart-gate') ? 'Smart Gate' : 'Desktop',
-        channel: r.prerelease ? 'Pre-release' : 'Stable',
-        date: r.published_at!,
-        url: r.html_url,
-        summary,
-        notesHtml: markdown.parse(rest, { async: false }),
-        assets: r.assets,
-      };
-    });
+    .map((r) => ({
+      tag: r.tag_name,
+      title: r.name?.trim() || r.tag_name,
+      product: DESKTOP_TAG.test(r.tag_name) ? 'Desktop' : 'Smart Gate',
+      channel: r.prerelease ? 'Pre-release' : 'Stable',
+      date: r.published_at!,
+      url: r.html_url,
+      ...render(r.body ?? ''),
+      assets: r.assets,
+    }));
 }
 
 export function latestStableDesktop(releases: Release[]): Release | undefined {
   return releases.find((r) => r.product === 'Desktop' && r.channel === 'Stable');
 }
 
+// Lists a platform only when its exact package and checksum are both published.
 export function downloadsFor(release: Release): Download[] {
+  const version = release.tag.slice(1);
   return PLATFORMS.flatMap((p) => {
-    const asset = release.assets.find((a) => a.name.endsWith(SUFFIX[p.os]));
-    if (!asset) return [];
-    const sha = release.assets.find((a) => a.name === `${asset.name}.sha256`);
+    const name = `CleanSlate-${version}-${SUFFIX[p.os]}`;
+    const asset = release.assets.find((a) => a.name === name);
+    const sha = release.assets.find((a) => a.name === `${name}.sha256`);
+    if (!asset || !sha) return [];
     return [
       {
         ...p,
         file: asset.name,
         url: asset.browser_download_url,
-        sha256Url: sha?.browser_download_url,
+        sha256Url: sha.browser_download_url,
         sizeMb: Math.round(asset.size / 1e6),
       },
     ];
@@ -131,9 +130,15 @@ export function loadReleases(repo: string): Promise<Release[]> {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
     const token = process.env.GITHUB_TOKEN;
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, { headers });
-    if (!res.ok) throw new Error(`GitHub releases request failed: ${res.status} ${res.statusText}`);
-    const releases = toReleases((await res.json()) as ApiRelease[]);
+    const raw: ApiRelease[] = [];
+    for (let page = 1; ; page++) {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}`, { headers });
+      if (!res.ok) throw new Error(`GitHub releases request failed: ${res.status} ${res.statusText}`);
+      const batch = (await res.json()) as ApiRelease[];
+      raw.push(...batch);
+      if (batch.length < 100) break;
+    }
+    const releases = toReleases(raw);
     if (releases.length === 0) throw new Error('GitHub returned no published releases');
     return releases;
   })();

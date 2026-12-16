@@ -23,7 +23,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
 
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
-    <h1 id="hero-title">Turn down the bleed. Keep every voice.</h1>
+    <h1 id="hero-title">Turn down microphone bleed.</h1>
     <p class="lede">
       CleanSlate learns who is speaking on each microphone from a few examples you mark. Then it turns each microphone
       down while its own person is quiet. Free, open source and offline, for Windows, macOS and Linux.
@@ -45,6 +45,8 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
               </g>
               <path class="speech" d={lane.speech} />
               <path class="bleed" d={lane.bleed} />
+              <path class="bleed-processed" d={lane.bleedProcessed} />
+              <path class="bleed-removed" d={lane.bleedRemoved} />
               <polyline class="gain" points={lane.gain} />
             </svg>
           </div>
@@ -190,20 +192,21 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
     height: clamp(4.25rem, 8vw, 5.25rem);
   }
   .speech,
-  .bleed {
+  [class^='bleed'] {
     fill: none;
     stroke: var(--speech);
     stroke-width: 0.5;
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    transition:
-      transform 450ms var(--ease-out),
-      stroke 450ms var(--ease-out),
-      opacity 450ms var(--ease-out);
+    transition: opacity 450ms var(--ease-out);
+  }
+  .bleed-removed {
+    stroke: var(--removed);
   }
   .reduced rect {
     fill: var(--removed-wash);
   }
+  /* Each mode shows its own precomputed bars; switching crossfades them. */
+  .bleed-processed,
+  .bleed-removed,
   .reduced,
   .gain {
     opacity: 0;
@@ -215,20 +218,17 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
     stroke-width: 1.5px;
     vector-effect: non-scaling-stroke;
   }
-  [data-mode='processed'] .bleed {
-    transform: scaleY(0.14);
+  [data-mode='processed'] .bleed,
+  [data-mode='removed'] .bleed,
+  [data-mode='removed'] .speech {
+    opacity: 0;
   }
+  [data-mode='processed'] .bleed-processed,
   [data-mode='processed'] .reduced,
   [data-mode='processed'] .gain,
+  [data-mode='removed'] .bleed-removed,
   [data-mode='removed'] .reduced {
     opacity: 1;
-  }
-  [data-mode='removed'] .speech {
-    transform: scaleY(0.03);
-    opacity: 0.4;
-  }
-  [data-mode='removed'] .bleed {
-    stroke: var(--removed);
   }
   figcaption {
     display: flex;

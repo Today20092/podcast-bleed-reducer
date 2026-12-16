@@ -17,3 +17,13 @@ The owner asked for a CleanSlate landing page published on GitHub Pages, with a 
 - The README links the website.
 
 Acceptance: `npm run check` and `npm run build` pass in `site/`; the deployed URL serves the new build; axe reports no violations in either theme; keyboard pass done.
+
+## Comments
+
+2026-12-16, t3/landing-page-4256efac: built and reviewed in PR #60.
+
+- `npm test` (3 tests), `npm run check` (0 errors), `npm run build`: pass locally and in the Website workflow.
+- axe-core WCAG 2.2 AA + best practice: no violations at 320 px and 1440 px, light and dark, every release expanded.
+- Token contrast script: all text pairs at least 4.5:1, graphic pairs at least 3:1, both themes. Keyboard pass and 320 px overflow check done by hand.
+- Council review, GPT 6.3 Astra, round 1: 7/10. Fixed: release events now dispatch a build of `main` (the Pages environment only accepts `main`); theme toggle state uses an inverted fill; dark default; overlap copy no longer promises every voice; desktop/Smart Gate tag rules and exact package plus checksum required; API pagination; summary taken from the first Markdown paragraph token; the hero demo follows its gain curve.
+- Not checked: screen readers; Safari and Firefox rendering.

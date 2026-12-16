@@ -1,7 +1,8 @@
 name: Website
 
 # Builds the site in site/ and publishes it to GitHub Pages. A release event
-# rebuilds it so What's new and the downloads follow the published releases.
+# runs on the release tag, which the github-pages environment rejects and whose
+# site/ may be old, so it dispatches a fresh build of main instead.
 on:
   push:
     branches: [main]
@@ -20,7 +21,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rebuild-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,7 +57,7 @@ jobs:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     permissions:

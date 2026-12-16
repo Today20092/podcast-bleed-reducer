@@ -34,15 +34,10 @@ const version = release.tag.replace(/^v/, '');
                 Download<span class="visually-hidden"> for {d.platform}</span>
               </a>
               <p class="file mono">
-                {d.file} · {d.sizeMb} MB
-                {d.sha256Url && (
-                  <>
-                    {' · '}
-                    <a href={d.sha256Url}>
-                      SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
-                    </a>
-                  </>
-                )}
+                {d.file} · {d.sizeMb} MB ·{' '}
+                <a href={d.sha256Url}>
+                  SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
+                </a>
               </p>
             </div>
           </li>
