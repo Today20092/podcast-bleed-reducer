@@ -1092,7 +1092,10 @@ mod tests {
             &app.export.generation()
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
-        assert!(app.export.outcome.is_none(), "a new project clears the export outcome");
+        assert!(
+            app.export.outcome.is_none(),
+            "a new project clears the export outcome"
+        );
         assert!(app.analysis.preview.is_none());
         assert!(app.analysis.result.is_none() && app.analysis.effective.is_none());
         assert!(!app.analysis.is_busy());
