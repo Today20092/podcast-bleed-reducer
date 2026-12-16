@@ -1,5 +1,13 @@
 use rust_app::{PreparedAnalysisAudio, Project, TICKS_PER_SECOND, TimeRange};
 use std::path::PathBuf;
+#[allow(dead_code)]
+pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 pub fn session() -> (PathBuf, Project, Vec<PreparedAnalysisAudio>) {
     session_gain(1.0)
 }
