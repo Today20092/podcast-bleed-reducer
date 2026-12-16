@@ -194,7 +194,7 @@ pub(crate) fn check_riff_size(
 }
 
 /// The 32-bit RIFF payload limit, shared by planning, staging and encoding.
-pub(super) fn fits_riff(payload: u64) -> bool {
+fn fits_riff(payload: u64) -> bool {
     payload < u64::from(u32::MAX)
 }
 

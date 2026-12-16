@@ -43,7 +43,7 @@ fn multichannel_matches_separate_float_render_in_editor_order() {
     let gate = rust_app::RenderGeneration::default();
     for layout in [ExportLayout::SeparateMono, ExportLayout::Multichannel] {
         let destination = root.join(format!("{layout:?}"));
-        rust_app::prepare_export_with_settings(
+        fixture::prepare_export(
             &project,
             &destination,
             ExportSettings {
@@ -381,7 +381,7 @@ fn explicit_mute_remains_exact_silence_in_integer_float_and_multichannel_deliver
     for layout in [ExportLayout::SeparateMono, ExportLayout::Multichannel] {
         for encoding in [ExportEncoding::Pcm24, ExportEncoding::Float32] {
             let destination = root.join(format!("mute-{layout:?}-{encoding:?}"));
-            rust_app::prepare_export_with_settings(
+            fixture::prepare_export(
                 &project,
                 &destination,
                 ExportSettings { layout, encoding },
@@ -420,7 +420,7 @@ fn explicit_mute_remains_exact_silence_in_integer_float_and_multichannel_deliver
         })
         .unwrap();
     assert!(
-        rust_app::prepare_export_with_settings(
+        fixture::prepare_export(
             &project,
             &root.join("stale"),
             ExportSettings {
@@ -454,7 +454,7 @@ fn separate_encodings_preserve_profiles_and_overrides_with_one_bounded_dither() 
                 layout: ExportLayout::SeparateMono,
                 encoding,
             };
-            rust_app::prepare_export_with_settings(&project, &destination, settings, None)
+            fixture::prepare_export(&project, &destination, settings, None)
                 .unwrap()
                 .publish(&project, &gate, gate.current(), None)
                 .unwrap();
@@ -525,7 +525,7 @@ fn integer_overload_blocks_both_layouts_and_float_retry_keeps_levels() {
             layout,
             encoding: ExportEncoding::Pcm24,
         };
-        let error = rust_app::prepare_export_with_settings(&project, &destination, settings, None)
+        let error = fixture::prepare_export(&project, &destination, settings, None)
             .err()
             .unwrap();
         assert!(error.to_string().contains("32-bit float"));
@@ -534,7 +534,7 @@ fn integer_overload_blocks_both_layouts_and_float_retry_keeps_levels() {
             encoding: ExportEncoding::Float32,
             ..settings
         };
-        rust_app::prepare_export_with_settings(&project, &destination, settings, None)
+        fixture::prepare_export(&project, &destination, settings, None)
             .unwrap()
             .publish(&project, &gate, gate.current(), None)
             .unwrap();
@@ -568,22 +568,15 @@ fn both_layouts_reject_obsolete_tampered_cancelled_or_colliding_deliveries() {
         };
         let early = root.join(format!("early-{layout:?}"));
         assert!(
-            rust_app::prepare_export_with_settings(
-                &current,
-                &early,
-                settings,
-                Some(&AtomicBool::new(true))
-            )
-            .is_err()
+            fixture::prepare_export(&current, &early, settings, Some(&AtomicBool::new(true)))
+                .is_err()
         );
         assert!(!early.exists());
         for kind in 0..8 {
             let project = Project::open(current.path()).unwrap();
             let destination = root.join(format!("blocked-{layout:?}-{kind}"));
             let expected = gate.current();
-            let private =
-                rust_app::prepare_export_with_settings(&project, &destination, settings, None)
-                    .unwrap();
+            let private = fixture::prepare_export(&project, &destination, settings, None).unwrap();
             let mut restore = None;
             match kind {
                 1 => gate.invalidate(),
@@ -670,7 +663,7 @@ fn shared_integer_encodings_and_explicit_overrides_match_channel_for_channel() {
         ] {
             for layout in [ExportLayout::SeparateMono, ExportLayout::Multichannel] {
                 let settings = ExportSettings { encoding, layout };
-                rust_app::prepare_export_with_settings(
+                fixture::prepare_export(
                     &project,
                     &root.join(format!("{encoding:?}-{layout:?}")),
                     settings,
@@ -765,15 +758,10 @@ fn selected_wav_channels_export_in_editor_order_with_compatible_broadcast_timing
             layout,
             encoding: ExportEncoding::PreserveSource,
         };
-        rust_app::prepare_export_with_settings(
-            &project,
-            &root.join(format!("{layout:?}")),
-            settings,
-            None,
-        )
-        .unwrap()
-        .publish(&project, &gate, gate.current(), None)
-        .unwrap();
+        fixture::prepare_export(&project, &root.join(format!("{layout:?}")), settings, None)
+            .unwrap()
+            .publish(&project, &gate, gate.current(), None)
+            .unwrap();
     }
     let mut reader =
         bwavfile::WaveReader::open(root.join("Multichannel/session-clean.wav")).unwrap();

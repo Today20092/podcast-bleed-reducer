@@ -95,3 +95,31 @@ fn session_rates_gain(
         .collect();
     (root, project, audio)
 }
+
+/// Prepares an export through the app's delivery path, in track order.
+#[allow(dead_code)]
+pub fn prepare_export(
+    project: &Project,
+    destination: &std::path::Path,
+    settings: rust_app::ExportSettings,
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<rust_app::PreparedExport, rust_app::RenderBlocker> {
+    let order: Vec<_> = (0..project.sources.len()).collect();
+    rust_app::prepare_export_in_order(project, destination, settings, &order, cancelled)
+}
+
+/// Prepares and publishes a default-settings export, as one Export click does.
+#[allow(dead_code)]
+pub fn export(
+    project: &Project,
+    destination: &std::path::Path,
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(), rust_app::RenderBlocker> {
+    let gate = rust_app::RenderGeneration::default();
+    prepare_export(project, destination, Default::default(), cancelled)?.publish(
+        project,
+        &gate,
+        gate.current(),
+        cancelled,
+    )
+}

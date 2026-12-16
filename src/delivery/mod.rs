@@ -1,7 +1,7 @@
 //! Final render and validated WAV delivery.
 //!
-//! [`prepare_render`] writes an accepted result to private files; the export functions encode
-//! an accepted render for delivery. Both publish atomically, and only while the project,
+//! [`prepare_render`] writes an accepted result to private files; [`prepare_export_in_order`]
+//! encodes an accepted render for delivery. Both publish atomically, and only while the project,
 //! sources and [`RenderGeneration`] still match the job.
 mod render;
 mod settings;
@@ -12,8 +12,8 @@ pub use render::{
     PreparedSupervisedRender, PublishedSupervisedRender, SupervisedRenderSnapshot, prepare_render,
 };
 pub(crate) use settings::check_riff_size;
+use settings::source_format;
 pub use settings::{ExportEncoding, ExportLayout, ExportSettings};
-use settings::{fits_riff, source_format};
 use wav_encoder::encode_delivery;
 
 use crate::{
@@ -21,11 +21,9 @@ use crate::{
     validate_cancellable,
 };
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
 };
@@ -94,73 +92,12 @@ pub struct PreparedExport {
 struct PlannedFile {
     name: String,
     rendered: PathBuf,
-    sha256: String,
 }
 
 struct DeliveryPlan {
     files: Vec<PlannedFile>,
     /// The report and rendered audio, stamped before they were verified.
     inputs: Vec<SourceStamp>,
-}
-
-pub fn prepare_export(
-    project: &Project,
-    destination: &Path,
-    cancelled: Option<&AtomicBool>,
-) -> Result<PreparedExport, RenderBlocker> {
-    project.validate_sources_cancellable(cancelled)?;
-    let plan = delivery_plan(project, cancelled, ExportLayout::SeparateMono)?;
-    check_destination(destination)?;
-    let output = AtomicOutput::new(destination)?;
-    let names = try_map(&plan.files, |file| {
-        crate::storage::check_cancelled(cancelled)?;
-        if fs::metadata(&file.rendered)?
-            .len()
-            .checked_sub(8)
-            .is_none_or(|payload| !fits_riff(payload))
-        {
-            return Err(RenderBlocker("The private float intermediate exceeds RIFF. Export with 24-bit PCM settings or use a shorter recording.".into()));
-        }
-        let path = output.path(&file.name);
-        if copy_hashed(&file.rendered, &path, cancelled)? != file.sha256 {
-            return Err(RenderBlocker(
-                "Rendered audio changed during the delivery copy.".into(),
-            ));
-        }
-        Ok(file.name.clone())
-    })?;
-    PreparedExport::complete(output, project, plan.inputs, &names, cancelled)
-}
-
-/// Copies and syncs one file, returning the digest of the bytes written.
-fn copy_hashed(
-    from: &Path,
-    to: &Path,
-    cancelled: Option<&AtomicBool>,
-) -> Result<String, RenderBlocker> {
-    let mut input = crate::storage::SourceReader::open(from)?;
-    let mut output = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)
-        .map_err(|e| crate::storage::context("create exported WAV", to, e))?;
-    let mut hash = Sha256::new();
-    let mut block = [0; 65_536];
-    loop {
-        crate::storage::check_cancelled(cancelled)?;
-        let count = input.read(&mut block)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&block[..count]);
-        output
-            .write_all(&block[..count])
-            .map_err(|e| crate::storage::context("write exported WAV", to, e))?;
-    }
-    output
-        .sync_all()
-        .map_err(|e| crate::storage::context("flush exported WAV", to, e))?;
-    Ok(format!("{:x}", hash.finalize()))
 }
 
 impl PreparedExport {
@@ -219,21 +156,6 @@ impl PreparedExport {
         crate::storage::check_cancelled(cancelled)?;
         self.output.commit()
     }
-}
-
-pub fn prepare_export_with_settings(
-    project: &Project,
-    destination: &Path,
-    settings: ExportSettings,
-    cancelled: Option<&AtomicBool>,
-) -> Result<PreparedExport, RenderBlocker> {
-    prepare_export_in_order(
-        project,
-        destination,
-        settings,
-        &(0..project.sources.len()).collect::<Vec<_>>(),
-        cancelled,
-    )
 }
 
 pub fn prepare_export_in_order(
@@ -328,19 +250,6 @@ fn check_destination(destination: &Path) -> Result<(), RenderBlocker> {
     Ok(())
 }
 
-pub fn export(
-    project: &Project,
-    destination: &Path,
-    cancelled: Option<&AtomicBool>,
-) -> Result<(), RenderBlocker> {
-    let generation = RenderGeneration::default();
-    prepare_export(project, destination, cancelled)?.publish(
-        project,
-        &generation,
-        generation.current(),
-        cancelled,
-    )
-}
 pub fn validate_export(project: &Project) -> Result<(), RenderBlocker> {
     project.validate_sources()?;
     delivery_plan(project, None, ExportLayout::SeparateMono).map(|_| ())
@@ -445,12 +354,7 @@ fn delivery_plan(
     let files = names
         .into_iter()
         .zip(rendered)
-        .zip(&record.files)
-        .map(|((name, rendered), file)| PlannedFile {
-            name,
-            rendered,
-            sha256: file.sha256.clone(),
-        })
+        .map(|(name, rendered)| PlannedFile { name, rendered })
         .collect();
     Ok(DeliveryPlan { files, inputs })
 }

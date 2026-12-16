@@ -82,8 +82,8 @@ pub use cleanslate_ownership_model::{
 };
 pub use delivery::{
     ExportEncoding, ExportLayout, ExportSettings, PreparedExport, PreparedSupervisedRender,
-    PublishedSupervisedRender, RenderGeneration, SupervisedRenderSnapshot, export, prepare_export,
-    prepare_export_in_order, prepare_export_with_settings, prepare_render, validate_export,
+    PublishedSupervisedRender, RenderGeneration, SupervisedRenderSnapshot, prepare_export_in_order,
+    prepare_render, validate_export,
 };
 pub use editor_benchmark::{
     benchmark_editor_gain_edits, benchmark_editor_project_command, measure_editor_cancellation,

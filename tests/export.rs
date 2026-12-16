@@ -1,5 +1,6 @@
 use bwavfile::{WaveFmt, WaveWriter};
-use rust_app::{Project, export};
+use fixture::export;
+use rust_app::Project;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -57,7 +58,8 @@ fn staged_delivery_rechecks_cancellation_generation_saved_edits_and_copied_bytes
     for kind in 0..4 {
         let destination = dir.join(format!("obsolete-{kind}"));
         let expected = gate.current();
-        let prepared = rust_app::prepare_export(&project, &destination, None).unwrap();
+        let prepared =
+            fixture::prepare_export(&project, &destination, Default::default(), None).unwrap();
         let cancel = AtomicBool::new(kind == 0);
         match kind {
             1 => {
@@ -166,7 +168,7 @@ fn delivery_rejects_case_colliding_source_names_before_copying() {
     let dir = temp_dir();
     let project = current_project_names(&dir, ["a/Foo.wav", "b/foo.wav"]);
     let destination = dir.join("delivery");
-    let error = rust_app::prepare_export(&project, &destination, None)
+    let error = fixture::prepare_export(&project, &destination, Default::default(), None)
         .err()
         .expect("Case aliases cannot share a delivery path");
     assert!(error.to_string().contains("names collide"));
@@ -261,7 +263,8 @@ fn disconnected_or_changed_originals_cannot_publish_and_reconnected_originals_ca
     let source = project.sources[0].path.clone();
     let original = fs::read(&source).unwrap();
     let destination = dir.join("delivery");
-    let prepared = rust_app::prepare_export(&project, &destination, None).unwrap();
+    let prepared =
+        fixture::prepare_export(&project, &destination, Default::default(), None).unwrap();
     let removed = dir.join("disconnected.wav");
     fs::rename(&source, &removed).unwrap();
     let gate = rust_app::RenderGeneration::default();
@@ -276,7 +279,7 @@ fn disconnected_or_changed_originals_cannot_publish_and_reconnected_originals_ca
     export(&project, &destination, None).unwrap();
     let accepted = fs::read(destination.join("speaker-0-clean.wav")).unwrap();
     let changed = dir.join("changed-delivery");
-    let prepared = rust_app::prepare_export(&project, &changed, None).unwrap();
+    let prepared = fixture::prepare_export(&project, &changed, Default::default(), None).unwrap();
     fs::write(&source, b"a different recording").unwrap();
     assert!(
         prepared

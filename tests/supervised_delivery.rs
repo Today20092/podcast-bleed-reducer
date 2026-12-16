@@ -440,7 +440,7 @@ fn current_delivery_rejects_finite_rendered_payload_replacement_after_acceptance
         rust_app::validate_export(&reloaded).is_err(),
         "A valid same-grid WAV replacement is not the accepted deliverable"
     );
-    assert!(rust_app::export(&reloaded, &root.join("delivery"), None).is_err());
+    assert!(fixture::export(&reloaded, &root.join("delivery"), None).is_err());
     assert!(!root.join("delivery").exists());
     std::fs::remove_dir_all(root).unwrap();
 }
