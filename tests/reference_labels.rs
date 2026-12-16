@@ -131,11 +131,14 @@ fn references_require_current_usable_solos_and_room_tone() {
         .unwrap();
     let unusable = rust_app::reference_readiness(&project, &copies, None).unwrap();
     assert!(!unusable.ready());
+    assert_eq!(unusable.failed_labels, vec![bad]);
     assert!(
         unusable
             .issues
             .iter()
-            .any(|issue| issue.contains(&format!("Reference {bad}")))
+            .any(|issue| issue.contains("example at 0:00–0:00 is too quiet")),
+        "{:?}",
+        unusable.issues
     );
     std::fs::remove_dir_all(root).unwrap();
 }

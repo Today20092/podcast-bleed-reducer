@@ -1,135 +1,174 @@
 ---
+import Icon, { type IconName } from '@/components/ui/Icon.astro';
 import { docs } from '@/data/site';
 
-const steps = [
-  {
-    title: 'Import your tracks',
-    body: 'Add synchronized mono tracks, or chosen channels of a multichannel WAV: one microphone per person. Your original files are never changed.',
-  },
-  {
-    title: 'Mark a few examples',
-    body: 'Drag across the waveform and pick who is speaking. Give each person a solo example, and mark a stretch of room tone where nobody talks.',
-  },
-  {
-    title: 'Analyze',
-    body: 'CleanSlate learns each microphone from your examples, then judges the whole recording, including the parts you did not mark.',
-  },
-  {
-    title: 'Listen, adjust, export',
-    body: 'Switch between Original, Processed and Removed. Change the amount of reduction and the fades, edit gain by hand, then export WAV files.',
-  },
+const steps: { icon: IconName; title: string; note: string }[] = [
+  { icon: 'file-audio', title: 'Import tracks', note: 'One mic per person' },
+  { icon: 'mouse-pointer-click', title: 'Mark who speaks', note: 'A few examples each' },
+  { icon: 'scan-line', title: 'Analyze', note: 'Offline, on your computer' },
+  { icon: 'headphones', title: 'Listen and export', note: 'WAVs line up with the originals' },
 ];
-
-const facts = [
-  { value: '16 kHz', label: 'analysis audio, prepared from your tracks' },
-  { value: '32 ms', label: 'frames for speech and microphone measurements' },
-  { value: '1 model', label: 'per track, trained on your own examples' },
-  { value: 'Offline', label: 'analysis needs no internet connection or model download' },
-];
+const people = [100, 300, 500];
 ---
 
 <section class="band" id="how-it-works" aria-labelledby="how-title">
   <div class="wrap">
-    <h2 class="band-title" id="how-title">It asks who owns the microphone, not just whether someone is talking</h2>
-    <p class="band-lede">
-      A gate hears speech on every microphone, because every microphone picks up everyone. CleanSlate asks whether the
-      voice belongs to that microphone's own person. When two people talk at once, both microphones can stay open, while
-      the microphones of people who are quiet are turned down.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="how-title">It asks who owns each mic</h2>
+      <p class="band-lede">Every mic hears everyone. CleanSlate keeps each mic only for its own person.</p>
+    </header>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 600 190" role="img" aria-labelledby="diagram-title">
+        <title id="diagram-title">
+          Person 1 talks. Their voice reaches all three mics. Mic 1 is kept; mics 2 and 3 are lowered.
+        </title>
+        <g class="waves">
+          {[27, 37, 47].map((r) => <path d={`M${100 + r * 0.7} ${52 - r * 0.7} a${r} ${r} 0 0 1 0 ${r * 1.4}`} />)}
+        </g>
+        <g class="paths">
+          <path d="M126 104 L290 128" />
+          <path d="M126 104 L490 128" />
+        </g>
+        {
+          people.map((x, i) => (
+            <g class:list={['person', i === 0 && 'talking']}>
+              <circle cx={x} cy="52" r="17" />
+              <path d={`M${x - 30} 112 a30 30 0 0 1 60 0`} />
+              <rect class:list={['mic', i === 0 ? 'kept' : 'down']} x={x - 7} y="128" width="14" height="26" rx="7" />
+              <path class="stand" d={`M${x} 154 v16 M${x - 10} 170 h20`} />
+            </g>
+          ))
+        }
+      </svg>
+      <figcaption>
+        <span class="kept">Mic 1 · kept</span>
+        <span class="down">Mic 2 · lowered</span>
+        <span class="down">Mic 3 · lowered</span>
+      </figcaption>
+    </figure>
 
     <ol class="steps">
       {
-        steps.map((step) => (
+        steps.map((s) => (
           <li>
-            <h3>{step.title}</h3>
-            <p>{step.body}</p>
+            <Icon name={s.icon} class="step-icon" />
+            <h3>{s.title}</h3>
+            <p>{s.note}</p>
           </li>
         ))
       }
     </ol>
 
-    <dl class="facts">
-      {
-        facts.map((f) => (
-          <div>
-            <dt class="mono">{f.value}</dt>
-            <dd>{f.label}</dd>
-          </div>
-        ))
-      }
-    </dl>
-    <p class="more">
-      <a href={docs('docs/ownership-explained.md')}>Read how CleanSlate reduces microphone bleed</a>: the order of
-      operations, model inputs, overlap and practical limits.
-    </p>
+    <p class="more"><a href={docs('docs/ownership-explained.md')}>How it works, in depth</a></p>
   </div>
 </section>
 
 <style>
-  .steps {
-    counter-reset: step;
+  .diagram {
+    margin: clamp(2rem, 4vw, 3rem) 0 0;
+    padding: clamp(1rem, 3vw, 2rem) clamp(0.5rem, 3vw, 2rem) clamp(1rem, 2vw, 1.5rem);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .diagram svg {
+    display: block;
+    width: 100%;
+    max-width: 44rem;
+    margin-inline: auto;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .person circle,
+  .person > path:not(.stand) {
+    stroke: var(--muted-foreground);
+    stroke-width: 2.5;
+  }
+  .talking circle,
+  .talking > path:not(.stand) {
+    stroke: var(--foreground);
+  }
+  .stand {
+    stroke: var(--muted-foreground);
+    stroke-width: 2.5;
+  }
+  .mic.kept {
+    fill: var(--speech);
+  }
+  .mic.down {
+    fill: var(--removed);
+  }
+  .waves path {
+    stroke: var(--speech);
+    stroke-width: 2.5;
+  }
+  .paths path {
+    stroke: var(--muted-foreground);
+    stroke-width: 1.5;
+    stroke-dasharray: 2 7;
+  }
+  figcaption {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: 0;
+    grid-template-columns: repeat(3, 1fr);
+    max-width: 44rem;
+    margin: 0.75rem auto 0;
+    text-align: center;
+    font-size: clamp(0.8rem, 2.2vw, 0.95rem);
+    font-weight: 600;
+  }
+  figcaption span::before {
+    content: '';
+    display: inline-block;
+    width: 0.6em;
+    height: 0.6em;
+    margin-right: 0.4em;
+    border-radius: 50%;
+    background: var(--speech);
+  }
+  figcaption .down::before {
+    background: var(--removed);
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2rem 1.5rem;
     margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
     padding: 0;
     list-style: none;
-    border-top: 2px solid var(--foreground);
+    counter-reset: step;
   }
+  @media (min-width: 48rem) {
+    .steps {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  /* The order is the workflow, so each step keeps a small number beside its title. */
   .steps li {
     counter-increment: step;
-    position: relative;
-    padding: 1.75rem 1.5rem 1.5rem 0;
   }
-  /* The sequence is the workflow order, so the marker carries information. */
-  .steps li::before {
-    content: counter(step);
-    position: absolute;
-    top: -0.8rem;
-    left: 0;
-    display: grid;
-    place-items: center;
-    width: 1.6rem;
-    height: 1.6rem;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-foreground);
-    font: 700 0.85rem/1 var(--font-mono);
+  .steps :global(.step-icon) {
+    width: 2rem;
+    height: 2rem;
+    color: var(--accent);
   }
   h3 {
-    font-size: 1.35rem;
-    margin-top: 0.4rem;
+    margin-top: 0.75rem;
+    font-size: 1.2rem;
+  }
+  h3::before {
+    content: counter(step) '. ';
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 0.85em;
   }
   .steps p {
-    margin: 0.6rem 0 0;
-    color: var(--muted-foreground);
-    max-width: 38ch;
-  }
-  .facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-    gap: 1px;
-    margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--rule);
-  }
-  .facts div {
-    padding: 1.25rem 1.25rem 1.1rem;
-    background: var(--surface);
-  }
-  dt {
-    font-size: 1.6rem;
-    font-weight: 700;
-    color: var(--foreground);
-  }
-  dd {
     margin: 0.3rem 0 0;
     color: var(--muted-foreground);
     font-size: 0.95rem;
   }
   .more {
-    margin: 1.5rem 0 0;
+    margin: clamp(2rem, 4vw, 2.5rem) 0 0;
   }
 </style>

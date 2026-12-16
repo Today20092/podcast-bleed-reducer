@@ -1,7 +1,6 @@
 //! Named saves, local recovery copies and reopening.
 use super::{Project, RenderState, WorkflowStep, invalid, invalid_json};
 use crate::SourceStamp;
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -140,9 +139,7 @@ impl Project {
                 object.remove(key);
             }
         }
-        let mut hash = Sha256::new();
-        serde_json::to_writer(&mut hash, &value).map_err(invalid_json)?;
-        Ok(format!("{:x}", hash.finalize()))
+        crate::storage::json_stream_sha256(&value)
     }
 
     pub fn has_unsaved_changes(&self) -> bool {

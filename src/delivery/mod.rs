@@ -160,7 +160,7 @@ fn copy_hashed(
     output
         .sync_all()
         .map_err(|e| crate::storage::context("flush exported WAV", to, e))?;
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::storage::hex(hash.finalize()))
 }
 
 impl PreparedExport {

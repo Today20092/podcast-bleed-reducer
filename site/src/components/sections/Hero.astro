@@ -1,5 +1,5 @@
 ---
-import { buildLanes, COLUMNS } from '@/lib/demo-lanes';
+import { buildLanes, COLUMNS, SECONDS } from '@/lib/demo-lanes';
 import type { Download, Release } from '@/lib/releases';
 import { site } from '@/data/site';
 
@@ -11,23 +11,21 @@ interface Props {
 const { release, downloads } = Astro.props;
 const version = release?.tag.replace(/^v/, '') ?? '';
 const lanes = buildLanes();
-const names = ['Mic 1 · Host', 'Mic 2 · Guest', 'Mic 3 · Guest'];
-const ticks = Array.from({ length: 9 }, (_, i) => `0:${String(i * 5).padStart(2, '0')}`);
+const names = ['Mic 1', 'Mic 2', 'Mic 3'];
+const ticks = Array.from({ length: SECONDS / 2 + 1 }, (_, i) => `0:${String(i * 2).padStart(2, '0')}`);
 const modes = [
-  { value: 'original', label: 'Original', caption: 'Original: each microphone also picks up the other speakers, as a quieter copy of their voice. That copy is bleed.' },
-  { value: 'processed', label: 'Processed', caption: 'Processed: each microphone is turned down while its own speaker is silent, with smooth fades into the gaps.' },
-  { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out. Listening to it tells you whether any wanted speech went missing.' },
+  { value: 'original', label: 'Original', caption: 'Original: every mic also picks up the others. That is bleed.' },
+  { value: 'processed', label: 'Processed', caption: 'Processed: each mic is turned down while its person is quiet.' },
+  { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out.' },
 ];
+const clipBase = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}clip/`;
 const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').map((d) => [d.os, d]));
 ---
 
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
     <h1 id="hero-title">Turn down microphone bleed.</h1>
-    <p class="lede">
-      CleanSlate learns who is speaking on each microphone from a few examples you mark. Then it turns each microphone
-      down while its own person is quiet. Free, open source and offline, for Windows, macOS and Linux.
-    </p>
+    <p class="lede">Free, offline app for multitrack podcasts. Windows, macOS and Linux.</p>
   </div>
 
   <div class="wrap console" data-mode="original">
@@ -35,30 +33,50 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
       <div class="ruler" aria-hidden="true">
         {ticks.map((t) => <span>{t}</span>)}
       </div>
-      {
-        lanes.map((lane, i) => (
-          <div class="lane">
-            <p class="lane-name mono">{names[i]}</p>
-            <svg viewBox={`0 0 ${COLUMNS} 100`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
-              <g class="reduced">
-                {lane.reduced.map(([s, e]) => <rect x={s} y="0" width={e - s} height="100" />)}
-              </g>
-              <path class="speech" d={lane.speech} />
-              <path class="bleed" d={lane.bleed} />
-              <path class="bleed-processed" d={lane.bleedProcessed} />
-              <path class="bleed-removed" d={lane.bleedRemoved} />
-              <polyline class="gain" points={lane.gain} />
-            </svg>
-          </div>
-        ))
-      }
+      <div class="lanes">
+        {
+          lanes.map((lane, i) => (
+            <div class="lane">
+              <p class="lane-name mono">{names[i]}</p>
+              <svg viewBox={`0 0 ${COLUMNS} 100`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                <g class="reduced">
+                  {lane.reduced.map(([s, e]) => <rect x={s} y="0" width={e - s} height="100" />)}
+                </g>
+                <path class="speech" d={lane.speech} />
+                <path class="bleed" d={lane.bleed} />
+                <path class="bleed-removed" d={lane.removed} />
+                <polyline class="gain" points={lane.gain} />
+              </svg>
+            </div>
+          ))
+        }
+        <div class="playhead" aria-hidden="true"></div>
+      </div>
       <figcaption>
         <span class="caption" aria-live="polite">{modes[0].caption}</span>
-        <span class="synthetic">Illustration with synthetic waveforms.</span>
+        <span class="source">Real recording · {SECONDS} s</span>
       </figcaption>
     </figure>
 
     <div class="transport">
+      <div class="player">
+        <button class="button play" type="button" data-play data-clip={clipBase} hidden>
+          <svg class="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l13-8Z"></path></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14"></path><path d="M16 5v14"></path></svg>
+          <span data-play-label>Play</span>
+        </button>
+        <fieldset class="modes">
+          <legend>Listen to</legend>
+          {
+            modes.map((m, i) => (
+              <label>
+                <input type="radio" name="mode" value={m.value} data-caption={m.caption} checked={i === 0} />
+                <span>{m.label}</span>
+              </label>
+            ))
+          }
+        </fieldset>
+      </div>
       <div class="actions">
         <a
           class="button primary"
@@ -75,17 +93,6 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           Watch the 7-minute demo
         </a>
       </div>
-      <fieldset class="modes">
-        <legend>Show</legend>
-        {
-          modes.map((m, i) => (
-            <label>
-              <input type="radio" name="mode" value={m.value} data-caption={m.caption} checked={i === 0} />
-              <span>{m.label}</span>
-            </label>
-          ))
-        }
-      </fieldset>
     </div>
   </div>
 </section>
@@ -93,10 +100,98 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
 <script>
   const console_ = document.querySelector<HTMLElement>('.console')!;
   const caption = console_.querySelector('.caption')!;
+  const MODES = ['original', 'processed', 'removed'] as const;
+  type Mode = (typeof MODES)[number];
+
+  // Player: the three versions start together and only their volumes switch,
+  // so changing mode while listening keeps the same moment in the conversation.
+  const play = console_.querySelector<HTMLButtonElement>('[data-play]')!;
+  const playLabel = play.querySelector('[data-play-label]')!;
+  const playhead = console_.querySelector<HTMLElement>('.playhead')!;
+  let ctx: AudioContext | undefined;
+  let buffers: AudioBuffer[] | undefined;
+  let voices: { source: AudioBufferSourceNode; gain: GainNode }[] = [];
+  let startedAt = 0;
+  let offset = 0;
+  let frame = 0;
+
+  const mode = () => (console_.dataset.mode ?? 'original') as Mode;
+  const setPlaying = (on: boolean) => {
+    console_.dataset.playing = String(on);
+    playLabel.textContent = on ? 'Pause' : 'Play';
+  };
+  const tick = () => {
+    const duration = buffers![0].duration;
+    const t = ctx!.currentTime - startedAt;
+    playhead.style.left = `${Math.min(t / duration, 1) * 100}%`;
+    frame = requestAnimationFrame(tick);
+  };
+  const stop = (atEnd: boolean) => {
+    cancelAnimationFrame(frame);
+    offset = atEnd ? 0 : ctx!.currentTime - startedAt;
+    console_.dataset.paused = String(!atEnd);
+    for (const v of voices) {
+      v.source.onended = null;
+      v.source.stop();
+    }
+    voices = [];
+    setPlaying(false);
+  };
+  const start = () => {
+    voices = buffers!.map((buffer, i) => {
+      const source = new AudioBufferSourceNode(ctx!, { buffer });
+      const gain = new GainNode(ctx!, { gain: MODES[i] === mode() ? 1 : 0 });
+      source.connect(gain).connect(ctx!.destination);
+      return { source, gain };
+    });
+    startedAt = ctx!.currentTime - offset;
+    console_.dataset.paused = 'false';
+    for (const v of voices) v.source.start(0, offset);
+    voices[0].source.onended = () => stop(true);
+    setPlaying(true);
+    tick();
+  };
+
+  if ('AudioContext' in window) {
+    play.hidden = false;
+    play.addEventListener('click', async () => {
+      if (voices.length) return stop(false);
+      if (!buffers) {
+        play.disabled = true;
+        playLabel.textContent = 'Loading';
+        try {
+          ctx = new AudioContext();
+          // Resume inside the tap: Safari only unlocks audio during a user gesture.
+          void ctx.resume();
+          // iOS mutes Web Audio on the silent switch unless the session says this is playback (Safari 17+).
+          const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+          if (session) session.type = 'playback';
+          buffers = await Promise.all(
+            MODES.map(async (m) => {
+              const response = await fetch(`${play.dataset.clip}${m}.m4a`);
+              if (!response.ok) throw new Error(`${m}.m4a: HTTP ${response.status}`);
+              return ctx!.decodeAudioData(await response.arrayBuffer());
+            }),
+          );
+        } catch (error) {
+          console.error(error);
+          playLabel.textContent = 'Audio unavailable';
+          return;
+        } finally {
+          play.disabled = playLabel.textContent === 'Audio unavailable';
+        }
+      }
+      await ctx!.resume();
+      start();
+    });
+  }
+
   for (const input of console_.querySelectorAll<HTMLInputElement>('input[name="mode"]')) {
     input.addEventListener('change', () => {
       console_.dataset.mode = input.value;
       caption.textContent = input.dataset.caption ?? '';
+      // Short ramps avoid clicks when switching mid-word.
+      voices.forEach((v, i) => v.gain.gain.setTargetAtTime(MODES[i] === input.value ? 1 : 0, ctx!.currentTime, 0.015));
     });
   }
 
@@ -166,6 +261,26 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
       display: none;
     }
   }
+  .lanes {
+    position: relative;
+  }
+  .playhead {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--foreground);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms;
+  }
+  [data-playing='true'] .playhead {
+    opacity: 1;
+  }
+  [data-paused='true'] .playhead {
+    opacity: 0.5;
+  }
   .lane {
     position: relative;
     border-bottom: 1px solid var(--rule);
@@ -179,7 +294,8 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     margin: 0;
     padding: 0.1rem 0.4rem;
     border-radius: 4px;
-    background: color-mix(in oklch, var(--surface) 85%, transparent);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--rule);
     font-size: 0.75rem;
     color: var(--muted-foreground);
   }
@@ -195,6 +311,10 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     stroke-width: 0.5;
     transition: opacity 450ms var(--ease-out);
   }
+  /* Bleed is a quieter copy of someone else, so it is drawn dimmer than kept speech. */
+  .bleed {
+    stroke: color-mix(in oklch, var(--speech) 55%, var(--background));
+  }
   .bleed-removed {
     stroke: var(--removed);
   }
@@ -202,7 +322,6 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     fill: var(--removed-wash);
   }
   /* Each mode shows its own precomputed bars; switching crossfades them. */
-  .bleed-processed,
   .bleed-removed,
   .reduced,
   .gain {
@@ -220,7 +339,6 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
   [data-mode='removed'] .speech {
     opacity: 0;
   }
-  [data-mode='processed'] .bleed-processed,
   [data-mode='processed'] .reduced,
   [data-mode='processed'] .gain,
   [data-mode='removed'] .bleed-removed,
@@ -238,7 +356,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
   .caption {
     max-width: 70ch;
   }
-  .synthetic {
+  .source {
     color: var(--muted-foreground);
     font-size: 0.85rem;
   }
@@ -251,6 +369,22 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     padding: 1rem;
     border-top: 1px solid var(--rule);
     background: var(--surface-raised);
+  }
+  .player {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+  }
+  .play {
+    min-width: 7.5rem;
+  }
+  .icon-pause,
+  [data-playing='true'] .icon-play {
+    display: none;
+  }
+  [data-playing='true'] .icon-pause {
+    display: block;
   }
   .actions {
     display: flex;
