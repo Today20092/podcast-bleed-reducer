@@ -119,18 +119,18 @@ Primary: mint fill. Secondary: surface fill with a rule border that turns foregr
 
 ### Mode switch (signature)
 
-Native radio inputs styled as a segmented row: Original, Processed, Removed. The selected option inverts to foreground on background. Changing it crossfades precomputed bars (bleed times the gain curve, or times one minus it) in 450ms ease-out; reduced motion makes it instant.
+Native radio inputs styled as a segmented row: Original, Processed, Removed. The selected option inverts to foreground on background. Changing it crossfades precomputed bars from a real 16-second recording (kept audio, the removed part, the gain curve) in 450ms ease-out; reduced motion makes it instant. A Play button beside it plays all three versions in sync and the switch only changes which one is heard, so the moment in the conversation stays put. Bleed in Original is drawn in a dimmer mint than kept speech.
 
 ### Release entry
 
-Version (mono) and date on the left, title, summary and a disclosure with the full notes on the right. The latest stable desktop release is open by default.
+Version (mono) and date on the left, title, summary and a disclosure with the full notes on the right. Every release is collapsed by default; the summary stays visible.
 
 ## Do's and Don'ts
 
 ### Do:
 
 - Show the product working (lanes, the real screenshot) instead of describing it.
-- Label synthetic illustrations as synthetic.
+- Label synthetic illustrations as synthetic, and real recordings as real.
 - Keep limits visible: synced tracks, listen before export, unsigned builds.
 
 ### Don't:

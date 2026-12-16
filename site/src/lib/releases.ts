@@ -37,9 +37,9 @@ export interface Download {
 }
 
 const PLATFORMS: Omit<Download, 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
-  { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Extract the whole ZIP, then open CleanSlate.exe. Keep the support files together.' },
-  { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications.' },
-  { os: 'mac-intel', platform: 'Mac, Intel', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications.' },
+  { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Extract the whole ZIP, then open CleanSlate.exe. Keep the support files together. If Windows shows “Windows protected your PC”, choose More info, then Run anyway.' },
+  { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications. If macOS says it cannot check the app, right-click CleanSlate.app and choose Open.' },
+  { os: 'mac-intel', platform: 'Mac, Intel', requirement: 'macOS 13 or later', howTo: 'Open the DMG and drag CleanSlate.app to Applications. If macOS says it cannot check the app, right-click CleanSlate.app and choose Open.' },
   { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.35+ (Ubuntu 22.04 or newer)', howTo: 'Allow the AppImage to run as a program, then open it.' },
 ];
 
@@ -95,7 +95,12 @@ function render(body: string, tag: string): { summary: string; notesHtml: string
 export function toReleases(raw: ApiRelease[]): Release[] {
   return raw
     .filter((r) => !r.draft && r.published_at && (DESKTOP_TAG.test(r.tag_name) || SMART_GATE_TAG.test(r.tag_name)))
-    .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))
+    // Desktop releases first, then the paused Smart Gate previews; each newest first.
+    .sort(
+      (a, b) =>
+        Number(SMART_GATE_TAG.test(a.tag_name)) - Number(SMART_GATE_TAG.test(b.tag_name)) ||
+        Date.parse(b.published_at!) - Date.parse(a.published_at!),
+    )
     .map((r) => ({
       tag: r.tag_name,
       title: r.name?.trim() || r.tag_name,

@@ -19,3 +19,4 @@ Acceptance: `npm test`, `npm run check` and `npm run build` pass in `site/`; axe
 ## Comments
 
 - 2026-12-16: Done. Tests 3/3, astro check 0 errors, build pass, axe clean in all four runs, 320 px scrollWidth equals viewport.
+- 2026-12-16: Critique round (26/36) applied. Hero plays a real 16-second clip (owner's 2026-12-07 recording and its CleanSlate export) with real waveforms; What's new lists app releases first with notes collapsed; Download marks "Your system", adds the Windows/Mac warning steps and a phone note; fact strip replaced by one sentence; bug report moved out of the payment buttons; reading width capped; og.png recaptured. Tests 3/3, astro check 0 errors, build pass, axe clean at 320/1440 in both themes. Editor screenshot is still alpha.7 (owner to recapture).

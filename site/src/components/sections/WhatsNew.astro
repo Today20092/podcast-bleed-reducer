@@ -17,8 +17,8 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
     <header class="band-head">
       <h2 class="band-title" id="new-title">What's new</h2>
       <p class="band-lede">
-        Every published release, newest first, with its new features, improvements and fixes. This list is rebuilt from
-        the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
+        Every published app release, newest first, with its new features, improvements and fixes. Paused Smart Gate
+        previews follow the app releases. This list is rebuilt from the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
       </p>
     </header>
 
@@ -40,7 +40,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
             <div class="body">
               <h3>{r.title}</h3>
               {r.summary && <p class="summary">{r.summary}</p>}
-              <details open={r === latest}>
+              <details>
                 <summary>
                   <span class="when-closed">Show all changes</span>
                   <span class="when-open">Hide changes</span>
@@ -127,7 +127,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
   }
   .summary {
     margin: 0.75rem 0 0;
-    max-width: 70ch;
+    max-width: var(--measure);
   }
   details {
     margin-top: 1rem;
@@ -171,7 +171,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
     display: inline;
   }
   .notes {
-    max-width: 72ch;
+    max-width: var(--measure);
     margin-top: 1.25rem;
   }
   .notes :global(h3),
@@ -219,6 +219,7 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
     overflow-wrap: anywhere;
   }
   .source {
+    max-width: var(--measure);
     margin: 1.5rem 0 0;
     font-size: 0.95rem;
   }

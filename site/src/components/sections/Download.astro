@@ -29,17 +29,25 @@ const version = release?.tag.replace(/^v/, '') ?? '';
         </p>
       )
     }
+    <p class="mobile-note" data-mobile-note hidden>
+      CleanSlate is a desktop app for Windows, macOS and Linux. Open this page on your computer to download it.
+    </p>
     <ul class="downloads">
       {
         downloads.map((d) => (
-          <li>
+          <li data-os={d.os}>
             <div class="platform">
-              <h3>{d.platform}</h3>
+              <h3>
+                {d.platform}{' '}
+                <span class="yours" hidden>
+                  Your system
+                </span>
+              </h3>
               <p>{d.requirement}</p>
             </div>
             <p class="how">{d.howTo}</p>
             <div class="get">
-              <a class="button primary" href={d.url}>
+              <a class="button" href={d.url}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
                 Download<span class="visually-hidden"> for {d.platform}</span>
               </a>
@@ -72,6 +80,19 @@ const version = release?.tag.replace(/^v/, '') ?? '';
   </div>
 </section>
 
+<script>
+  // Same check as the hero: only Windows is reliable. Browsers cannot report Apple silicon vs Intel,
+  // and Chromium's reduced user agent always says "Linux x86_64". No match leaves every row secondary.
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad/.test(ua)) {
+    document.querySelector<HTMLElement>('[data-mobile-note]')!.hidden = false;
+  } else if (/Windows/.test(ua)) {
+    const row = document.querySelector<HTMLElement>('.downloads li[data-os="windows"]');
+    row?.querySelector<HTMLElement>('.yours')!.removeAttribute('hidden');
+    row?.querySelector('.button')!.classList.add('primary');
+  }
+</script>
+
 <style>
   .downloads {
     display: grid;
@@ -93,6 +114,26 @@ const version = release?.tag.replace(/^v/, '') ?? '';
   }
   h3 {
     font-size: 1.35rem;
+  }
+  .yours {
+    display: inline-block;
+    margin-inline-start: 0.4rem;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    font-family: var(--font-body);
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    vertical-align: middle;
+    color: var(--foreground);
+  }
+  .yours[hidden] {
+    display: none;
+  }
+  .mobile-note {
+    margin: clamp(2rem, 4vw, 3rem) 0 0;
+    max-width: var(--measure);
   }
   .platform p {
     margin: 0.25rem 0 0;

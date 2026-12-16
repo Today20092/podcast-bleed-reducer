@@ -20,12 +20,6 @@ const steps = [
   },
 ];
 
-const facts = [
-  { value: '16 kHz', label: 'analysis audio, prepared from your tracks' },
-  { value: '32 ms', label: 'frames for speech and microphone measurements' },
-  { value: '1 model', label: 'per track, trained on your own examples' },
-  { value: 'Offline', label: 'analysis needs no internet connection or model download' },
-];
 ---
 
 <section class="band" id="how-it-works" aria-labelledby="how-title">
@@ -50,17 +44,9 @@ const facts = [
       }
     </ol>
 
-    <dl class="facts">
-      {
-        facts.map((f) => (
-          <div>
-            <dt class="mono">{f.value}</dt>
-            <dd>{f.label}</dd>
-          </div>
-        ))
-      }
-    </dl>
     <p class="more">
+      Analysis runs offline on 16 kHz copies; exports keep each track's own sample rate and length, so they line up with
+      your originals.{' '}
       <a href={docs('docs/ownership-explained.md')}>Read how CleanSlate reduces microphone bleed</a>: the order of
       operations, model inputs, overlap and practical limits.
     </p>
@@ -108,36 +94,8 @@ const facts = [
     color: var(--muted-foreground);
     max-width: 38ch;
   }
-  .facts {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--rule);
-  }
-  @media (min-width: 48rem) {
-    .facts {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-  }
-  .facts div {
-    padding: 1.25rem 1.25rem 1.1rem;
-    background: var(--surface);
-  }
-  dt {
-    font-size: 1.6rem;
-    font-weight: 700;
-    color: var(--foreground);
-  }
-  dd {
-    margin: 0.3rem 0 0;
-    color: var(--muted-foreground);
-    font-size: 0.95rem;
-  }
   .more {
-    margin: 1.5rem 0 0;
+    margin: clamp(2rem, 4vw, 2.5rem) 0 0;
+    max-width: var(--measure);
   }
 </style>
