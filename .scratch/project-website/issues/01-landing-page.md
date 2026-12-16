@@ -1,6 +1,6 @@
 # Project website on GitHub Pages
 
-Status: claimed
+Status: done
 Assignee: t3/landing-page-4256efac
 Readiness: ready-for-agent
 Type: task
@@ -31,3 +31,4 @@ Acceptance: `npm run check` and `npm run build` pass in `site/`; the deployed UR
 - Council round 3, GPT 6.3 Astra: 8.8/10; text spacing and scrollbar fixed. Then fixed its remaining findings: an empty release list renders the empty state instead of failing; relative links in release notes resolve against `blob/<tag>/docs/` (the notes come from docs/release-notes.md); the hero only links Linux directly for x86-64 browsers.
 - Council round 4, GPT 6.3 Astra: 9.1/10. Fixed its remaining items: malformed release-note links no longer fail the build; relative images use `?raw=1`; bare `#fragment` links go to docs/release-notes.md; the hero links only Windows directly (Chromium's reduced user agent cannot tell ARM Linux from x86-64).
 - Not checked: screen readers; Safari and Firefox rendering.
+- Merged in PR #60 as 5d0b077. The Website workflow's push run deployed it; https://today20092.github.io/podcast-bleed-reducer/ returns 200 with the five published releases under What's new and all four 1.0.0 packages under Download.
