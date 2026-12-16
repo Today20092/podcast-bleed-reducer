@@ -57,8 +57,8 @@ See [Cargo's build-cache documentation](https://doc.rust-lang.org/cargo/referenc
 | Action | Current result |
 | --- | --- |
 | Edit, merge or build locally | Source changes or a local executable only. |
-| Merge an ordinary PR | Four-platform checks on `main`; no application release packages. |
-| Open/update a PR | Four-platform checks unless it changes only docs; no application release. |
+| Merge an ordinary PR | Three-platform checks on `main`; no application release packages. |
+| Open/update a PR | Three-platform checks unless it changes only docs; no application release. |
 | Manually run **Desktop draft release** on a branch with `build_only: true` | Checked native packages under the Actions run's Artifacts; no release is created or updated. Set release_tag to the current Cargo version with a leading v. |
 | Deliberately push a `v*` version tag | Checks and packages three platforms, then prepares one draft after all package jobs succeed. Its stable/prerelease status follows the version tag. |
 | Publish the verified draft | Public release assets and the README-download update workflow. |

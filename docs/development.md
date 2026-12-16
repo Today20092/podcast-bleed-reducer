@@ -23,8 +23,7 @@ Pull requests run the same checks as release tags on Windows x64, Linux x64 and
 macOS Apple Silicon. Run `./scripts/check.ps1` with PowerShell 7
 for hosted checks, or `./scripts/check.ps1 -Local` for local iteration with the shared cache/profile. It also checks packaging scripts and
 workflow invariants. PR jobs have read-only permissions and do not build release
-packages or save caches. Configure the three `Check <platform>` statuses as required
-branch checks if merges must wait for them.
+packages or save caches. `ci-ok` is the one required check.
 
 For compact release-run diagnostics and artifact readiness, see
 [Release status](release-status.md).
