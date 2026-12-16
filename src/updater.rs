@@ -82,10 +82,10 @@ pub fn select_release(data: &[u8], current: &str, prereleases: bool) -> Result<O
         if release.draft {
             continue;
         }
-        let text = release
-            .tag_name
-            .strip_prefix('v')
-            .unwrap_or(&release.tag_name);
+        // Desktop releases are tagged `vVERSION`; other products (plugin previews) share the repository.
+        let Some(text) = release.tag_name.strip_prefix('v') else {
+            continue;
+        };
         let version = Version::parse(text)
             .map_err(|_| format!("Malformed release version: {}", release.tag_name))?;
         if version.to_string() != text || release.prerelease != !version.pre.is_empty() {
@@ -374,6 +374,25 @@ mod tests {
             )
             .unwrap()
             .is_none()
+        );
+        // Tags of other products (paused plugin previews) are skipped, not fatal.
+        for prereleases in [false, true] {
+            let offer = super::select_release(
+                br#"[{"tag_name":"smart-gate-v0.1.0","draft":false,"prerelease":true,"assets":[]},{"tag_name":"v1.1.0","draft":false,"prerelease":false,"assets":[]}]"#,
+                "1.0.0",
+                prereleases,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(offer.tag, "v1.1.0");
+        }
+        assert!(
+            super::select_release(
+                br#"[{"tag_name":"vnext","draft":false,"prerelease":false,"assets":[]}]"#,
+                "1.0.0",
+                false
+            )
+            .is_err()
         );
         let offer=super::select_release(br#"[{"tag_name":"v1.1.0","draft":false,"prerelease":false,"assets":[{"name":"CleanSlate-1.1.0-macos-arm64.dmg","size":123}]}]"#,"1.0.0",false).unwrap().unwrap();
         assert!(offer.asset("CleanSlate-1.1.0-windows-x64.zip").is_err());
