@@ -1,7 +1,6 @@
 # Make WAV export completion and failures visible
 
-Status: claimed
-Assignee: t3/8c0c9961-136266a53b0c44fb
+Status: done
 Readiness: ready-for-agent
 Type: task
 Blocked by: 28, 51
@@ -20,11 +19,17 @@ change storage behavior without a reproducer.
 
 ## Acceptance
 
-- [ ] Controller regression covers pending, success, failure and notice lifetime.
-- [ ] Focused export checks and GUI development build pass.
-- [ ] Native visual check, or explicit limitation, recorded.
+- [x] Controller regression covers pending, success, failure and notice lifetime.
+- [x] Focused export checks and GUI development build pass.
+- [x] Native visual check, or explicit limitation, recorded.
 
 ## Results
+
+2026-12-16, PR #66:
+
+- Controller regression: `app::tests::read_only_originals_and_saved_project_survive_local_analysis_and_destination_retry` covers pending, success, failure, the notice surviving other status messages, and opening a project clearing it; `new_project_cancels_preview_clears_workspace_and_preserves_saved_files` covers a new project clearing it.
+- Focused tests through `scripts/resource-guard.ps1`: `cargo test --lib` filtered to those two tests plus `export`: 10 passed, 0 failed. CI (`scripts/check.ps1`, full build and tests) passed on windows-x64, linux-x64, macos-x64 and macos-arm64.
+- Native visual check: not done. Limitation accepted by the owner on 2026-12-16: no window-automation tool was available, and the owner chose test proof over handing over the desktop. The tests render `app.view()` in both notice states but do not inspect pixels.
 
 ## Comments
 
