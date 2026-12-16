@@ -1008,6 +1008,12 @@ mod tests {
         app.messages = vec!["Another status update".into()];
         assert_eq!(app.export.outcome, Some(Ok(delivery.clone())));
         let _ = app.view();
+        app.begin_source_loading(super::SourceRequest::Open(local.clone()));
+        finish_import(&mut app);
+        assert!(
+            app.export.outcome.is_none(),
+            "opening a project clears the previous project's export outcome"
+        );
         assert_eq!(std::fs::read(&original_project).unwrap(), saved);
         assert_eq!(
             std::fs::read_dir(&media)
@@ -1073,6 +1079,7 @@ mod tests {
         let source_bytes = std::fs::read(&source).unwrap();
         let old_render_generation = app.export.generation();
         let cancelled = app.analysis.stall();
+        app.export.outcome = Some(Ok(root.clone()));
 
         app.reset_project(false);
         assert!(app.project.is_some() && app.analysis.preview.is_some());
@@ -1085,6 +1092,7 @@ mod tests {
             &app.export.generation()
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
+        assert!(app.export.outcome.is_none(), "a new project clears the export outcome");
         assert!(app.analysis.preview.is_none());
         assert!(app.analysis.result.is_none() && app.analysis.effective.is_none());
         assert!(!app.analysis.is_busy());
