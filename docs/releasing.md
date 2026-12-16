@@ -23,7 +23,7 @@ Run these before preparing a release. A draft or a running release belongs to an
 | --- | --- | --- |
 | Windows x64 | `CleanSlate-VERSION-windows-x64.zip` | Windows 11, x86-64-v3 CPU |
 | Mac Apple Silicon | `CleanSlate-VERSION-macos-arm64.dmg` | macOS 13+ |
-| Ubuntu 22.04 x64 | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.35+, desktop and audio system |
+| Ubuntu 24.04 x64 | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.39+, desktop and audio system |
 
 Each download has an adjacent `.sha256` file. Replace `VERSION` with the Cargo
 version without `v`. Windows needs the bundled DLLs; Mac bundles its support files
@@ -33,7 +33,9 @@ runtime model download. Windows is unsigned; Mac is ad-hoc signed, not notarized
 On 2026-12-16 the owner dropped Intel Macs (`x86_64-apple-darwin`) to adopt `ort`
 2.0.0-rc.15, whose prebuilt ONNX Runtime no longer ships for Intel macOS and needs an
 x86-64-v3 CPU (AVX2: Intel Haswell, AMD Zen or newer) on Windows and Linux.
-v1.0.0 is the last release with a `macos-x64` package.
+v1.0.0 is the last release with a `macos-x64` package. The same `ort` release links
+against glibc 2.38+ and a newer libstdc++, so Linux packages now build on Ubuntu 24.04
+and need glibc 2.39+ (Ubuntu 24.04 or newer); v1.0.0 is the last release for Ubuntu 22.04.
 
 ## Versioning and stability
 
@@ -93,8 +95,8 @@ Each original unchecked item and its recorded evidence remain in the linked clos
 
 Run the same `pwsh -File scripts/package.ps1 -Version VERSION` command natively on
 each target system. On Mac, set `MACOSX_DEPLOYMENT_TARGET=13.0` for all builds/tests.
-On Ubuntu 22.04 install `libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf
-desktop-file-utils libfuse2`. Install PowerShell 7 and the pinned Rust 1.99.0 compiler
+On Ubuntu 24.04 install `libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf
+desktop-file-utils libfuse2t64`. Install PowerShell 7 and the pinned Rust 1.99.0 compiler
 on every build system. Cross-compiling is not a substitute for the native checks.
 
 The script builds with `scripts/release.toml`. Windows packaging bundles Microsoft's
@@ -113,8 +115,7 @@ It does not use an Apple Developer ID or notarization. Linux packaging downloads
 pinned, SHA-256-verified linuxdeploy tool, bundles linked libraries and their Ubuntu
 copyright records, and creates an AppImage. Its extracted file inventory and the
 actual AppImage offline self-check must both pass. The desktop, audio server and
-graphics drivers remain system requirements. Revisit the Ubuntu 22.04 runner before
-its announced April 2027 retirement.
+graphics drivers remain system requirements.
 
 `pwsh -File scripts/test-packaging.ps1` exercises package corruption, missing and
 unexpected files, traversal, duplicate paths and download-link generation.
@@ -185,7 +186,7 @@ under the semantic-versioning policy.
 
 Test each Mac DMG on its matching architecture without build tools or caches. Open
 the app through Finder, import test audio, Analyze, save/reopen, audition and export.
-Test the Linux AppImage on a clean Ubuntu 22.04 desktop and a newer desktop, including
+Test the Linux AppImage on a clean Ubuntu 24.04 desktop and a newer desktop, including
 the normal executable launch and `--appimage-extract-and-run` fallback. Headless
 CI self-checks verify analysis and delivery, not real sound-device playback.
 

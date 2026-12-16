@@ -6,7 +6,7 @@ macOS 13 or later on Apple Silicon: open the DMG and drag CleanSlate.app to Appl
 Windows and Linux need an x86-64-v3 processor (AVX2, about 2015 or newer).
 Linux x64: allow the AppImage to run as a program in its file properties, then open
 it. You can also use chmod +x CleanSlate-*.AppImage and run ./CleanSlate-*.AppImage.
-The Linux build targets Ubuntu 22.04 or newer with glibc 2.35 or newer. It requires
+The Linux build targets Ubuntu 24.04 or newer with glibc 2.39 or newer. It requires
 a working desktop/audio system. If FUSE is unavailable, run the AppImage with
 --appimage-extract-and-run.
 No installation, Python, model download or internet connection is required for editing.

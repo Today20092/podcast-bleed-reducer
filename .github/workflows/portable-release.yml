@@ -33,7 +33,7 @@ jobs:
           - platform: macos-arm64
             runner: macos-15
           - platform: linux-x64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf desktop-file-utils libfuse2
+          sudo apt-get install -y libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf desktop-file-utils libfuse2t64
       - name: Install pinned Rust
         run: |
           rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
@@ -121,7 +121,7 @@ jobs:
     name: Prepare one draft with all desktop packages
     needs: package
     if: github.event_name == 'push' || !inputs.build_only
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
