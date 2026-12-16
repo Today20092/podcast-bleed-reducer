@@ -3,7 +3,7 @@ Set-StrictMode -Version Latest
 . "$PSScriptRoot/release-status.ps1"
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function New-Fixture {
-    $platforms = @('windows-x64', 'macos-arm64', 'macos-x64', 'linux-x64')
+    $platforms = @('windows-x64', 'macos-arm64', 'linux-x64')
     $jobs = @(foreach ($platform in $platforms) {
         @{ id = 100 + [array]::IndexOf($platforms, $platform); name = "Package $platform"; status = 'completed'; conclusion = 'success'; steps = @(
             @{ name = 'Check and test'; status = 'completed'; conclusion = 'success' },
@@ -21,12 +21,12 @@ function New-Fixture {
 $fixture = New-Fixture
 $report = Get-ReleaseReport @fixture
 Assert ($report.releaseReady -and $report.packagesReady) 'All actual checks and artifacts should pass'
-$fixture.Jobs[4].steps[0].name = 'Prepare draft prerelease'
+$fixture.Jobs[3].steps[0].name = 'Prepare draft prerelease'
 $report = Get-ReleaseReport @fixture
 Assert $report.releaseReady 'Historical prerelease workflow evidence must remain readable'
 $fixture = New-Fixture
-$fixture.Jobs[4].conclusion = 'skipped'
-$fixture.Jobs[4].steps = @()
+$fixture.Jobs[3].conclusion = 'skipped'
+$fixture.Jobs[3].steps = @()
 $report = Get-ReleaseReport @fixture
 Assert ($report.packagesReady -and -not $report.releaseReady -and $report.draftPreparation -eq 'missing') 'Build-only success must not claim draft preparation'
 
@@ -49,10 +49,10 @@ Assert (-not $report.packagesReady -and $report.packages[0].artifact -eq 'missin
 $fixture = New-Fixture
 $fixture.Artifacts[0].expired = $true
 $fixture.Artifacts[1].expires_at = [DateTimeOffset]::UtcNow.AddDays(-1).ToString('o')
-$fixture.Jobs[2].steps[1].status = 'in_progress'; $fixture.Jobs[2].steps[1].conclusion = $null
-$fixture.Jobs[3].steps = @()
+$fixture.Jobs[1].steps[1].status = 'in_progress'; $fixture.Jobs[1].steps[1].conclusion = $null
+$fixture.Jobs[2].steps = @()
 $report = Get-ReleaseReport @fixture
-Assert (-not $report.packagesReady -and $report.packages[0].artifact -eq 'expired' -and $report.packages[1].artifact -eq 'expired' -and $report.packages[2].verification -eq 'in_progress' -and $report.packages[3].tests -eq 'missing') 'Expired, pending and missing evidence must not count as green'
+Assert (-not $report.packagesReady -and $report.packages[0].artifact -eq 'expired' -and $report.packages[1].artifact -eq 'expired' -and $report.packages[1].verification -eq 'in_progress' -and $report.packages[2].tests -eq 'missing') 'Expired, pending and missing evidence must not count as green'
 
 $fixture = New-Fixture
 $old = @{ id = 50; name = 'Package windows-x64'; status = 'completed'; conclusion = 'failure'; steps = @() }
@@ -67,7 +67,7 @@ $fixture.Jobs[0].steps[0].conclusion = 'skipped'
 $fixture.Jobs[1].steps[0].conclusion = 'cancelled'
 $fixture.Jobs = @($fixture.Jobs | Where-Object name -NE 'Package linux-x64')
 $report = Get-ReleaseReport @fixture
-Assert (-not $report.packagesReady -and $report.packages[0].tests -eq 'skipped' -and $report.packages[1].tests -eq 'cancelled' -and $report.packages[3].jobStatus -eq 'missing') 'Skipped, cancelled and missing jobs must remain non-ready'
+Assert (-not $report.packagesReady -and $report.packages[0].tests -eq 'skipped' -and $report.packages[1].tests -eq 'cancelled' -and $report.packages[2].jobStatus -eq 'missing') 'Skipped, cancelled and missing jobs must remain non-ready'
 $fixture = New-Fixture
 $fixture.Jobs[1].status = 'in_progress'; $fixture.Jobs[1].conclusion = $null
 $fixture.Jobs[1].steps[1].conclusion = 'failure'
