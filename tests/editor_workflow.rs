@@ -811,3 +811,161 @@ fn a_gain_point_just_outside_the_view_can_still_be_grabbed() {
     assert_eq!(hit(3.0), Some((7, 0)));
     assert_eq!(hit(7.0), None);
 }
+
+#[test]
+fn background_preparation_without_labels_warms_analyze_and_cancels_cleanly() {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    };
+    let (root, project, _) = fixture::session();
+    let mut unlabeled = project.clone();
+    for id in unlabeled
+        .reference_labels()
+        .iter()
+        .map(|label| label.id)
+        .collect::<Vec<_>>()
+    {
+        unlabeled.remove_reference_label(id).unwrap();
+    }
+    let mut worker = rust_app::EditorAnalysisWorker::default();
+    let cancel = AtomicBool::new(false);
+    let cache = root.join("prepared-copies");
+
+    // Cancelled preparation installs nothing.
+    let cancelled = worker.prepare_fixed_evidence(&unlabeled, &cache, &cancel, &|message| {
+        if message.starts_with("Detecting speech") {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert!(
+        cancelled
+            .unwrap_err()
+            .to_string()
+            .to_lowercase()
+            .contains("cancel")
+    );
+    assert_eq!(worker.stats(), rust_app::OwnershipCacheStats::default());
+
+    // Fixed evidence needs no examples, and Analyze then reuses all of it.
+    cancel.store(false, Ordering::Relaxed);
+    worker
+        .prepare_fixed_evidence(&unlabeled, &cache, &cancel, &|_| {})
+        .unwrap();
+    let prepared = worker.stats();
+    assert_eq!(prepared.fixed_vad_preparations, 1);
+    assert_eq!(prepared.fixed_acoustic_preparations, 1);
+    assert_eq!(prepared.model_fits, 0);
+    let messages = Mutex::new(Vec::<String>::new());
+    worker
+        .analyze_with_feedback(&project, &cache, &AtomicU8::new(0), &cancel, &|message| {
+            messages.lock().unwrap().push(message.into())
+        })
+        .unwrap();
+    let analyzed = worker.stats();
+    assert_eq!(analyzed.fixed_vad_preparations, 1);
+    assert_eq!(analyzed.fixed_acoustic_preparations, 1);
+    assert_eq!(analyzed.model_fits, 2);
+    let messages = messages.into_inner().unwrap();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("decoded") || message.starts_with("Detecting speech")),
+        "{messages:?}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Analyze wait with and without background preparation, on the synthetic session of
+/// VERIFICATION.md: two aligned 48 kHz tracks with 15 % bleed, speakers at 0–4 s and 5–9 s of
+/// every 10 s. `CLEANSLATE_PREPARED_SECONDS` sets the length (default 120 s).
+#[test]
+#[ignore = "timing measurement; run alone with --nocapture"]
+fn measure_analyze_wait_with_background_preparation() {
+    use std::sync::atomic::{AtomicBool, AtomicU8};
+    let seconds: usize =
+        std::env::var("CLEANSLATE_PREPARED_SECONDS").map_or(120, |value| value.parse().unwrap());
+    let root = std::env::temp_dir().join(format!("cleanslate-prepared-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let rate = 48_000_u32;
+    let mut state = [1_u32, 2];
+    let mut noise = |track: usize| {
+        state[track] = state[track]
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        (state[track] >> 8) as f32 / 16_777_216.0 - 0.5
+    };
+    let frames = seconds * rate as usize;
+    let mut tracks = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
+    for frame in 0..frames {
+        let phase = (frame / rate as usize) % 10;
+        let a = noise(0) * 0.3 * f32::from(u8::from(phase < 4));
+        let b = noise(1) * 0.3 * f32::from(u8::from((5..9).contains(&phase)));
+        tracks[0].push(a + 0.15 * b + 0.0003 * noise(0));
+        tracks[1].push(b + 0.15 * a + 0.0003 * noise(1));
+    }
+    let mut paths = vec![];
+    for (track, samples) in tracks.iter().enumerate() {
+        let path = root.join(format!("speaker-{}.wav", track + 1));
+        let mut format = bwavfile::WaveFmt::new_pcm_mono(rate, 32);
+        format.tag = 3;
+        let mut writer = bwavfile::WaveWriter::create(&path, format)
+            .unwrap()
+            .audio_frame_writer()
+            .unwrap();
+        writer.write_frames(samples).unwrap();
+        writer.end().unwrap();
+        paths.push(path);
+    }
+    let mut project = Project::create(root.join("project.cleanslate"), paths).unwrap();
+    project.set_supplied_alignment(true).unwrap();
+    let at = |s: f64| (s * TICKS_PER_SECOND as f64) as u64;
+    for (start, end, speaker) in [
+        (0.25, 3.75, Some(0)),
+        (5.25, 8.75, Some(1)),
+        (4.25, 4.75, None),
+    ] {
+        let speakers = speaker.map_or(vec![], |track: usize| {
+            vec![project.sources[track].speaker_id]
+        });
+        project
+            .add_reference_label(TimeRange::new(at(start), at(end)).unwrap(), speakers, &[])
+            .unwrap();
+    }
+    let cancel = AtomicBool::new(false);
+    let run = |prepared: bool, index: usize| {
+        let cache = root.join(format!("cache-{prepared}-{index}"));
+        let mut worker = rust_app::EditorAnalysisWorker::default();
+        if prepared {
+            worker
+                .prepare_fixed_evidence(&project, &cache, &cancel, &|_| {})
+                .unwrap();
+        }
+        let started = std::time::Instant::now();
+        worker
+            .analyze(&project, &cache, &AtomicU8::new(0), &cancel)
+            .unwrap();
+        let elapsed = started.elapsed().as_secs_f64();
+        std::fs::remove_dir_all(cache).unwrap();
+        elapsed
+    };
+    run(false, 0);
+    let (mut cold, mut warm) = (vec![], vec![]);
+    for index in 1..=5 {
+        cold.push(run(false, index));
+        warm.push(run(true, index));
+    }
+    let median = |values: &mut Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        values[values.len() / 2]
+    };
+    println!("seconds={seconds} rate={rate} tracks=2");
+    println!("analyze without preparation: {cold:.3?}");
+    println!("analyze after preparation:   {warm:.3?}");
+    println!(
+        "median without {:.3} s, after {:.3} s",
+        median(&mut cold),
+        median(&mut warm)
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

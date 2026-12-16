@@ -38,8 +38,9 @@ pub(crate) struct CurrentAnalysis {
     pub snapshot: SupervisedRenderSnapshot,
 }
 
+/// Preparation runs report `Ok(None)`; only an analysis run carries a result.
 type Completed = (
-    Result<Arc<EditorAnalysisResult>, String>,
+    Result<Option<Arc<EditorAnalysisResult>>, String>,
     EditorAnalysisWorker,
 );
 
@@ -88,6 +89,13 @@ pub(crate) struct AnalysisSession {
     /// Sound shown while a dial is dragged, before the Project stores it.
     draft: Option<AutomixParameters>,
     running: Option<AnalysisRun>,
+    /// Label-independent evidence being prepared on the worker before anyone asks to Analyze.
+    preparing: Option<(AnalysisRun, std::thread::JoinHandle<()>)>,
+    /// The source generation whose fixed evidence was prepared or analyzed.
+    prepared: Option<u64>,
+    /// Unit tests share audio fixtures they delete; they opt in to background preparation.
+    #[cfg(test)]
+    auto_prepare: bool,
     due: Option<Instant>,
     requested: bool,
     generation: u64,
@@ -97,8 +105,56 @@ pub(crate) struct AnalysisSession {
 }
 
 impl AnalysisSession {
+    /// The analysis the user waits for, including preparation an Analyze request waits behind.
     pub(crate) fn running(&self) -> Option<&AnalysisRun> {
-        self.running.as_ref()
+        self.running.as_ref().or(self
+            .preparing
+            .as_ref()
+            .map(|(run, _)| run)
+            .filter(|_| self.requested))
+    }
+
+    /// The stage of background preparation nobody waits for yet.
+    pub(crate) fn preparation_stage(&self) -> Option<String> {
+        self.preparing
+            .as_ref()
+            .filter(|_| !self.requested)
+            .map(|(run, _)| run.stage())
+    }
+
+    pub(crate) fn is_preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
+
+    /// Start preparing the fixed evidence of usable sources, once per accepted source set.
+    pub(crate) fn prepare(&mut self, project: &Project) {
+        #[cfg(test)]
+        if !self.auto_prepare {
+            return;
+        }
+        if self.running.is_some()
+            || self.preparing.is_some()
+            || self.prepared == Some(self.source_generation)
+            || !project.pending_source_reviews().is_empty()
+            || project.sources.iter().any(|source| !source.available)
+            || EditorAnalysisIdentity::capture(project).is_err()
+        {
+            return;
+        }
+        // A start failure is left to Analyze, which reports it where the user acts on it.
+        if let Ok(run) = self.spawn(project, true) {
+            self.preparing = Some(run);
+        }
+        self.prepared = Some(self.source_generation);
+    }
+
+    /// Cancel background preparation and wait for its thread, so close is not kept busy.
+    pub(crate) fn stop_preparation(&mut self) {
+        if let Some((run, thread)) = self.preparing.take() {
+            run.cancel();
+            let _ = thread.join();
+            self.prepared = None;
+        }
     }
 
     /// A worker is running or an accepted edit still has to reach the envelopes.
@@ -133,6 +189,7 @@ impl AnalysisSession {
         self.source_generation += 1;
         self.generation += 1;
         self.due = None;
+        self.preparing = None;
         if let Some(running) = &self.running {
             running.cancel();
         }
@@ -151,6 +208,10 @@ impl AnalysisSession {
         self.due = None;
         self.generation += 1;
         self.running = None;
+        // A cancelled load keeps these sources, so their preparation starts again.
+        if self.preparing.take().is_some() {
+            self.prepared = None;
+        }
     }
 
     fn clear_results(&mut self) {
@@ -231,21 +292,38 @@ impl AnalysisSession {
         if self.running.is_some() || self.due.is_none_or(|due| Instant::now() < due) {
             return None;
         }
-        self.due = None;
         if !self.requested {
+            self.due = None;
             return self.rebuild(project).then_some(AnalysisUpdate::Rebuilt);
         }
+        if self.preparing.is_some() {
+            // Analyze continues from the evidence the preparation is producing.
+            return None;
+        }
+        self.due = None;
         self.requested = false;
-        if let Err(error) = self.start(project) {
-            self.error = Some(error);
+        match self.spawn(project, false) {
+            Ok((run, _)) => {
+                self.prepared = Some(self.source_generation);
+                self.timings = None;
+                self.running = Some(run);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
         }
         None
     }
 
-    fn start(&mut self, project: &Project) -> Result<(), String> {
+    fn spawn(
+        &mut self,
+        project: &Project,
+        prepare_only: bool,
+    ) -> Result<(AnalysisRun, std::thread::JoinHandle<()>), String> {
         let snapshot =
             EditorAnalysisIdentity::capture(project).map_err(|error| error.to_string())?;
-        self.generation += 1;
+        if !prepare_only {
+            self.generation += 1;
+        }
         let sources = project.source_stamps().map_err(|error| error.to_string())?;
         let cache_directory = crate::storage::working_directory(project.path())
             .map_err(|error| error.to_string())?
@@ -254,31 +332,50 @@ impl AnalysisSession {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let mut worker = std::mem::take(&mut self.worker);
-        let feedback = Arc::new(Mutex::new("Starting analysis".into()));
+        let feedback = Arc::new(Mutex::new(
+            if prepare_only {
+                "Preparing audio for analysis"
+            } else {
+                "Starting analysis"
+            }
+            .into(),
+        ));
         let worker_feedback = feedback.clone();
         let (sender, result) = mpsc::channel();
-        crate::worker_lifetime::spawn("cleanslate-analysis", move || {
-            let completed = worker
-                .analyze_with_feedback(
-                    &source_project,
-                    &cache_directory,
-                    &AtomicU8::new(0),
-                    &worker_cancelled,
-                    &|message| {
-                        *worker_feedback.lock().unwrap_or_else(|e| e.into_inner()) = message.into();
-                    },
-                )
-                .map_err(|e| {
-                    format!(
-                        "Analysis failed (working folder '{}'): {e}",
-                        cache_directory.display()
+        let thread = crate::worker_lifetime::spawn("cleanslate-analysis", move || {
+            let report = |message: &str| {
+                *worker_feedback.lock().unwrap_or_else(|e| e.into_inner()) = message.into();
+            };
+            let completed = if prepare_only {
+                worker
+                    .prepare_fixed_evidence(
+                        &source_project,
+                        &cache_directory,
+                        &worker_cancelled,
+                        &report,
                     )
-                });
+                    .map(|()| None)
+            } else {
+                worker
+                    .analyze_with_feedback(
+                        &source_project,
+                        &cache_directory,
+                        &AtomicU8::new(0),
+                        &worker_cancelled,
+                        &report,
+                    )
+                    .map(Some)
+            }
+            .map_err(|e| {
+                format!(
+                    "Analysis failed (working folder '{}'): {e}",
+                    cache_directory.display()
+                )
+            });
             let _ = sender.send((completed, worker));
         })
         .map_err(|error| format!("Could not start analysis: {error}"))?;
-        self.timings = None;
-        self.running = Some(AnalysisRun {
+        let run = AnalysisRun {
             started_at: Instant::now(),
             feedback,
             cancelled,
@@ -287,9 +384,8 @@ impl AnalysisSession {
             sources,
             snapshot,
             result,
-        });
-        self.error = None;
-        Ok(())
+        };
+        Ok((run, thread))
     }
 
     /// Accept finished work, then start whatever is due.
@@ -299,9 +395,28 @@ impl AnalysisSession {
             self.due = None;
             return None;
         };
+        self.finish_preparation();
         let installed = self.finish(Some(&mut *project));
         let launched = self.launch(project);
         installed.or(launched)
+    }
+
+    /// Take the worker back once preparation ends; its outcome only warms the worker's caches.
+    fn finish_preparation(&mut self) {
+        let Some((run, _)) = &self.preparing else {
+            return;
+        };
+        let worker = match run.result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Ok((_, worker)) => Some(worker),
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        let (run, _) = self.preparing.take().unwrap();
+        if let Some(worker) = worker
+            && run.source_generation == self.source_generation
+        {
+            self.worker = worker;
+        }
     }
 
     fn finish(&mut self, project: Option<&mut Project>) -> Option<AnalysisUpdate> {
@@ -323,7 +438,8 @@ impl AnalysisSession {
         }
         let project = project.filter(|project| !superseded && run.snapshot.matches(project))?;
         let analysis = match completed {
-            Ok(analysis) => analysis,
+            Ok(Some(analysis)) => analysis,
+            Ok(None) => return None,
             Err(error) => {
                 self.error = Some(error);
                 self.stale = true;
@@ -492,6 +608,15 @@ impl AnalysisSession {
         });
         cancelled
     }
+    pub(crate) fn preparing_with_auto_start() -> Self {
+        Self {
+            auto_prepare: true,
+            ..Self::default()
+        }
+    }
+    pub(crate) fn worker_stats(&self) -> crate::OwnershipCacheStats {
+        self.worker.stats()
+    }
     pub(crate) fn inference_passes(&self) -> u64 {
         self.worker.stats().probability_passes
     }
@@ -653,6 +778,73 @@ mod tests {
         let flag = session.stall();
         session.suspend();
         assert!(flag.load(Ordering::Relaxed) && !session.is_busy());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opened_sources_prepare_in_background_and_analyze_reuses_them() {
+        let (root, mut project, _audio) = fixture::session();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        assert!(session.is_preparing() && !session.is_busy());
+        assert!(
+            session.running().is_none(),
+            "nobody waits for preparation yet"
+        );
+        assert!(session.preparation_stage().is_some());
+
+        // A cancelled Analyze request leaves the preparation running.
+        session.request_analysis(&project);
+        assert!(session.running().is_some() && session.preparation_stage().is_none());
+        session.cancel();
+        assert!(session.running().is_none() && session.is_preparing());
+
+        // Analyze waits for the preparation, then starts from its evidence.
+        session.request_analysis(&project);
+        assert_eq!(
+            settle(&mut session, &mut project),
+            [AnalysisUpdate::Installed]
+        );
+        assert!(!session.is_preparing());
+        let stats = session.worker_stats();
+        assert_eq!(stats.fixed_vad_preparations, 1);
+        assert_eq!(stats.fixed_acoustic_preparations, 1);
+        session.prepare(&project);
+        assert!(
+            !session.is_preparing(),
+            "analyzed sources need no preparation"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_changes_and_close_cancel_preparation() {
+        let (root, project, _audio) = fixture::session();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        let preparation = |session: &mut AnalysisSession| {
+            session.prepare(&project);
+            session.preparing.as_ref().unwrap().0.cancelled.clone()
+        };
+        let opened = preparation(&mut session);
+        session.reset(Some(&project));
+        assert!(opened.load(Ordering::Relaxed) && !session.is_preparing());
+
+        // A source load stops preparation; when it is cancelled, preparation starts again.
+        let loading = preparation(&mut session);
+        session.suspend();
+        assert!(loading.load(Ordering::Relaxed) && !session.is_preparing());
+
+        let closing = preparation(&mut session);
+        session.stop_preparation();
+        assert!(closing.load(Ordering::Relaxed) && !session.is_preparing());
+
+        // Unaligned sources are not prepared.
+        let mut unaligned = project.clone();
+        unaligned.set_supplied_alignment(false).unwrap();
+        session.reset(Some(&unaligned));
+        session.prepare(&unaligned);
+        assert!(!session.is_preparing());
         std::fs::remove_dir_all(root).unwrap();
     }
 
