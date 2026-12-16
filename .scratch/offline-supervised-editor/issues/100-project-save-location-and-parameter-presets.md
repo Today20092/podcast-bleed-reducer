@@ -1,7 +1,7 @@
 # Let users choose project save locations and reuse parameter presets
 
 Status: claimed
-Assignee: t3/1b1ae493
+Assignee: t3/39dc5e41
 Readiness: ready-for-agent
 Type: feature
 Blocked by: 02, 41, 51, 63 (all done at specification acceptance)
