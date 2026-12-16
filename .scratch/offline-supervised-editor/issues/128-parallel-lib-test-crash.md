@@ -1,7 +1,8 @@
 # Find the parallel lib-test crash (0xc0000409)
 
-Status: open
-Readiness: needs-triage
+Status: claimed
+Assignee: t3/31d27c67
+Readiness: ready-for-agent
 Type: bug
 Blocked by: none
 Related: 120
