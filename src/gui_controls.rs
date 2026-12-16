@@ -621,6 +621,48 @@ struct ScopeState {
     active: bool,
 }
 
+/// Keeps an inactive scope out of focus and text entry while scrolling and other operations still reach it.
+struct Unfocused<'a>(&'a mut dyn Operation);
+
+impl Operation for Unfocused<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.0.traverse(&mut |operation| operate(&mut Unfocused(operation)));
+    }
+    fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+        translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        self.0
+            .scrollable(id, bounds, content_bounds, translation, state);
+    }
+    fn focusable(
+        &mut self,
+        _id: Option<&iced::advanced::widget::Id>,
+        _bounds: Rectangle,
+        state: &mut dyn Focusable,
+    ) {
+        state.unfocus();
+    }
+    fn text(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+    fn custom(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        self.0.custom(id, bounds, state);
+    }
+}
+
 pub(crate) fn shortcut_hint<'a, Message: 'a>(
     hint: Tooltip<'a, Message>,
     generation: u64,
@@ -796,7 +838,7 @@ impl<Message> Widget<Message, Theme, Renderer> for FocusScope<'_, Message> {
                 &mut tree.children[0],
                 layout,
                 renderer,
-                &mut focusable::unfocus(),
+                &mut Unfocused(operation),
             );
         }
     }
@@ -971,6 +1013,54 @@ mod tests {
             );
             assert!(!state.is_focused());
         }
+    }
+
+    #[test]
+    fn inactive_scope_unfocuses_but_forwards_scrolling() {
+        #[derive(Default)]
+        struct Counts {
+            scrolled: usize,
+            focusable: usize,
+        }
+        impl Operation for Counts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _: Option<&iced::advanced::widget::Id>,
+                _: Rectangle,
+                _: Rectangle,
+                _: Vector,
+                _: &mut dyn Scrollable,
+            ) {
+                self.scrolled += 1;
+            }
+            fn focusable(
+                &mut self,
+                _: Option<&iced::advanced::widget::Id>,
+                _: Rectangle,
+                _: &mut dyn Focusable,
+            ) {
+                self.focusable += 1;
+            }
+        }
+        struct Scroll;
+        impl Scrollable for Scroll {
+            fn snap_to(&mut self, _: iced::advanced::widget::operation::scrollable::RelativeOffset<Option<f32>>) {}
+            fn scroll_to(&mut self, _: AbsoluteOffset<Option<f32>>) {}
+            fn scroll_by(&mut self, _: AbsoluteOffset, _: Rectangle, _: Rectangle) {}
+        }
+        let mut counts = Counts::default();
+        let mut button = ButtonState::default();
+        button.focus();
+        Unfocused(&mut counts).traverse(&mut |operation| {
+            let bounds = Rectangle::default();
+            operation.scrollable(None, bounds, bounds, Vector::ZERO, &mut Scroll);
+            operation.focusable(None, bounds, &mut button);
+        });
+        assert_eq!((counts.scrolled, counts.focusable), (1, 0));
+        assert!(!button.is_focused());
     }
 
     #[test]
