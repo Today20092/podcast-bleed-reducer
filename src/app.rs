@@ -6691,7 +6691,6 @@ impl CleanSlateApp {
     fn poll_analysis(&mut self) {
         self.analysis.hold_auto(
             self.example_draft.is_some()
-                || self.gain_drag.is_some()
                 || self.imports.loading().is_some()
                 || self.export.is_busy(),
         );
