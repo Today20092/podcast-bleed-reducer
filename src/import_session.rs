@@ -957,6 +957,29 @@ mod tests {
     }
 
     #[test]
+    fn later_parts_of_a_split_take_are_never_imported_on_their_own() {
+        use crate::split_take::tests::write_part;
+        let root = root();
+        let (first, second) = (root.join("take_0001.wav"), root.join("take_0002.wav"));
+        write_part(&first, 1_000, &[0.1; 480]);
+        write_part(&second, 1_480, &[0.2; 480]);
+        let mut session = ImportSession::default();
+        let mut project = None;
+        // Selected together with the first part.
+        assert!(session.queue([second.clone(), first.clone()], None));
+        assert_eq!(settle(&mut session, &mut project), ["close", "accepted"]);
+        assert_eq!(
+            project.as_ref().unwrap().source_paths(),
+            std::slice::from_ref(&first)
+        );
+        // Selected after the first part was imported.
+        session.queue([second], project.as_ref());
+        assert_eq!(settle(&mut session, &mut project), ["settled"]);
+        assert_eq!(project.as_ref().unwrap().source_paths(), [first]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn channels_wait_for_a_choice_and_respect_the_track_limit() {
         let root = root();
         let poly = root.join("poly.wav");

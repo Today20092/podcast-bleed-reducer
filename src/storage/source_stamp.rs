@@ -54,3 +54,39 @@ impl SourceStamp {
 pub(crate) fn source_stamps(paths: &[PathBuf]) -> Result<Vec<SourceStamp>, RenderBlocker> {
     paths.iter().map(|path| SourceStamp::read(path)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::split_take::tests::write_part;
+    use std::time::Duration;
+
+    #[test]
+    fn a_split_take_stamp_covers_every_part_and_a_lone_file_stamps_itself() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let (first, second) = (root.join("take_0001.wav"), root.join("take_0002.wav"));
+        write_part(&first, 1_000, &[0.1, 0.2]);
+        let lone = SourceStamp::read(&first).unwrap();
+        assert_eq!(lone.bytes, fs::metadata(&first).unwrap().len());
+
+        write_part(&second, 1_002, &[0.3]);
+        let take = SourceStamp::read(&first).unwrap();
+        assert_eq!(
+            take.bytes,
+            lone.bytes + fs::metadata(&second).unwrap().len()
+        );
+        assert!(!lone.is_current());
+
+        // Same size, newer write time: only the later part changed.
+        let later = fs::metadata(&second).unwrap().modified().unwrap() + Duration::from_secs(10);
+        fs::File::options()
+            .write(true)
+            .open(&second)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(!take.is_current());
+        assert_eq!(SourceStamp::read(&first).unwrap().bytes, take.bytes);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
