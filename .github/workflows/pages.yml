@@ -1,16 +1,19 @@
 name: Website
 
-# Builds the site in site/ and publishes it to GitHub Pages. A release event
-# runs on the release tag, which the github-pages environment rejects and whose
-# site/ may be old, so it dispatches a fresh build of main instead.
+# Builds the site in site/ and publishes it to GitHub Pages. Releases rebuild it
+# through workflow_run: a release event would run the workflow file from the
+# release's tag (older tags lack this file) and deploy from a ref the
+# github-pages environment rejects. workflow_run always runs main's file on main.
 on:
   push:
     branches: [main]
     paths: ['site/**', '.github/workflows/pages.yml']
   pull_request:
     paths: ['site/**', '.github/workflows/pages.yml']
-  release:
-    types: [published, edited, deleted]
+  workflow_run:
+    # release-downloads.yml runs on every published, edited or deleted release.
+    workflows: ['Update published download links']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -21,18 +24,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  rebuild-main:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   build:
-    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -57,7 +49,7 @@ jobs:
           path: site/dist
 
   deploy:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -11,7 +11,7 @@ Blocked by: none
 The owner asked for a CleanSlate landing page published on GitHub Pages, with a What's new section that lists the new features and fixes in each release.
 
 - An Astro site in `site/`, built and deployed by a GitHub Actions workflow to `https://today20092.github.io/podcast-bleed-reducer/`.
-- What's new reads the published GitHub releases at build time, newest first, so each release appears without a site edit. The workflow rebuilds when a release is published, edited or deleted.
+- What's new reads the published GitHub releases at build time, newest first, so each release appears without a site edit. The workflow rebuilds after each published, edited or deleted release.
 - Downloads come from the latest stable release's assets, with their SHA-256 files.
 - Light and dark themes from semantic tokens; WCAG 2.2 AA target; works at 320 px.
 - The README links the website.
@@ -26,4 +26,5 @@ Acceptance: `npm run check` and `npm run build` pass in `site/`; the deployed UR
 - axe-core WCAG 2.2 AA + best practice: no violations at 320 px and 1440 px, light and dark, every release expanded.
 - Token contrast script: all text pairs at least 4.5:1, graphic pairs at least 3:1, both themes. Keyboard pass and 320 px overflow check done by hand.
 - Council review, GPT 6.3 Astra, round 1: 7/10. Fixed: release events now dispatch a build of `main` (the Pages environment only accepts `main`); theme toggle state uses an inverted fill; dark default; overlap copy no longer promises every voice; desktop/Smart Gate tag rules and exact package plus checksum required; API pagination; summary taken from the first Markdown paragraph token; the hero demo follows its gain curve.
+- Round 2 (cut short when the worktree was removed) found that release events run the workflow file from the release's tag, so tags made before this change (such as the `v1.1.0` draft) would never rebuild the site. Fixed: the site rebuilds via `workflow_run` after `release-downloads.yml`, which every tag contains.
 - Not checked: screen readers; Safari and Firefox rendering.
