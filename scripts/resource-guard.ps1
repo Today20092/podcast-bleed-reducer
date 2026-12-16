@@ -8,11 +8,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'The local resource guard requires Windows Job Object containment.' }
-if (-not ('CleanSlate.Build.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
+if (-not ('CleanSlate.Build.V2.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
 $executable = (Get-Command $FilePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
 # An inherited string alone never bypasses the lock: verify membership in that live job.
-if ([CleanSlate.Build.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
+if ([CleanSlate.Build.V2.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
     if ($ReceiptPath) { throw 'Nested guarded work uses the outer task receipt; omit ReceiptPath.' }
     Push-Location -LiteralPath $WorkingDirectory
     try {
@@ -47,6 +47,7 @@ $receipt = [ordered]@{
     root_exit_code=$null
     remaining_process_ids=@()
     escaped_process_ids=@()
+    stopped_helper_process_ids=@()
     job_limit_flags=$null
     cleanup_verified=$true
     elapsed_seconds=0
@@ -65,15 +66,15 @@ try {
     $mutex = [Threading.Mutex]::new($false, 'Global\CleanSlate.HeavyTask.v1')
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { $receipt.reason='heavy-task-busy'; throw 'Another workspace owns the global heavy-task lock.' }
-    $memory = [CleanSlate.Build.OwnedTask]::Memory()
+    $memory = [CleanSlate.Build.V2.OwnedTask]::Memory()
     $receipt.minimum_available_physical_bytes=$memory.AvailablePhysical
     $receipt.minimum_available_commit_bytes=$memory.AvailableCommit
     $receipt.competing_processes=@(Get-Process -Name cargo,rustc,rust-analyzer,link,lld-link,ida,ida64,ghidra -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
     if ($receipt.competing_processes.Count) { $receipt.reason='unowned-heavy-process'; throw 'An existing compiler/analyzer must finish before starting this task.' }
-    $task = [CleanSlate.Build.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
+    $task = [CleanSlate.Build.V2.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
     $receipt.process_id=$task.ProcessId
     while ($true) {
-        $sample=$task.Sample(); $memory=[CleanSlate.Build.OwnedTask]::Memory()
+        $sample=$task.Sample(); $memory=[CleanSlate.Build.V2.OwnedTask]::Memory()
         $receipt.remaining_process_ids=@($sample.ProcessIds)
         $receipt.job_limit_flags=$sample.JobLimitFlags
         if ($null -ne $sample.RootExitCode -and $null -eq $receipt.root_exit_code) {
@@ -90,7 +91,12 @@ try {
         # A descendant outside the job is neither measured nor covered by job cleanup: fail closed and stop it.
         if ($sample.EscapedProcessIds.Count) { $receipt.escaped_process_ids=@($sample.EscapedProcessIds); $receipt.reason='containment-escape'; break }
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { $receipt.reason='timeout'; break }
-        if ($sample.ActiveProcesses -eq 0) {
+        # MSVC's telemetry helper VCTIP.EXE can outlive the linker by many minutes and writes no build output.
+        # Once the root has exited, it alone no longer holds the run: cleanup stops it with the job.
+        $helpersOnly = $null -ne $sample.RootExitCode -and $sample.ProcessIds.Count -and
+            -not @(Get-Process -Id $sample.ProcessIds -ErrorAction SilentlyContinue | Where-Object ProcessName -ne 'VCTIP').Count
+        if ($helpersOnly) { $receipt.stopped_helper_process_ids=@($sample.ProcessIds) }
+        if ($sample.ActiveProcesses -eq 0 -or $helpersOnly) {
             $receipt.exit_code=$task.ExitCode
             if ($receipt.exit_code -eq 0) { $receipt.reason='completed'; $receipt.status='done' } else { $receipt.reason='command-failed' }
             break
