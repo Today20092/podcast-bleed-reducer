@@ -983,10 +983,20 @@ mod tests {
                 .starts_with(working.join("renders"))
         );
         assert_eq!(std::fs::read(&blocked).unwrap(), b"retain existing file");
+        assert!(
+            matches!(&app.export.outcome, Some(Err(error)) if error.contains("Could not create export parent folder")),
+            "{:?}",
+            app.export.outcome
+        );
+        let _ = app.view();
         app.export_current();
         let delivery = super::available_export_path(&destination);
         app.export.dialog.as_mut().unwrap().destination = Some(delivery.clone());
         app.submit_export();
+        assert!(
+            app.export.outcome.is_none(),
+            "a new export clears the old outcome and claims nothing until published"
+        );
         finish(&mut app);
         assert!(
             app.messages[0].starts_with("WAV files saved"),
@@ -994,6 +1004,16 @@ mod tests {
             app.messages
         );
         assert!(delivery.join("speaker-0-clean.wav").is_file());
+        assert_eq!(app.export.outcome, Some(Ok(delivery.clone())));
+        app.messages = vec!["Another status update".into()];
+        assert_eq!(app.export.outcome, Some(Ok(delivery.clone())));
+        let _ = app.view();
+        app.begin_source_loading(super::SourceRequest::Open(local.clone()));
+        finish_import(&mut app);
+        assert!(
+            app.export.outcome.is_none(),
+            "opening a project clears the previous project's export outcome"
+        );
         assert_eq!(std::fs::read(&original_project).unwrap(), saved);
         assert_eq!(
             std::fs::read_dir(&media)
@@ -1059,6 +1079,7 @@ mod tests {
         let source_bytes = std::fs::read(&source).unwrap();
         let old_render_generation = app.export.generation();
         let cancelled = app.analysis.stall();
+        app.export.outcome = Some(Ok(root.clone()));
 
         app.reset_project(false);
         assert!(app.project.is_some() && app.analysis.preview.is_some());
@@ -1071,6 +1092,10 @@ mod tests {
             &app.export.generation()
         ));
         assert!(app.project.is_none() && app.waveforms.is_empty());
+        assert!(
+            app.export.outcome.is_none(),
+            "a new project clears the export outcome"
+        );
         assert!(app.analysis.preview.is_none());
         assert!(app.analysis.result.is_none() && app.analysis.effective.is_none());
         assert!(!app.analysis.is_busy());
@@ -6349,6 +6374,7 @@ impl CleanSlateApp {
                     self.messages = session.warnings;
                     self.install_waveforms(waveforms);
                     self.export.error = session.export_error;
+                    self.export.outcome = None;
                 }
                 ImportUpdate::Settled => self.start_preview(),
             }
@@ -6590,14 +6616,18 @@ impl CleanSlateApp {
         if self.export.is_rendering() {
             return;
         }
-        let Some(project) = &self.project else {
-            self.messages = vec!["Final export requires current supervised analysis.".into()];
-            return;
+        let delivering = then.is_some();
+        let started = match &self.project {
+            None => Err("Final export requires current supervised analysis.".into()),
+            Some(project) => self
+                .analysis
+                .current_snapshot(project, self.gain_drag.is_some())
+                .and_then(|current| self.export.prepare_render(project, current, then)),
         };
-        let started = self
-            .analysis
-            .current_snapshot(project, self.gain_drag.is_some())
-            .and_then(|current| self.export.prepare_render(project, current, then));
+        if delivering {
+            // A new export replaces the previous outcome; a failed start is its outcome.
+            self.export.outcome = started.clone().err().map(Err);
+        }
         self.messages = vec![match started {
             Ok(()) => "Preparing processed WAV files at the original sample rates.".into(),
             Err(error) => error,
@@ -6605,19 +6635,21 @@ impl CleanSlateApp {
     }
 
     fn deliver(&mut self, delivery: Delivery) {
-        if !self.export_ready() {
-            self.messages =
-                vec!["Prepare WAV files with the current settings before saving.".into()];
+        let started = if !self.export_ready() {
+            Err("Prepare WAV files with the current settings before saving.".into())
+        } else if let Some(project) = &self.project {
+            let source_order = self.export_source_order();
+            self.export.export_to(project, delivery, source_order)
+        } else {
             return;
-        }
-        let source_order = self.export_source_order();
-        let Some(project) = &self.project else { return };
-        self.messages = vec![
-            match self.export.export_to(project, delivery, source_order) {
-                Ok(()) => "Checking and saving WAV files in the background.".into(),
-                Err(error) => error,
-            },
-        ];
+        };
+        self.messages = vec![match started {
+            Ok(()) => "Checking and saving WAV files in the background.".into(),
+            Err(error) => {
+                self.export.outcome = Some(Err(error.clone()));
+                error
+            }
+        }];
     }
 
     fn poll_export(&mut self) {
@@ -10486,6 +10518,40 @@ impl CleanSlateApp {
                 button("Cancel saving")
                     .style(secondary_button)
                     .on_press(LegacyButton::Cancel),
+            );
+        }
+        if let Some(outcome) = &self.export.outcome {
+            let (heading, detail, color) = match outcome {
+                Ok(destination) => (
+                    "Export complete",
+                    format!("WAV files saved to:\n{}", destination.display()),
+                    self.appearance.colors().success,
+                ),
+                Err(error) => (
+                    "Export not completed",
+                    format!("{error}\nChoose another destination or try exporting again."),
+                    self.appearance.colors().error,
+                ),
+            };
+            controls = controls.push(
+                container(
+                    column![
+                        text(heading).size(18).color(color),
+                        text(detail).size(14).wrapping(text::Wrapping::WordOrGlyph),
+                    ]
+                    .spacing(6),
+                )
+                .padding(12)
+                .width(Fill)
+                .style(move |theme| container::Style {
+                    background: Some(colors(theme).panel.into()),
+                    border: iced::Border {
+                        color,
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }),
             );
         }
         if let Some(error) = &self.export.error {
