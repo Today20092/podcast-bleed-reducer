@@ -25,19 +25,24 @@ Write-Output "Resource guard delayed-descendant completion passed; evidence: $te
 # Ticket 109: the MSIX-packaged PowerShell root launches non-packaged children outside its job.
 # The guard must detect that descendant, fail closed and stop it rather than report a contained run.
 $desktopShell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$escapedIdPath = Join-Path $temporary 'escaped-child.txt'
-$escapeReceipt = Join-Path $temporary 'escape.json'
-$escapeRoot = "& '$desktopShell' -NoProfile -Command '`$PID | Set-Content -LiteralPath ''$escapedIdPath''; Start-Sleep -Seconds 30'; exit 0"
-try {
-    & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command',$escapeRoot) -ReceiptPath $escapeReceipt -TimeoutSeconds 20
-    throw 'A descendant outside the job was accepted.'
-} catch { if (-not (Test-Path -LiteralPath $escapeReceipt)) { throw } }
-$escape = Get-Content -LiteralPath $escapeReceipt -Raw | ConvertFrom-Json
-$escapedId = [int](Get-Content -LiteralPath $escapedIdPath -Raw)
-if ($escape.reason -ne 'containment-escape' -or $escape.status -ne 'failed') { throw "Escape was not reported: $($escape.reason)." }
-if ($escapedId -notin @($escape.escaped_process_ids)) { throw 'The escaped descendant PID is missing from the receipt.' }
-if (-not $escape.cleanup_verified -or (Get-Process -Id $escapedId -ErrorAction SilentlyContinue)) { throw 'The escaped descendant was not stopped.' }
-Write-Output "Resource guard escaped-descendant detection passed; evidence: $temporary"
+# Only the MSIX-packaged shell reproduces the escape; another install would wrongly report a missed escape.
+if ($shell -notlike '*\WindowsApps\*') {
+    Write-Warning "Skipped the escaped-descendant case: $shell is not the MSIX-packaged PowerShell."
+} else {
+    $escapedIdPath = Join-Path $temporary 'escaped-child.txt'
+    $escapeReceipt = Join-Path $temporary 'escape.json'
+    $escapeRoot = "& '$desktopShell' -NoProfile -Command '`$PID | Set-Content -LiteralPath ''$escapedIdPath''; Start-Sleep -Seconds 30'; exit 0"
+    try {
+        & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command',$escapeRoot) -ReceiptPath $escapeReceipt -TimeoutSeconds 20
+        throw 'A descendant outside the job was accepted.'
+    } catch { if (-not (Test-Path -LiteralPath $escapeReceipt)) { throw } }
+    $escape = Get-Content -LiteralPath $escapeReceipt -Raw | ConvertFrom-Json
+    $escapedId = [int](Get-Content -LiteralPath $escapedIdPath -Raw)
+    if ($escape.reason -ne 'containment-escape' -or $escape.status -ne 'failed') { throw "Escape was not reported: $($escape.reason)." }
+    if ($escapedId -notin @($escape.escaped_process_ids)) { throw 'The escaped descendant PID is missing from the receipt.' }
+    if (-not $escape.cleanup_verified -or (Get-Process -Id $escapedId -ErrorAction SilentlyContinue)) { throw 'The escaped descendant was not stopped.' }
+    Write-Output "Resource guard escaped-descendant detection passed; evidence: $temporary"
+}
 
 # Ticket 109: MSVC's VCTIP.EXE helper outlives the linker for many minutes. After the root exits,
 # it alone must not hold the run (and the global lock); cleanup stops it. PING.EXE stands in for it.
