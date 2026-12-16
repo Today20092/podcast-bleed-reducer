@@ -75,11 +75,15 @@ try {
         $sample=$task.Sample(); $memory=[CleanSlate.Build.OwnedTask]::Memory()
         $receipt.remaining_process_ids=@($sample.ProcessIds)
         $receipt.job_limit_flags=$sample.JobLimitFlags
+        $remaining = @()
+        if ($null -ne $sample.RootExitCode) { $remaining = @($sample.ProcessIds | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName } | Where-Object { $_ }) }
         if ($null -ne $sample.RootExitCode -and $null -eq $receipt.root_exit_code) {
             $receipt.root_exit_code=$sample.RootExitCode
             # Persist once before waiting for real descendants, so a stalled run retains evidence.
-            Add-Content -LiteralPath $diagnosticPath -Value "Owned root exited: $($sample.RootExitCode); active job processes: $($sample.ActiveProcesses); job PIDs: $($sample.ProcessIds -join ',')"
+            Add-Content -LiteralPath $diagnosticPath -Value "Owned root exited: $($sample.RootExitCode); active job processes: $($sample.ActiveProcesses); job PIDs: $($sample.ProcessIds -join ','); names: $($remaining -join ',')"
         }
+        # The MSVC linker leaves its telemetry (vctip) running; waiting for it held the lock until timeout. Stop() ends it below.
+        $onlyTelemetry = $remaining.Count -and -not @($remaining | Where-Object { $_ -ne 'vctip' }).Count
         $receipt.peak_private_bytes=[Math]::Max($receipt.peak_private_bytes,[long]$sample.PrivateBytes)
         $receipt.peak_working_set_bytes=[Math]::Max($receipt.peak_working_set_bytes,[long]$sample.WorkingSetBytes)
         $receipt.peak_job_commit_bytes=[Math]::Max($receipt.peak_job_commit_bytes,[long]$sample.PeakCommitBytes)
@@ -87,7 +91,7 @@ try {
         $receipt.minimum_available_physical_bytes=[Math]::Min([long]$receipt.minimum_available_physical_bytes,[long]$memory.AvailablePhysical)
         $receipt.minimum_available_commit_bytes=[Math]::Min([long]$receipt.minimum_available_commit_bytes,[long]$memory.AvailableCommit)
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { $receipt.reason='timeout'; break }
-        if ($sample.ActiveProcesses -eq 0) {
+        if ($sample.ActiveProcesses -eq 0 -or $onlyTelemetry) {
             $receipt.exit_code=$task.ExitCode
             if ($receipt.exit_code -eq 0) { $receipt.reason='completed'; $receipt.status='done' } else { $receipt.reason='command-failed' }
             break
