@@ -85,7 +85,8 @@ try {
             Add-Content -LiteralPath $diagnosticPath -Value "Owned root exited: $($sample.RootExitCode); active job processes: $($sample.ActiveProcesses); job PIDs: $($sample.ProcessIds -join ','); names: $($remaining -join ',')"
         }
         # The MSVC linker leaves its telemetry (vctip) running; waiting for it held the lock until timeout. Stop() ends it below.
-        $onlyTelemetry = $remaining.Count -and -not @($remaining | Where-Object { $_ -ne 'vctip' }).Count
+        # A console host in the job only serves a live console client, here vctip, and exits with it.
+        $onlyTelemetry = ($remaining -contains 'vctip') -and -not @($remaining | Where-Object { $_ -notin 'vctip','conhost' }).Count
         $receipt.peak_private_bytes=[Math]::Max($receipt.peak_private_bytes,[long]$sample.PrivateBytes)
         $receipt.peak_working_set_bytes=[Math]::Max($receipt.peak_working_set_bytes,[long]$sample.WorkingSetBytes)
         $receipt.peak_job_commit_bytes=[Math]::Max($receipt.peak_job_commit_bytes,[long]$sample.PeakCommitBytes)

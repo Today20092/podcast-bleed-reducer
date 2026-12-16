@@ -26,7 +26,8 @@ assign the root fails before execution. A timeout or cancellation stops the
 recorded owned job; normal completion waits for its recorded processes to exit.
 The one exception is MSVC's telemetry helper `VCTIP.EXE`, which `link.exe` and
 `cl.exe` start and which can stay alive for many minutes after a build. Once the
-root has exited and only `VCTIP.EXE` job members remain, the run finishes with the
+root has exited and only `VCTIP.EXE` job members remain, with any console host
+(`conhost.exe`) serving them, the run finishes with the
 root's exit code. Cleanup stops those members with the job, and the receipt lists
 them in `stopped_helper_process_ids`.
 The sequential plugin-host runner retains its 90-second outer timeout and each

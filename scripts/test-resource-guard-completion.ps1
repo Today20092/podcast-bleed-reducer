@@ -50,7 +50,7 @@ $helper = Join-Path $temporary 'VCTIP.EXE'
 Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $helper
 $helperIdPath = Join-Path $temporary 'helper-id.txt'
 $helperReceipt = Join-Path $temporary 'helper.json'
-$helperRoot = "(Start-Process -FilePath '$helper' -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru).Id | Set-Content -LiteralPath '$helperIdPath'; exit 0"
+$helperRoot = "(Start-Process -FilePath '$helper' -ArgumentList '-n','60','127.0.0.1' -NoNewWindow -RedirectStandardOutput '$temporary\helper-ping.txt' -PassThru).Id | Set-Content -LiteralPath '$helperIdPath'; exit 0"
 # A non-packaged root, so the helper stays in the job (see the escape case above).
 & $guard -FilePath $desktopShell -ArgumentList @('-NoProfile','-Command',$helperRoot) -ReceiptPath $helperReceipt -TimeoutSeconds 30
 $helperResult = Get-Content -LiteralPath $helperReceipt -Raw | ConvertFrom-Json
