@@ -1,5 +1,7 @@
 # Offline supervised editor implementation sequence
 
+2026-12-16: [72](../offline-supervised-editor/issues/72-project-sponsorship-donations.md) is done. Its startup message, keyboard, compact-window and theme checks passed, and destinations match across GUI, README and GitHub funding. Dialog scrolling now works: an inactive focus scope no longer blocks scroll requests.
+
 2026-12-16 OWNER DECISIONS: [22](../offline-supervised-editor/issues/22-local-storage-cleanup.md) is done; the retired 12.6 GiB recovery `target` was deleted with the owner's approval. [74](../offline-supervised-editor/issues/74-stable-1.1-release.md) is superseded by [129](../offline-supervised-editor/issues/129-next-stable-release.md), a release from current `main` that waits for the owner. The time-saved stage of 72 moves to deferred [130](../offline-supervised-editor/issues/130-time-saved-feedback.md). Active work is the desktop app: 72, 100, 109 and 129.
 
 2026-12-16: Owner-requested export feedback, [118](../offline-supervised-editor/issues/118-export-feedback.md), recovered from `origin/wip/development-snapshot-2026-12-16` and ported to `ExportSession` on `main`: a persistent completion or failure notice beside the export controls. The owner's SD-card error was not reproduced; storage behavior is unchanged.
