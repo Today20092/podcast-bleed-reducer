@@ -1355,7 +1355,9 @@ mod tests {
         };
         let mut output = None;
         let first = envelope();
-        let pointer = first.as_ptr() as usize;
+        // The snapshot copies the Vec's elements and frees its buffer, but keeps each
+        // envelope's points: they are freed only when the snapshot itself is.
+        let pointer = first[0].points.as_ptr() as usize;
         let live = LiveAudition::start_on_output(
             &mut output,
             prepared.clone(),
