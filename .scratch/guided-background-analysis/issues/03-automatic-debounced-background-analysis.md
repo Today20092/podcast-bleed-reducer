@@ -27,12 +27,14 @@ Assignee: t3/e9f62d75
 
 ## Acceptance criteria
 
-- [ ] Adding the final missing minimum example (e.g., last speaker solo or room tone) automatically triggers debounced background analysis without clicking Analyze.
-- [ ] Rapid label edits coalesce via debounce and cancel superseded in-flight background runs; stale completions are discarded (verified by deterministic generation/cancellation tests).
+- [x] Adding the final missing minimum example (e.g., last speaker solo or room tone) automatically triggers debounced background analysis without clicking Analyze.
+- [x] Rapid label edits coalesce via debounce and cancel superseded in-flight background runs; stale completions are discarded (verified by deterministic generation/cancellation tests).
 - [ ] Active playback and the previous completed preview remain uninterrupted while background analysis runs, and live audition envelopes update smoothly when the new result completes.
-- [ ] Final render and Export are blocked while background analysis is pending, in-flight, or failed/stale (covered by tests).
-- [ ] Manual Re-analyze and Auto-update pause/resume toggle work predictably.
-- [ ] `docs/adr/0006-offline-supervised-editable-envelopes.md` and `docs/ownership-explained.md` are updated to match the new contract.
-- [ ] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` pass cleanly.
+- [x] Final render and Export are blocked while background analysis is pending, in-flight, or failed/stale (covered by tests).
+- [x] Manual Re-analyze and Auto-update pause/resume toggle work predictably.
+- [x] `docs/adr/0006-offline-supervised-editable-envelopes.md` and `docs/ownership-explained.md` are updated to match the new contract.
+- [x] `scripts/check.ps1 -Local` and `scripts/gui-dev.ps1` pass cleanly.
 
 ## Comments
+
+- 2026-12-16 results: `scripts/check.ps1 -Local` passed on `c746434`. Test `examples_start_and_update_analysis_without_a_request` covers the automatic first run, coalesced edits, export blocking while stale, pause/resume and cancel. Window check (same build as ticket 02): a fully labelled 4-second synthetic project analyzed by itself, showed Re-analyze and enabled Export. Still open: playback staying uninterrupted during an update was not exercised by hand, and no listening check was done, so this ticket stays claimed. The progress line was not observed (the run was too short).
