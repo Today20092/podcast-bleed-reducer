@@ -1,5 +1,7 @@
 # Offline supervised editor implementation sequence
 
+2026-12-16: Two trackers recovered from an unlanded snapshot join the record. [Guided background analysis](../guided-background-analysis/issues/00-parent-guided-background-analysis.md) is ready-for-agent and is being implemented at the owner's request. [Codebase architecture improvements](../codebase-architecture-improvements/issues/00-parent-codebase-architecture-improvements.md) records refactors already on `main` (`src/storage`, `src/delivery`, `src/legacy`). The owner rejected the first-run tutorial (ticket 112); it was removed and must not return.
+
 2026-12-14 OWNER DECISION, plugins paused: Smart Gate and Podcast are set aside to be rethought. Tickets 75, 76, 78, 80, 81, 82, 83, 85, 86, 93, 94, 103, 114, 115, 116 and 117 are deferred, and the plugin source left `main`. This supersedes every plugin entry below. [Paused plugins](../../docs/product-workspaces.md) lists the restore tag, branches and how to resume. Active work is the desktop app: 22, 72, 74, 100 and 109.
 
 2026-10-31 Smart Gate draft completion plan (ticket planning, not execution):
