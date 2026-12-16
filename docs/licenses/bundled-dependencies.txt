@@ -27,7 +27,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ======================================================================
-Applies to: block2, dispatch2, objc-sys, objc2, objc2-app-kit, objc2-audio-toolbox, objc2-cloud-kit, objc2-core-audio, objc2-core-audio-types, objc2-core-data, objc2-core-foundation, objc2-core-graphics, objc2-core-image, objc2-core-text, objc2-core-video, objc2-encode, objc2-foundation, objc2-io-surface, objc2-metal, objc2-quartz-core
+Applies to: block2, dispatch2, objc-sys, objc2, objc2-app-kit, objc2-audio-toolbox, objc2-cloud-kit, objc2-core-audio, objc2-core-audio-types, objc2-core-data, objc2-core-foundation, objc2-core-graphics, objc2-core-image, objc2-core-text, objc2-core-video, objc2-encode, objc2-foundation, objc2-io-surface, objc2-metal, objc2-quartz-core, objc2-uniform-type-identifiers
 Source: https://raw.githubusercontent.com/madsmtm/objc2/main/LICENSE-MIT.txt
 License policy: https://github.com/madsmtm/objc2/blob/main/LICENSE.md
 

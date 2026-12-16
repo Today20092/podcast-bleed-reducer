@@ -1,0 +1,27 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Hero from '@/components/sections/Hero.astro';
+import HowItWorks from '@/components/sections/HowItWorks.astro';
+import Editor from '@/components/sections/Editor.astro';
+import WhatsNew from '@/components/sections/WhatsNew.astro';
+import Download from '@/components/sections/Download.astro';
+import Limits from '@/components/sections/Limits.astro';
+import Support from '@/components/sections/Support.astro';
+import { site } from '@/data/site';
+import { downloadsFor, latestStableDesktop, loadReleases } from '@/lib/releases';
+
+const releases = await loadReleases(site.repo);
+// No stable release (all withdrawn) shows an empty download state, not stale links.
+const stable = latestStableDesktop(releases);
+const downloads = stable ? downloadsFor(stable) : [];
+---
+
+<BaseLayout>
+  <Hero release={stable} downloads={downloads} />
+  <HowItWorks />
+  <Editor />
+  <Download release={stable} downloads={downloads} />
+  <WhatsNew releases={releases} latest={stable} />
+  <Limits />
+  <Support />
+</BaseLayout>

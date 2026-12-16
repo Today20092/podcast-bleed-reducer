@@ -1,0 +1,63 @@
+/* The only file with color literals. Components use the semantic tokens below. */
+
+:root {
+  /* Primitives, from the CleanSlate logo: ink #181b24 and mint #9be2ba. */
+  --ink-950: oklch(0.205 0.018 268);
+  --ink-900: oklch(0.24 0.02 268);
+  --ink-850: oklch(0.28 0.022 268);
+  --ink-700: oklch(0.38 0.022 266);
+  --ink-300: oklch(0.78 0.015 255);
+  --ink-100: oklch(0.95 0.008 250);
+  --paper-50: oklch(0.985 0.004 240);
+  --paper-100: oklch(0.955 0.008 240);
+  --paper-200: oklch(0.925 0.011 240);
+  --paper-400: oklch(0.8 0.013 250);
+  --slate-600: oklch(0.43 0.02 262);
+  --mint-300: oklch(0.86 0.095 160);
+  --mint-700: oklch(0.47 0.1 162);
+  --mint-900: oklch(0.25 0.04 190);
+  --rose-300: oklch(0.74 0.12 15);
+  --rose-700: oklch(0.53 0.16 18);
+  --white: oklch(1 0 0);
+
+  /* The app icon keeps its own colors in both themes. */
+  --logo-tile: var(--ink-950);
+  --logo-mark: var(--mint-300);
+
+  /* Semantic tokens, light theme. */
+  --background: var(--paper-50);
+  --surface: var(--paper-100);
+  --surface-raised: var(--paper-200);
+  --rule: var(--paper-400);
+  --foreground: var(--ink-950);
+  --muted-foreground: var(--slate-600);
+  --accent: var(--mint-700);
+  --accent-foreground: var(--white);
+  --speech: var(--mint-700);
+  --removed: var(--rose-700);
+  --removed-wash: oklch(0.53 0.16 18 / 0.1);
+  --focus-ring: var(--mint-700);
+  --selection: oklch(0.86 0.095 160 / 0.55);
+  --shadow: 0 1px 2px oklch(0.2 0.02 268 / 0.08), 0 8px 24px oklch(0.2 0.02 268 / 0.08);
+
+  color-scheme: light;
+}
+
+:root.dark {
+  --background: var(--ink-950);
+  --surface: var(--ink-900);
+  --surface-raised: var(--ink-850);
+  --rule: var(--ink-700);
+  --foreground: var(--ink-100);
+  --muted-foreground: var(--ink-300);
+  --accent: var(--mint-300);
+  --accent-foreground: var(--mint-900);
+  --speech: var(--mint-300);
+  --removed: var(--rose-300);
+  --removed-wash: oklch(0.74 0.12 15 / 0.14);
+  --focus-ring: var(--mint-300);
+  --selection: oklch(0.86 0.095 160 / 0.3);
+  --shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 12px 32px oklch(0 0 0 / 0.35);
+
+  color-scheme: dark;
+}
