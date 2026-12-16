@@ -39,14 +39,9 @@ jobs:
               - '!**/*.md'
               - '!docs/**'
               - '!.scratch/**'
+            # One brace pattern: 'every' would require a file to match each list entry.
             coordination:
-              - .github/workflows/pr-checks.yml
-              - scripts/coordination.ps1
-              - scripts/ticket.ps1
-              - scripts/worktrees.ps1
-              - scripts/overnight-runner.ps1
-              - scripts/fixtures/overnight-command.ps1
-              - scripts/test-coordination.ps1
+              - '{.github/workflows/pr-checks.yml,scripts/{coordination,ticket,worktrees,overnight-runner,test-coordination}.ps1,scripts/fixtures/overnight-command.ps1}'
 
   check:
     needs: changes
