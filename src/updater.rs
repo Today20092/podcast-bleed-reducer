@@ -323,6 +323,13 @@ mod tests {
     }
 
     #[test]
+    fn tls_randomness_is_built_without_cpu_jitter_seeding() {
+        // .cargo/config.toml sets this for every crate's build; aws-lc's jitter seeding
+        // aborted the process under load (ticket 128).
+        assert_eq!(option_env!("AWS_LC_SYS_NO_JITTER_ENTROPY"), Some("1"));
+    }
+
+    #[test]
     fn received_downloads_must_finish_within_budget() {
         let run = |chunks: Vec<Result<Vec<u8>>>| {
             let (sender, receiver) = mpsc::sync_channel(4);

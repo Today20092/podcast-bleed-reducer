@@ -1,0 +1,5 @@
+[env]
+# aws-lc, the updater's TLS crypto, seeds randomness from CPU jitter by default and aborts the
+# process (0xc0000409) when the jitter health tests fail under heavy CPU load (ticket 128).
+# Seed it from the operating system's generator instead.
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
