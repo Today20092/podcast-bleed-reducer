@@ -1,6 +1,6 @@
 # Restore bounded resource-guard completion
 
-Status: claimed
+Status: done
 Assignee: t3/74c4c064
 Readiness: ready-for-agent
 Type: task
@@ -15,9 +15,57 @@ Diagnose the two post-command guard stalls recorded in [the resumption receipt](
 - [x] Add a failing diagnostic regression before the diagnostic implementation; no root-cause fix without reproduction.
 - [x] Pass the existing disposable resource-guard suite and the regression.
 - [x] Record remaining limitations and scoped evidence. Direct execution of all 74 Podcast tests passes with a finalized guarded receipt; a complete product build using the alternative linker remains pending.
-- [ ] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
+- [x] Diagnose actual compiler descendant membership for truthful cleanup/accounting. Receipt statistics alone do not establish complete containment.
 
 ## Results
+
+### Completion on current main — 2026-12-16
+
+Claimed by `t3/74c4c064` after reconciling the stale Markdown claim. The
+stalled branch `chore/finish-resource-guard` (90 commits behind) was replayed on
+`main` at `989c055` and then merged with `-s ours` to keep its history. The
+replay kept main's vctip-only completion rule from ticket 127. It also added
+`stopped_helper_process_ids` and the versioned `CleanSlate.Build.V2` namespace.
+
+New finding, with a fix: the lingering-helper regression timed out. Its
+diagnostics read `names: conhost,VCTIP` (job PIDs 28684, 5424). A console host
+in the job kept the vctip-only rule from firing. A console host lives only while
+its console has clients, so `conhost` no longer blocks a vctip-only finish.
+RED was `timeout` after 30 s. GREEN: the regression passes. The test now shares
+the root's console, like `link.exe`.
+
+Compiler descendant membership, from real builds on source `6e85a85`:
+
+- `scripts/check.ps1 -Local` passed. It ran fmt, clippy `-D warnings`, the
+  `--lib --no-default-features` check, all-target tests and the ownership-model
+  tests. Receipts: `20261216-125646-42c9891c…`, `20261216-125649-0d09b7fd…`,
+  `20261216-125834-08ee332d…`, `20261216-125847-d6fdef1a…` and
+  `20261216-130901-e990238f…`. All finished `completed` with
+  `escaped_process_ids: []` and `cleanup_verified: true`. Their max active job
+  processes were 5–9. Each run that linked ended with the diagnostic
+  `names: vctip`. The guard stopped that helper and listed it in
+  `stopped_helper_process_ids`, instead of holding the lock until timeout.
+- An independent read-only observer sampled every cargo, rustc, clippy-driver,
+  link and vctip process every 2 s during that run: 963 samples, 122 PIDs. Its
+  largest summed private memory at one sample was 2,636 MiB. The all-target test
+  receipt records a peak job commit of 2,643 MiB. The October anomaly recorded
+  36 MB while rustc used about 1.8 GiB. So the compiler's memory is now charged
+  to the job, which makes rustc a member. The observer's `IsProcessInJob`
+  check can say only "in some job", so the memory match is the evidence.
+- Negative control on the real chain: the guarded MSIX `pwsh` root ran
+  `cargo check --lib` with the shared cache settings. The guard failed with
+  `containment-escape` after 1.39 s and listed PIDs 8236 and 43352. The
+  observer had recorded 43352 as `cargo.exe`, with parent 8236, the rustup
+  proxy. Cleanup was verified, and neither PID was running afterward. The
+  receipt is in the session scratchpad, not in `BuildReceipts`.
+- `scripts/test-resource-guard.ps1` and
+  `scripts/test-resource-guard-completion.ps1` pass. The completion suite
+  covers delayed descendant, escaped descendant and lingering helper.
+
+Remaining limitations: detection samples once per second and cannot see
+launches that drop the parent link. Job statistics count job members only.
+The guard ends a vctip helper rather than waiting for it, and that helper
+writes no build output.
 
 ### Compiler descendant membership diagnosed — 2026-12-11
 
@@ -56,7 +104,7 @@ covers them. Docs now recommend a non-packaged PowerShell root.
 
 TDD: the new regression in `scripts/test-resource-guard-completion.ps1` (packaged
 pwsh root → Windows PowerShell child) ran against the previous guard and
-reported `timeout`, not an escape (RED). GREEN results are below.
+reported `timeout`, not an escape (RED). GREEN on current main is recorded in the 2026-12-16 section above.
 
 Remaining limitations: detection is sampled once per second. A descendant that
 starts and exits between two samples is missed. Launches that do not keep the
@@ -67,8 +115,8 @@ Owner override after these investigations: completed ticket 111 removes all
 memory limits, reserves and launch preflights. Earlier RAM-cap qualification
 stops below are historical, not a replacement memory gate. Normal authorized
 work uses the timeout/serialization wrapper without a memory preflight. The
-descendant accounting/cleanup observation remains unresolved and must not be
-presented as fixed; receipts describe recorded job members only.
+descendant accounting/cleanup observation was diagnosed and made fail-closed
+(sections above). Job statistics still describe job members only.
 
 ### Actual compiler containment gap — 2026-10-30
 
