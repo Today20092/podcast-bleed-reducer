@@ -4,12 +4,12 @@ import type { Download, Release } from '@/lib/releases';
 import { site } from '@/data/site';
 
 interface Props {
-  release: Release;
+  release: Release | undefined;
   downloads: Download[];
 }
 
 const { release, downloads } = Astro.props;
-const version = release.tag.replace(/^v/, '');
+const version = release?.tag.replace(/^v/, '') ?? '';
 const lanes = buildLanes();
 const names = ['Mic 1 · Host', 'Mic 2 · Guest', 'Mic 3 · Guest'];
 const ticks = Array.from({ length: 9 }, (_, i) => `0:${String(i * 5).padStart(2, '0')}`);
@@ -161,12 +161,9 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os !== 'mac-arm' && 
     color: var(--muted-foreground);
     font-variant-numeric: tabular-nums;
   }
-  .ruler span:nth-child(even) {
-    visibility: hidden;
-  }
-  @media (min-width: 40rem) {
+  @media (max-width: 40rem) {
     .ruler span:nth-child(even) {
-      visibility: visible;
+      display: none;
     }
   }
   .lane {

@@ -1,14 +1,14 @@
 ---
 import type { Download, Release } from '@/lib/releases';
-import { docs } from '@/data/site';
+import { docs, site } from '@/data/site';
 
 interface Props {
-  release: Release;
+  release: Release | undefined;
   downloads: Download[];
 }
 
 const { release, downloads } = Astro.props;
-const version = release.tag.replace(/^v/, '');
+const version = release?.tag.replace(/^v/, '') ?? '';
 ---
 
 <section class="band" id="download" aria-labelledby="download-title">
@@ -19,6 +19,14 @@ const version = release.tag.replace(/^v/, '');
       has a matching SHA-256 checksum file.
     </p>
 
+    {
+      downloads.length === 0 && (
+        <p class="empty">
+          No stable package is published right now. Earlier and preview builds are listed under{' '}
+          <a href="#whats-new">What's new</a> and on <a href={`${site.repoUrl}/releases`}>GitHub</a>.
+        </p>
+      )
+    }
     <ul class="downloads">
       {
         downloads.map((d) => (
@@ -62,7 +70,7 @@ const version = release.tag.replace(/^v/, '');
 <style>
   .downloads {
     display: grid;
-    grid-template-columns: minmax(12rem, 1fr) minmax(0, 1.4fr) auto;
+    grid-template-columns: minmax(12rem, 1fr) minmax(14rem, 1.4fr) auto;
     column-gap: 2.5rem;
     margin: clamp(2rem, 4vw, 3rem) 0 0;
     padding: 0;
@@ -114,7 +122,11 @@ const version = release.tag.replace(/^v/, '');
   .notes p {
     margin: 0.75rem 0 0;
   }
-  @media (max-width: 52rem) {
+  .empty {
+    margin: 2rem 0 0;
+  }
+  /* Stacks early enough to survive WCAG 1.4.12 text-spacing overrides. */
+  @media (max-width: 64rem) {
     .downloads {
       grid-template-columns: 1fr;
     }

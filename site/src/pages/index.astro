@@ -11,9 +11,9 @@ import { site } from '@/data/site';
 import { downloadsFor, latestStableDesktop, loadReleases } from '@/lib/releases';
 
 const releases = await loadReleases(site.repo);
+// No stable release (all withdrawn) shows an empty download state, not stale links.
 const stable = latestStableDesktop(releases);
-if (!stable) throw new Error('No stable desktop release found');
-const downloads = downloadsFor(stable);
+const downloads = stable ? downloadsFor(stable) : [];
 ---
 
 <BaseLayout>

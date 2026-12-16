@@ -4,7 +4,7 @@ import { site } from '@/data/site';
 
 interface Props {
   releases: Release[];
-  latest: Release;
+  latest: Release | undefined;
 }
 
 const { releases, latest } = Astro.props;
