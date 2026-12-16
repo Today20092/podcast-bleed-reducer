@@ -1,0 +1,31 @@
+# 02: Persistent analysis reader, binary waveform cache, and per-user cache storage
+
+**Parent:** [00: CleanSlate Desktop Performance, Reliability & Google Rust Guidelines Hardening](00-parent-desktop-performance-and-reliability.md)
+
+**What to build:** Opening, importing, and analyzing multi-hour podcast sessions no longer pays hundreds of thousands of per-block `File::open` syscalls, no longer writes/parses multi-hundred-megabyte JSON waveform caches or retains duplicate waveform copies in memory, accurately preserves `>0 dBFS` float peaks across mipmap levels, and stores waveform and analysis caches in CleanSlate's per-user local storage directory rather than shared `/tmp` on macOS/Linux.
+
+**Blocked by:** None (can start immediately)
+
+**Status:** ready-for-agent
+
+## Scope & Notes
+
+- **Persistent analysis audio reader**: Add a sequential/windowed reader cursor (holding an open `File` / `BufReader<File>` and reusable scratch buffers) on prepared analysis audio (`PreparedAnalysisAudio`) and adopt it in `joint_detector`, `acoustic_transfer`, and `references` (`reference_rms`) so reading 256 ms blocks across a 2-hour 4-track session takes 4 opens instead of ~225,000. Preserve existing range/size bounds and finiteness validation.
+- **Compact binary waveform cache**: Replace JSON serialization of `WaveformCache` mipmap peaks with a versioned, checksummed compact binary format (header + raw little-endian `f32` peak pairs), serialize from a borrow (`&WaveformCache`) instead of cloning the whole mipmap, and gracefully rebuild if an older JSON or corrupt cache file is encountered.
+- **Waveform memory & streaming fixes**:
+  - Stop retaining a duplicate `WaveformCache` copy inside accepted `import_jobs` entries once moved into active session `waveforms`.
+  - Track a `refined_up_to` cursor in `WaveformCache::refine_prefix` so streaming import only refines newly completed buckets instead of rescanning `0..complete` every 500 ms.
+  - Fix `WaveformCache::from_peaks` fold initializer from `(1.0_f32, -1.0_f32)` to `(f32::INFINITY, f32::NEG_INFINITY)` so `>0 dBFS` floating-point peaks or DC offsets are not clamped in coarse mipmap levels.
+- **Per-user cache storage**: Route default waveform cache and analysis audio cache directories through `crate::storage::root()` instead of falling back to `std::env::temp_dir()` (`/tmp` on macOS/Linux), keeping isolated temp dirs for tests.
+
+## Acceptance criteria
+
+- [ ] Sequential analysis readers reuse a single open handle and scratch buffer per track across `joint_detector`, `acoustic_transfer`, and `reference_rms`, preserving identical sample values and finiteness error handling.
+- [ ] Waveform caches persist in a compact versioned binary format without cloning `WaveformCache` on save; corrupt/legacy cache entries safely trigger regeneration.
+- [ ] Accepted import jobs release their waveform copy so resident waveform memory is not doubled.
+- [ ] `WaveformCache::refine_prefix` processes only newly completed buckets incrementally.
+- [ ] Regression test verifies `WaveformCache::from_peaks` preserves peaks exceeding `[-1.0, 1.0]` across all mipmap levels.
+- [ ] Default waveform and analysis cache paths resolve under `storage::root()` on all platforms (not shared `/tmp`).
+- [ ] `scripts/check.ps1 -Local` passes cleanly.
+
+## Comments

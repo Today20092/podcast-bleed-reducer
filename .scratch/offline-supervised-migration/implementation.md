@@ -1,5 +1,10 @@
 # Offline supervised editor implementation sequence
 
+2026-11-04: Owner-requested desktop export feedback is scoped in
+[118](../offline-supervised-editor/issues/118-export-feedback.md): prominent,
+persistent completion/destination and failure details beside export controls.
+The reported SD-card error has disappeared; its hardware cause is unconfirmed.
+
 2026-10-31 Smart Gate draft completion plan (ticket planning, not execution):
 
 1. Existing93: finish the actual detector/worker/audio foundation.

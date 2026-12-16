@@ -106,6 +106,19 @@ pub(crate) fn save_support_intro(path: &Path, hidden: bool) -> Result<(), String
     update_preferences(path, [("hide_support_intro", hidden.into())])
 }
 
+pub(crate) fn load_tutorial_seen(path: &Path) -> Result<bool, String> {
+    let preferences = read_preferences(path)?;
+    match preferences.get("tutorial_seen") {
+        None => Ok(false),
+        Some(serde_json::Value::Bool(seen)) => Ok(*seen),
+        _ => Err("Invalid tutorial preference; open Tutorial from Menu.".into()),
+    }
+}
+
+pub(crate) fn save_tutorial_seen(path: &Path) -> Result<(), String> {
+    update_preferences(path, [("tutorial_seen", true.into())])
+}
+
 fn update_preferences<const N: usize>(
     path: &Path,
     updates: [(&str, serde_json::Value); N],

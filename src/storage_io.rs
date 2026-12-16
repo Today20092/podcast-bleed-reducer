@@ -100,17 +100,115 @@ impl Stamp {
     }
 }
 
+/// A source recording: one file, or a recorder take split across files that
+/// reads as one WAV (see `split_take`).
 pub(crate) struct SourceReader {
-    file: File,
-    path: PathBuf,
-    stamp: Stamp,
+    header: Vec<u8>,
+    /// Each file with the byte range of its audio that follows the header.
+    parts: Vec<(FileReader, u64, u64)>,
     position: u64,
-    retries: u8,
+    len: u64,
     #[cfg(test)]
     reads: u64,
 }
 impl SourceReader {
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        let path = std::path::absolute(path)?;
+        let (header, parts) = match crate::split_take::layout(&path)? {
+            Some(layout) => (
+                layout.header,
+                layout
+                    .parts
+                    .into_iter()
+                    .map(|part| Ok((FileReader::open(&part.path)?, part.offset, part.len)))
+                    .collect::<io::Result<_>>()?,
+            ),
+            None => {
+                let file = FileReader::open(&path)?;
+                let len = file.stamp.len;
+                (vec![], vec![(file, 0, len)])
+            }
+        };
+        let len = header.len() as u64 + parts.iter().map(|part| part.2).sum::<u64>();
+        Ok(Self {
+            header,
+            parts,
+            position: 0,
+            len,
+            #[cfg(test)]
+            reads: 0,
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn read_count(&self) -> u64 {
+        self.reads
+    }
+    pub(crate) fn len(&self) -> u64 {
+        self.len
+    }
+}
+impl Read for SourceReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
+        let mut start = self.header.len() as u64;
+        if self.position < start {
+            let from = self.position as usize;
+            let count = buffer.len().min(self.header.len() - from);
+            buffer[..count].copy_from_slice(&self.header[from..from + count]);
+            self.position += count as u64;
+            return Ok(count);
+        }
+        for (file, offset, len) in &mut self.parts {
+            if self.position < start + *len {
+                let at = *offset + self.position - start;
+                if file.position != at {
+                    file.seek(SeekFrom::Start(at))?;
+                }
+                let wanted = (start + *len - self.position).min(buffer.len() as u64) as usize;
+                let count = file.read(&mut buffer[..wanted])?;
+                self.position += count as u64;
+                return Ok(count);
+            }
+            start += *len;
+        }
+        Ok(0)
+    }
+}
+impl Seek for SourceReader {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        // The file seek happens on the next read, in the part that holds the position.
+        self.position = match from {
+            SeekFrom::Start(position) => Some(position),
+            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
+            SeekFrom::End(offset) => self.len.checked_add_signed(offset),
+        }
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid audio seek position")
+        })?;
+        Ok(self.position)
+    }
+}
+impl symphonia::core::io::MediaSource for SourceReader {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
+
+struct FileReader {
+    file: File,
+    path: PathBuf,
+    stamp: Stamp,
+    position: u64,
+    retries: u8,
+}
+impl FileReader {
+    fn open(path: &Path) -> io::Result<Self> {
         // An absolute path prevents a reconnect from resolving against a changed working directory.
         let path = std::path::absolute(path)?;
         let mut retries = 0;
@@ -134,18 +232,7 @@ impl SourceReader {
             stamp,
             position: 0,
             retries,
-            #[cfg(test)]
-            reads: 0,
         })
-    }
-    #[cfg(test)]
-    pub(crate) fn read_count(&self) -> u64 {
-        self.reads
-    }
-    pub(crate) fn metadata(&self) -> io::Result<Metadata> {
-        self.file
-            .metadata()
-            .map_err(|e| context("inspect file", &self.path, e))
     }
     fn reopen(&mut self) -> io::Result<()> {
         let mut file = File::open(&self.path)?;
@@ -183,18 +270,14 @@ impl SourceReader {
         }
     }
 }
-impl Read for SourceReader {
+impl Read for FileReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        #[cfg(test)]
-        {
-            self.reads += 1;
-        }
         let count = self.perform("read file", |file| file.read(buffer))?;
         self.position += count as u64;
         Ok(count)
     }
 }
-impl Seek for SourceReader {
+impl Seek for FileReader {
     fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
         let target = match from {
             SeekFrom::Start(position) => Some(position),
@@ -209,14 +292,6 @@ impl Seek for SourceReader {
         Ok(position)
     }
 }
-impl symphonia::core::io::MediaSource for SourceReader {
-    fn is_seekable(&self) -> bool {
-        true
-    }
-    fn byte_len(&self) -> Option<u64> {
-        Some(self.stamp.len)
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -226,7 +301,7 @@ mod tests {
         let root = crate::audio_io::multichannel_tests::root();
         let path = root.join("audio");
         std::fs::write(&path, b"abcdefgh").unwrap();
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         let mut first = [0; 3];
         reader.read_exact(&mut first).unwrap();
         let mut attempts = 0;
@@ -255,7 +330,7 @@ mod tests {
         let root = crate::audio_io::multichannel_tests::root();
         let path = root.join("audio");
         std::fs::write(&path, b"original").unwrap();
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         let mut attempts = 0;
         let error = reader
             .perform::<()>("read audio", |_| {
@@ -266,7 +341,7 @@ mod tests {
             .to_string();
         assert_eq!(attempts, 3);
         assert!(error.contains("read audio") && error.contains("audio") && error.contains("retry"));
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         assert!(
             reader
                 .perform::<()>("read audio", |_| {
@@ -277,7 +352,7 @@ mod tests {
                 .to_string()
                 .contains("Recording changed")
         );
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         let error = reader
             .perform::<()>("read audio", |_| {
                 Err(io::Error::from(io::ErrorKind::PermissionDenied))
@@ -313,7 +388,7 @@ mod tests {
         let root = crate::audio_io::multichannel_tests::root();
         let path = root.join("audio");
         std::fs::write(&path, b"original").unwrap();
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         let error = reader
             .perform::<()>("read audio", |_| {
                 Err(io::Error::from(io::ErrorKind::Interrupted))
@@ -334,7 +409,7 @@ mod tests {
         let root = crate::audio_io::multichannel_tests::root();
         let path = root.join("audio");
         std::fs::write(&path, b"original").unwrap();
-        let mut reader = SourceReader::open(&path).unwrap();
+        let mut reader = FileReader::open(&path).unwrap();
         let mut attempts = 0;
         reader
             .perform("read audio", |_| {

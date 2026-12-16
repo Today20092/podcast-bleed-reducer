@@ -131,15 +131,23 @@ pub struct SourceStamp {
 
 impl SourceStamp {
     pub fn read(path: &Path) -> Result<Self, RenderBlocker> {
-        let metadata = fs::metadata(path)?;
+        // A take split across files changes when any of its files does.
+        let (mut bytes, mut modified_nanos) = (0, 0);
+        for part in crate::split_take::parts(path) {
+            let metadata = fs::metadata(part)?;
+            bytes += metadata.len();
+            modified_nanos = modified_nanos.max(
+                metadata
+                    .modified()?
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+            );
+        }
         Ok(Self {
             path: path.into(),
-            bytes: metadata.len(),
-            modified_nanos: metadata
-                .modified()?
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos(),
+            bytes,
+            modified_nanos,
             channel: None,
         })
     }
@@ -539,6 +547,7 @@ pub(crate) struct TimelineCanvas<'a, Message> {
     examples: &'a [crate::ReferenceLabel],
     selected_example: Option<u64>,
     example_draft: Option<crate::TimeRange>,
+    failed_examples: &'a [u64],
     on_example: Option<Box<dyn Fn(ExampleEvent) -> Message + 'a>>,
 }
 
@@ -565,6 +574,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             examples: &[],
             selected_example: None,
             example_draft: None,
+            failed_examples: &[],
             on_example: None,
         }
     }
@@ -589,6 +599,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             examples: &[],
             selected_example: None,
             example_draft: None,
+            failed_examples: &[],
             on_example: None,
         }
     }
@@ -616,6 +627,11 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         self.selected_example = selected;
         self.example_draft = draft;
         self.on_example = Some(Box::new(on_example));
+        self
+    }
+
+    pub fn with_failed_examples(mut self, failed: &'a [u64]) -> Self {
+        self.failed_examples = failed;
         self
     }
 
@@ -1230,7 +1246,9 @@ impl<Message: 'static> canvas::Program<Message> for TimelineCanvas<'_, Message> 
             if right < 0.0 || left > bounds.width {
                 continue;
             }
-            let color = if selected {
+            let color = if self.failed_examples.contains(&label.id) {
+                colors.error
+            } else if selected {
                 colors.selected_label
             } else {
                 colors.label

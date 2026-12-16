@@ -1853,7 +1853,7 @@ pub(crate) fn fingerprint_progress(
 ) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut file = crate::storage_io::SourceReader::open(path)?;
-    let total = file.metadata()?.len();
+    let total = file.len();
     let mut completed = 0;
     let mut buffer = [0; 65_536];
     loop {
