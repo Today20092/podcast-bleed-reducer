@@ -6349,6 +6349,7 @@ impl CleanSlateApp {
                     self.messages = session.warnings;
                     self.install_waveforms(waveforms);
                     self.export.error = session.export_error;
+                    self.export.outcome = None;
                 }
                 ImportUpdate::Settled => self.start_preview(),
             }
@@ -6590,14 +6591,18 @@ impl CleanSlateApp {
         if self.export.is_rendering() {
             return;
         }
-        let Some(project) = &self.project else {
-            self.messages = vec!["Final export requires current supervised analysis.".into()];
-            return;
+        let delivering = then.is_some();
+        let started = match &self.project {
+            None => Err("Final export requires current supervised analysis.".into()),
+            Some(project) => self
+                .analysis
+                .current_snapshot(project, self.gain_drag.is_some())
+                .and_then(|current| self.export.prepare_render(project, current, then)),
         };
-        let started = self
-            .analysis
-            .current_snapshot(project, self.gain_drag.is_some())
-            .and_then(|current| self.export.prepare_render(project, current, then));
+        if delivering {
+            // A new export replaces the previous outcome; a failed start is its outcome.
+            self.export.outcome = started.clone().err().map(Err);
+        }
         self.messages = vec![match started {
             Ok(()) => "Preparing processed WAV files at the original sample rates.".into(),
             Err(error) => error,
@@ -6605,19 +6610,21 @@ impl CleanSlateApp {
     }
 
     fn deliver(&mut self, delivery: Delivery) {
-        if !self.export_ready() {
-            self.messages =
-                vec!["Prepare WAV files with the current settings before saving.".into()];
+        let started = if !self.export_ready() {
+            Err("Prepare WAV files with the current settings before saving.".into())
+        } else if let Some(project) = &self.project {
+            let source_order = self.export_source_order();
+            self.export.export_to(project, delivery, source_order)
+        } else {
             return;
-        }
-        let source_order = self.export_source_order();
-        let Some(project) = &self.project else { return };
-        self.messages = vec![
-            match self.export.export_to(project, delivery, source_order) {
-                Ok(()) => "Checking and saving WAV files in the background.".into(),
-                Err(error) => error,
-            },
-        ];
+        };
+        self.messages = vec![match started {
+            Ok(()) => "Checking and saving WAV files in the background.".into(),
+            Err(error) => {
+                self.export.outcome = Some(Err(error.clone()));
+                error
+            }
+        }];
     }
 
     fn poll_export(&mut self) {
