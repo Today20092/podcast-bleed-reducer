@@ -25,11 +25,11 @@ jobs:
       code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code != 'false' }}
       coordination: ${{ github.event_name != 'pull_request' || steps.filter.outputs.coordination != 'false' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Docs-only PRs skip the four-platform build.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           predicate-quantifier: every
@@ -67,7 +67,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Linux build prerequisites
@@ -93,7 +93,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Test ticket and worktree coordination
