@@ -80,3 +80,20 @@ pub(crate) fn fingerprint_progress(
     }
     Ok(hex(hash.finalize()))
 }
+
+#[cfg(test)]
+mod tests {
+    // Saved projects, cache keys and update manifests store this exact text.
+    #[test]
+    fn hex_text_matches_the_standard_sha256_vectors() {
+        assert_eq!(
+            super::sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let value = serde_json::json!({ "a": [1, "b"] });
+        assert_eq!(
+            super::json_stream_sha256(&value).unwrap(),
+            super::json_sha256(&value)
+        );
+    }
+}
