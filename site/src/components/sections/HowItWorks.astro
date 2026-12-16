@@ -30,12 +30,14 @@ const facts = [
 
 <section class="band" id="how-it-works" aria-labelledby="how-title">
   <div class="wrap">
-    <h2 class="band-title" id="how-title">It asks who owns the microphone, not just whether someone is talking</h2>
-    <p class="band-lede">
-      A gate hears speech on every microphone, because every microphone picks up everyone. CleanSlate asks whether the
-      voice belongs to that microphone's own person. When two people talk at once, both microphones can stay open, while
-      the microphones of people who are quiet are turned down.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="how-title">It asks who owns the microphone, not just whether someone is talking</h2>
+      <p class="band-lede">
+        A gate hears speech on every microphone, because every microphone picks up everyone. CleanSlate asks whether the
+        voice belongs to that microphone's own person. When two people talk at once, both microphones can stay open, while
+        the microphones of people who are quiet are turned down.
+      </p>
+    </header>
 
     <ol class="steps">
       {
@@ -70,15 +72,16 @@ const facts = [
     counter-reset: step;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: 0;
+    gap: 1.5rem 0;
     margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
     padding: 0;
     list-style: none;
-    border-top: 2px solid var(--foreground);
   }
+  /* Each step owns its rule, so stacked steps stay separated on narrow screens. */
   .steps li {
     counter-increment: step;
     position: relative;
+    border-top: 2px solid var(--foreground);
     padding: 1.75rem 1.5rem 1.5rem 0;
   }
   /* The sequence is the workflow order, so the marker carries information. */
@@ -107,13 +110,18 @@ const facts = [
   }
   .facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1px;
     margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
     border: 1px solid var(--rule);
     border-radius: 10px;
     overflow: hidden;
     background: var(--rule);
+  }
+  @media (min-width: 48rem) {
+    .facts {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
   .facts div {
     padding: 1.25rem 1.25rem 1.1rem;

@@ -6,12 +6,14 @@ import { docs } from '@/data/site';
 
 <section class="band" id="editor" aria-labelledby="editor-title">
   <div class="wrap">
-    <h2 class="band-title" id="editor-title">Hear it, then fix what it missed</h2>
-    <p class="band-lede">
-      Every microphone gets its own lane. Shading marks where the volume goes down, and the curve shows by how much. If
-      CleanSlate gets a moment wrong, add an example and analyze again, protect a range of speech, or draw the gain
-      yourself. Your manual edits stay in place when you analyze again.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="editor-title">Hear it, then fix what it missed</h2>
+      <p class="band-lede">
+        Every microphone gets its own lane. Shading marks where the volume goes down, and the curve shows by how much. If
+        CleanSlate gets a moment wrong, add an example and analyze again, protect a range of speech, or draw the gain
+        yourself. Your manual edits stay in place when you analyze again.
+      </p>
+    </header>
   </div>
   <figure class="wrap shot">
     <Image
@@ -23,7 +25,8 @@ import { docs } from '@/data/site';
     />
     <figcaption>
       The editor after Analyze, captured during alpha.7. Version 1.0.0 has a newer menu and icon controls. Percentages
-      estimate speaker activity, not volume. <a href={docs('docs/editor-workflow.md')}>Read the usage guide</a>.
+      estimate speaker activity, not volume. <a href={editor.src}>Open the full-size screenshot</a> or{' '}
+      <a href={docs('docs/editor-workflow.md')}>read the usage guide</a>.
     </figcaption>
   </figure>
 </section>

@@ -14,11 +14,13 @@ const anchor = (tag: string) => `release-${tag.replace(/[^\w-]+/g, '-')}`;
 
 <section class="band" id="whats-new" aria-labelledby="new-title">
   <div class="wrap">
-    <h2 class="band-title" id="new-title">What's new</h2>
-    <p class="band-lede">
-      Every published release, newest first, with its new features, improvements and fixes. This list is rebuilt from
-      the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="new-title">What's new</h2>
+      <p class="band-lede">
+        Every published release, newest first, with its new features, improvements and fixes. This list is rebuilt from
+        the <a href={`${site.repoUrl}/releases`}>GitHub releases</a> each time one is published.
+      </p>
+    </header>
 
     <ol class="releases">
       {

@@ -95,6 +95,10 @@ kbd,
   margin-inline: auto;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -111,7 +115,7 @@ kbd,
 
 /* Shared section rhythm: more space above a heading than below it. */
 .band {
-  padding-block: clamp(4rem, 9vw, 7.5rem) clamp(3rem, 6vw, 5rem);
+  padding-block: clamp(3.5rem, 7vw, 6rem) clamp(3rem, 5vw, 4.5rem);
   border-top: 1px solid var(--rule);
 }
 
@@ -125,6 +129,19 @@ kbd,
   max-width: 62ch;
   margin: 1rem 0 0;
   font-size: 1.125rem;
+}
+
+/* Wide screens: heading and lede side by side, like the hero, instead of a half-empty band. */
+@media (min-width: 64rem) {
+  .band-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 4rem;
+  }
+  .band-head .band-lede {
+    margin: 0;
+  }
 }
 
 .button {

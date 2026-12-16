@@ -13,11 +13,13 @@ const version = release?.tag.replace(/^v/, '') ?? '';
 
 <section class="band" id="download" aria-labelledby="download-title">
   <div class="wrap">
-    <h2 class="band-title" id="download-title">Download CleanSlate {version}</h2>
-    <p class="band-lede">
-      The desktop app for your computer. It runs without Python, a model download or an internet connection. Each package
-      has a matching SHA-256 checksum file.
-    </p>
+    <header class="band-head">
+      <h2 class="band-title" id="download-title">Download CleanSlate {version}</h2>
+      <p class="band-lede">
+        The desktop app for your computer. It runs without Python, a model download or an internet connection. Each package
+        has a matching <span class="nowrap">SHA-256</span> checksum file.
+      </p>
+    </header>
 
     {
       downloads.length === 0 && (
@@ -42,10 +44,13 @@ const version = release?.tag.replace(/^v/, '') ?? '';
                 Download<span class="visually-hidden"> for {d.platform}</span>
               </a>
               <p class="file mono">
-                {d.file} · {d.sizeMb} MB ·{' '}
-                <a href={d.sha256Url}>
-                  SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
-                </a>
+                {d.file} ·{' '}
+                <span class="meta">
+                  {d.sizeMb} MB ·{' '}
+                  <a href={d.sha256Url}>
+                    SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
+                  </a>
+                </span>
               </p>
             </div>
           </li>
@@ -103,6 +108,10 @@ const version = release?.tag.replace(/^v/, '') ?? '';
     flex-direction: column;
     align-items: flex-end;
     gap: 0.5rem;
+  }
+  .file .meta,
+  .notes code {
+    white-space: nowrap;
   }
   .file {
     margin: 0;

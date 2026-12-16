@@ -101,7 +101,7 @@ Display (hero only) → section heading → item heading (1.25–1.75rem) → bo
 
 ## Layout
 
-One centered column of 76rem with a fluid gutter. Sections are full-width bands divided by a 1px rule, with more space above each heading than below. Lists of equal items (steps, downloads, releases) sit on a 2px foreground rule, not in cards.
+One centered column of 76rem with a fluid gutter. Sections are full-width bands divided by a 1px rule, with more space above each heading than below. From 64rem up, a section heading and its lede sit side by side, as in the hero. Lists of equal items (steps, downloads, releases) sit on a 2px foreground rule, not in cards.
 
 ## Elevation & Depth
 

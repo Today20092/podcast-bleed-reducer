@@ -179,7 +179,8 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     margin: 0;
     padding: 0.1rem 0.4rem;
     border-radius: 4px;
-    background: color-mix(in oklch, var(--surface) 85%, transparent);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--rule);
     font-size: 0.75rem;
     color: var(--muted-foreground);
   }
