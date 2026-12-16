@@ -17,7 +17,11 @@ pub(crate) fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
 
 /// Lowercase hex of a finished digest; sha2 0.11 digests no longer implement `LowerHex`.
 pub(crate) fn hex(digest: impl AsRef<[u8]>) -> String {
-    digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub(crate) fn json_sha256(value: &serde_json::Value) -> String {
