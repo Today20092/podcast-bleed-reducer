@@ -12,7 +12,12 @@ pub(crate) fn sha256_digest(bytes: impl AsRef<[u8]>) -> [u8; 32] {
 }
 
 pub(crate) fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex(Sha256::digest(bytes))
+}
+
+/// Lowercase hex of a finished digest; sha2 0.11 digests no longer implement `LowerHex`.
+pub(crate) fn hex(digest: impl AsRef<[u8]>) -> String {
+    digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub(crate) fn json_sha256(value: &serde_json::Value) -> String {
@@ -23,7 +28,7 @@ pub(crate) fn json_sha256(value: &serde_json::Value) -> String {
 pub(crate) fn json_stream_sha256(value: &impl serde::Serialize) -> io::Result<String> {
     let mut hash = Sha256::new();
     serde_json::to_writer(&mut hash, value)?;
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex(hash.finalize()))
 }
 
 pub(crate) fn fingerprint_cancellable(
@@ -58,5 +63,5 @@ pub(crate) fn fingerprint_progress(
         completed += count as u64;
         progress(completed, total);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex(hash.finalize()))
 }

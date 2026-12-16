@@ -142,7 +142,7 @@ impl Project {
         }
         let mut hash = Sha256::new();
         serde_json::to_writer(&mut hash, &value).map_err(invalid_json)?;
-        Ok(format!("{:x}", hash.finalize()))
+        Ok(crate::storage::hex(hash.finalize()))
     }
 
     pub fn has_unsaved_changes(&self) -> bool {

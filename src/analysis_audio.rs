@@ -259,7 +259,7 @@ pub(crate) fn prepare_fingerprinted_source_in(
         sample_rate: output_rate,
         frame_count: converter.written,
     };
-    let audio_sha256 = format!("{:x}", converter.hash.finalize());
+    let audio_sha256 = crate::storage::hex(converter.hash.finalize());
     drop(converter.writer);
     check_cancelled(cancelled)?;
     if crate::SourceStamp::read_source(source)? != *source_stamp {
