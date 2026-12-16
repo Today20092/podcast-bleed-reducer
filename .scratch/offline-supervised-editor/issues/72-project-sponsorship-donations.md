@@ -34,8 +34,8 @@ The owner requested work on this ticket on 2026-10-23. Preparation is claimed; i
 - [x] Unavailable/offline/browser-launch failure states leave the editor usable with clear feedback. No startup network request is required to show the message, and no payment data is handled by CleanSlate. Browser failure injection passed; real checkout remains untested.
 - [x] No donation gate or repeated prompt interrupts working sessions. The registered support action and any shortcut follow the existing command contract. Full-app free use and optional purchase wording are the accepted model.
 - [ ] Test preference persistence and the meaningful support-flow failure paths. Check destination consistency without making a payment; review rendered README/funding configuration and the GUI through the standard GUI development workflow.
-- [ ] Savings-stage baseline/formula, local storage and counting rules are documented and covered by small tests for repeat processing, failed/cancelled jobs, reopening and reset. Unsupported numeric savings claims are absent.
-- [ ] Record implementation, checks and remaining limits here; do not mark the entire ticket done while its savings stage remains outstanding.
+- [x] ~~Savings-stage baseline/formula, local storage and counting rules are documented and covered by small tests for repeat processing, failed/cancelled jobs, reopening and reset.~~ Moved to deferred [130](130-time-saved-feedback.md) by the owner on 2026-12-16; this ticket closes without it. Unsupported numeric savings claims are absent.
+- [ ] Record implementation, checks and remaining limits here.
 
 ## Results
 

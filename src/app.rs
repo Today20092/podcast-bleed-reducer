@@ -8243,6 +8243,15 @@ impl CleanSlateApp {
                             } else {
                                 (self.support_selected + 1) % 5
                             };
+                            // The links and checkbox end the scrolling body; keep the selection visible in compact windows.
+                            return if self.support_selected == 0 {
+                                iced::widget::operation::snap_to(
+                                    "app-dialog",
+                                    iced::widget::operation::RelativeOffset::START,
+                                )
+                            } else {
+                                iced::widget::operation::snap_to_end("app-dialog")
+                            };
                         }
                         Named::Enter | Named::Space
                             if self.app_dialog == Some(AppDialog::Support) =>
