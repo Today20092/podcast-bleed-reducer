@@ -40,9 +40,11 @@ Import synchronized mono tracks, declare supplied synchronization when appropria
 
 Open **Examples** to see each clip’s speaker, start time and duration. The triangle plays the clip, the crosshair zooms to it and the trash can deletes it. Hover for action names and the full time range. Click a clip's strip on the waveform and drag its left or right handle to adjust the boundaries. Release saves one undoable change; Escape cancels the drag. Right-click the clip to change its speakers or delete it. Edits preserve exact internal timing, and conflicting labels require explicit replacement. With Auto-update on, changing examples starts a new analysis automatically. With Auto-update off, use **Analyze** for the first pass and **Re-analyze** when edits need processing. The circular arrow reruns an up-to-date analysis.
 
+During import, the bar shows progress for the current stage of the active recording. Hover over its label for queue details. Pending tracks stay out of Save, Analyze and Export. You can cancel one recording or all pending imports.
+
 ## Multichannel WAV import
 
-Import tracks and file drops also accept multichannel WAV/BWF recordings. Choose speaker channels shows the channels initially selected; deselect recorder mixes or unused inputs and edit the names before importing. Names come from iXML interleave metadata when present, with Channel N as the fallback. Each selected channel becomes an editable track backed by the original WAV, with its native sample rate, frame count and timing intact. Import does not create separate source WAVs.
+Import tracks and file drops also accept multichannel WAV/BWF recordings. The Import tracks dialog preselects the channels. Deselect recorder mixes or unused inputs and edit the names before importing. Names come from iXML interleave metadata when present, with Channel N as the fallback. Each selected channel becomes an editable track backed by the original WAV, with its native sample rate, frame count and timing intact. Import does not create separate source WAVs.
 
 Recorders split a long take into files at their file-size limit, such as `261207-T001_0001.WAV` and `261207-T001_0002.WAV`. Import the first file: CleanSlate reads the following files of the take after it as one continuous recording. A file continues the take only when its name has the next four-digit number, its WAV format matches, and its BEXT timecode starts where the previous file ends. If you select every file of the take, the later files are absorbed into the first. The files stay unchanged and must stay together in their folder.
 
@@ -106,7 +108,7 @@ Final rendering applies the accepted effective envelopes at each source's native
 
 ## Keyboard shortcuts
 
-Open Menu → Settings to change command bindings. Select Change, press the key or chord, review it, then confirm with Enter or Apply. Escape cancels capture. You can unbind an action, restore one default or restore all defaults. Settings saves locally, independently of the project. Same-context conflicts and reserved keys are rejected. The shortcut reference and command hints show the effective bindings.
+Click the keyboard icon or press **Ctrl+/** to search by command, shortcut or gesture. Clear the search to see all commands, including unbound ones. Open Menu → Settings to change command bindings. Select Change, press the key or chord, review it, then confirm with Enter or Apply. Escape cancels capture. You can unbind an action, restore one default or restore all defaults. Settings saves locally, independently of the project. Same-context conflicts and reserved keys are rejected. The shortcut reference and command hints show the effective bindings.
 
 Meters is available in the command list without a default shortcut; assign one if you use it often. Registered timeline actions use the same availability and activation for buttons and shortcuts. Some older dialog and editing buttons remain explicit exceptions and are not individually remappable.
 
@@ -136,13 +138,13 @@ The menu groups configuration, help/project links and application information in
 
 ## Export settings
 
-Open Export after checking the current result. The dialog lists track/channel order and original sample rates and offers payload-size estimates. Choose a writable parent location; CleanSlate creates a new export folder inside it without replacing existing files.
+Open Export after checking the current result. The dialog lists track/channel order and original sample rates and shows the estimated audio size for the selected format. Choose a writable parent location; CleanSlate creates a new export folder inside it without replacing existing files.
 
 | Setting | Behavior |
 | --- | --- |
-| Separate mono WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. |
-| One WAV with separate channels | One processed multichannel file in the displayed track order. It keeps channels separate rather than summing them. |
-| Preserve source encoding | The default encoding. Supported WAV encodings are retained; non-WAV and float64 sources use float32. |
+| Separate WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. |
+| One multichannel WAV | One processed multichannel file in the displayed track order. It keeps channels separate rather than summing them. |
+| Source | The default encoding. Supported WAV encodings are retained; non-WAV and float64 sources use float32. |
 | 24-bit PCM | A common integer encoding for delivery. |
 | 32-bit float | Floating-point delivery without integer quantization. |
 

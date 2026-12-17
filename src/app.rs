@@ -1549,6 +1549,35 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_search_matches_keys_and_context_and_resets_on_open() {
+        use super::{CleanSlateApp, Message, shortcut_matches};
+        let mut app = CleanSlateApp::default();
+        let _ = app.update(Message::KeyboardShortcuts);
+        let _ = app.update(Message::FilterShortcuts("ctrl+/".into()));
+        assert!(shortcut_matches(
+            &app.shortcut_filter,
+            "Open keyboard shortcuts",
+            "Ctrl+/",
+            "Workspace"
+        ));
+        assert!(shortcut_matches(
+            "space ctrl",
+            "Save",
+            "Ctrl+S",
+            "Workspace"
+        ));
+        assert!(!shortcut_matches(
+            &app.shortcut_filter,
+            "Save",
+            "Ctrl+S",
+            "Workspace"
+        ));
+        let _ = app.update(Message::CloseHelp);
+        let _ = app.update(Message::KeyboardShortcuts);
+        assert!(app.shortcut_filter.is_empty());
+    }
+
+    #[test]
     fn shortcut_help_and_escape_respect_edit_owners() {
         use super::Message;
         use iced::keyboard::{Key, Modifiers, key::Named};
@@ -5269,6 +5298,7 @@ pub struct CleanSlateApp {
     app_feedback: Option<String>,
     help_open: bool,
     shortcuts_open: bool,
+    shortcut_filter: String,
     help_close_selected: bool,
     sound_draft: Option<(SoundParameter, String)>,
     sound_error: Option<String>,
@@ -5394,6 +5424,7 @@ impl Default for CleanSlateApp {
             version_details: None,
             app_feedback: None,
             shortcuts_open: false,
+            shortcut_filter: String::new(),
             help_close_selected: false,
             track_name_draft: None,
             sound_draft: None,
@@ -5483,6 +5514,7 @@ enum Message {
     VersionCopied(Arc<()>, bool),
     Help,
     KeyboardShortcuts,
+    FilterShortcuts(String),
     CloseHelp,
     ImportChannel(usize, bool),
     ImportChannelName(usize, String),
@@ -5611,6 +5643,8 @@ legacy_buttons! {
     EditSound(a: SoundParameter) => "EditSound: Text/value editor or disclosure with local input ownership.",
     EditTrackName(a: usize) => "EditTrackName: Text/value editor or disclosure with local input ownership.",
     Export => "Export: Legacy command pending migration; existing availability and keyboard binding retained.",
+    ExportLayout(value: crate::ExportLayout) => "ExportLayout: Select the transient export layout.",
+    ExportEncoding(value: crate::ExportEncoding) => "ExportEncoding: Select the transient export encoding.",
     ExportDestination => "ExportDestination: Transient dialog, capture or menu navigation.",
     ImportStems => "ImportStems: Legacy command pending migration; existing availability and keyboard binding retained.",
     KeyboardShortcuts => "KeyboardShortcuts: Transient dialog, capture or menu navigation.",
@@ -5881,6 +5915,29 @@ fn flat_button(theme: &Theme, status: button::Status, selected: bool) -> button:
         shadow: iced::Shadow::default(),
         ..button::Style::default()
     }
+}
+
+fn shortcut_matches(query: &str, name: &str, binding: &str, context: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let terms = format!("{name} {binding} {context}").to_lowercase();
+    query.split_whitespace().all(|term| terms.contains(term))
+}
+
+fn segment(
+    label: &'static str,
+    selected: bool,
+) -> crate::gui_controls::ControlButton<'static, Message> {
+    button(text(label).center())
+        .width(Fill)
+        .padding([9, 8])
+        .selected(selected)
+        .style(if selected {
+            selected_button
+        } else {
+            secondary_button
+        })
 }
 
 fn inspector_icon<'a>(icon: ToolbarIcon) -> crate::gui_controls::ControlButton<'a, Message> {
@@ -7922,6 +7979,13 @@ impl CleanSlateApp {
                 {
                     return self.apply(Message::KeyboardShortcuts);
                 }
+                Message::FilterShortcuts(query) if self.shortcuts_open => {
+                    self.shortcut_filter = query.clone();
+                    return iced::widget::operation::snap_to(
+                        "shortcut-reference",
+                        iced::widget::operation::RelativeOffset::START,
+                    );
+                }
                 Message::KeyboardShortcuts
                 | Message::Support
                 | Message::Tick
@@ -8617,7 +8681,9 @@ impl CleanSlateApp {
                 self.help_open = true;
                 self.help_close_selected = false;
             }
+            Message::FilterShortcuts(_) => {}
             Message::KeyboardShortcuts => {
+                self.shortcut_filter.clear();
                 self.shortcut_capture = None;
                 self.menu_open = false;
                 self.app_dialog = None;
@@ -8969,10 +9035,19 @@ impl CleanSlateApp {
 
     fn shortcut_reference(&self) -> Element<'_, Message> {
         let mut content = column![
-            row![text("Keyboard shortcuts").size(24), Space::new().width(Fill),
-                button("Close    Enter / Esc").on_press(LegacyButton::CloseHelp)].spacing(16),
-            text("Effective application bindings are shown below. Text fields, dialogs and speaker popups own input before workspace commands. Change bindings in Settings.").size(14),
-        ].spacing(12).width(Fill).padding([0, 12]);
+            row![
+                text("Keyboard shortcuts").size(24),
+                Space::new().width(Fill),
+                button("Close    Enter / Esc").on_press(LegacyButton::CloseHelp)
+            ]
+            .spacing(16),
+            text_input("Find a command, key or gesture", &self.shortcut_filter)
+                .on_input(Message::FilterShortcuts)
+                .padding(10),
+        ]
+        .spacing(12)
+        .width(Fill)
+        .padding([0, 12]);
         let commands = DEFINITIONS
             .iter()
             .map(|definition| {
@@ -9031,7 +9106,7 @@ impl CleanSlateApp {
             ),
             (
                 "Open actions",
-                "Right-click waveform | Right-click label | Right-click gain",
+                "Right-click waveform | Right-click label",
                 "",
             ),
             (
@@ -9074,13 +9149,21 @@ impl CleanSlateApp {
             (action.to_owned(), binding.to_owned(), condition.to_owned())
         })
         .collect::<Vec<_>>();
+        let query = self.shortcut_filter.trim().to_lowercase();
+        let mut found = false;
         for (heading, entries) in [
             ("Application commands", commands),
             ("Mouse, text & dialogs", fixed),
         ] {
-            content = content
-                .push(Space::new().height(16))
-                .push(text(heading).size(18));
+            let mut entries = entries
+                .into_iter()
+                .filter(|(name, binding, context)| shortcut_matches(&query, name, binding, context))
+                .peekable();
+            if entries.peek().is_none() {
+                continue;
+            }
+            found = true;
+            content = content.push(text(heading).size(18));
             for (action, binding, condition) in entries {
                 content = content.push(
                     responsive(move |size| {
@@ -9159,6 +9242,9 @@ impl CleanSlateApp {
                     .height(Length::Shrink),
                 );
             }
+        }
+        if !found {
+            content = content.push(text("No matching shortcuts").size(15));
         }
         content.into()
     }
@@ -9241,12 +9327,13 @@ impl CleanSlateApp {
         if self.menu_open || self.app_dialog.is_some() {
             return responsive(|size| {
                 let content: Element<'_, Message> = if self.menu_open {
-                    let mut items = column![container(text("Menu").size(20)).padding([4, 12])].spacing(4).width(Fill);
+                    let mut items = column![].spacing(4).width(Fill);
                     for (index, label) in ["Settings", "Keyboard shortcuts", "Help", "GitHub", "Report a bug", "About", "Purchase CleanSlate", "Check for updates", "Close"].into_iter().enumerate() {
                         if matches!(index, 2 | 5 | 6) {
                             items = items.push(container(iced::widget::rule::horizontal(1)).padding([6, 12]));
                         }
                         let hint = match index {
+                            2..=4 => "↗".into(),
                             1 => self.shortcuts.hint(Command::Reference),
                             6 => self.shortcuts.hint(Command::Support),
                             7 => self.shortcuts.hint(Command::CheckUpdates),
@@ -9293,18 +9380,23 @@ impl CleanSlateApp {
                             .push(text(include_str!("../assets/lucide/LICENSE")).size(12))
                             .push(text(include_str!("../LICENSE")).size(12));
                     } else {
-                        body = body.push(text("Appearance").size(18));
+                        let mut themes = row![].spacing(4);
                         for (index, appearance, label) in [(0, Appearance::Dark, "Dark"), (1, Appearance::Light, "Light")] {
-                            let label = format!("{}{}{}", if self.settings_selected == index { "› " } else { "" }, label, if self.appearance == appearance { " · Selected" } else { "" });
-                            body = body.push(button(text(label)).keyboard_enabled(false).selected(self.appearance == appearance).style(if self.appearance == appearance { selected_button } else { secondary_button }).on_press(LegacyButton::Appearance(appearance)));
+                            let label = match (self.settings_selected == index, appearance) {
+                                (true, Appearance::Dark) => "› Dark",
+                                (true, Appearance::Light) => "› Light",
+                                _ => label,
+                            };
+                            themes = themes.push(segment(label, self.appearance == appearance).keyboard_enabled(false).on_press(LegacyButton::Appearance(appearance)));
                         }
+                        body = body.push(text("Appearance").size(18)).push(themes);
                         if let Some(error) = &self.appearance_error { body = body.push(text(error).color(self.appearance.colors().error)); }
                         body = body.push(text("Timeline").size(18))
                             .push(iced::widget::checkbox(self.unlock_playhead_when_zooming)
                                 .label(if self.settings_selected == 2 { "› Unlock playhead when zooming" } else { "Unlock playhead when zooming" })
                                 .on_toggle(Message::UnlockOnZoom));
                         body = body.push(text("Keyboard shortcuts").size(18))
-                            .push(text("Select Change and press a key or chord. Review it, then Enter or Apply confirms; Escape cancels. Text editing, Tab, Enter, Escape and operating-system chords are reserved. Ctrl/Command+S always saves the project. Popup Enter remains a save alternative.").size(14))
+                            .push(text("Change a shortcut, then press Enter to apply or Esc to cancel.").size(14))
                             .push(button(if self.settings_selected == 3 { "› Restore all defaults" } else { "Restore all defaults" }).style(secondary_button).on_press(LegacyButton::RestoreAllShortcuts));
                         if let Some((command, proposed)) = &self.shortcut_capture {
                             body = body.push(text(format!("Changing {} · {}", self.command_name(*command), proposed.as_ref().map_or_else(|| "Press a key…".into(), Binding::label))))
@@ -9313,15 +9405,14 @@ impl CleanSlateApp {
                         for (index, definition) in DEFINITIONS.iter().enumerate() {
                             let command = definition.command;
                             let selected = self.settings_selected;
-                            let item = column![
-                                text(format!("{} · {}", self.command_name(command), self.shortcuts.hint(command))).size(15),
-                                text(definition.context.name()).size(13).color(self.appearance.colors().muted),
-                                row![
-                                    button(if selected == 4 + index * 3 { "› Change" } else { "Change" }).style(secondary_button).on_press(LegacyButton::CaptureShortcut(command)),
-                                    button(if selected == 5 + index * 3 { "› Restore default" } else { "Restore default" }).style(secondary_button).on_press(LegacyButton::RestoreShortcut(command)),
-                                    button(text(format!("{}{}", if selected == 6 + index * 3 { "› " } else { "" }, if command == Command::SaveProject { "Remove extra" } else { "Unbind" }))).style(secondary_button).on_press(LegacyButton::UnbindShortcut(command)),
-                                ].spacing(8).wrap(),
-                            ].spacing(5);
+                            let item = row![
+                                column![text(self.command_name(command)).size(15),
+                                    text(definition.context.name()).size(13).color(self.appearance.colors().muted)].spacing(3).width(Fill),
+                                container(text(self.shortcuts.hint(command)).size(14)).padding([4,8]).style(editor_panel),
+                                button(if selected == 4 + index * 3 { "› Change" } else { "Change" }).style(secondary_button).on_press(LegacyButton::CaptureShortcut(command)),
+                                button(if selected == 5 + index * 3 { "› Restore" } else { "Restore" }).style(quiet_button).on_press(LegacyButton::RestoreShortcut(command)),
+                                button(text(format!("{}{}", if selected == 6 + index * 3 { "› " } else { "" }, if command == Command::SaveProject { "Remove extra" } else { "Unbind" }))).style(quiet_button).on_press(LegacyButton::UnbindShortcut(command)),
+                            ].spacing(8).align_y(iced::Center);
                             body = body.push(item);
                         }
                     }
@@ -9337,7 +9428,7 @@ impl CleanSlateApp {
                     stack![
                         self.workspace(compact_workspace(size.width), size.height, size.width),
                         opaque(mouse_area(container(Space::new()).width(Fill).height(Fill).style(|theme| container::Style { background: Some(colors(theme).scrim.into()), ..Default::default() })).on_press(Message::CloseHelp)),
-                        container(opaque(panel)).padding(16).center_x(Fill).center_y(Fill),
+                        container(opaque(panel)).padding([62,16]).align_right(Fill).align_top(Fill),
                     ].into()
                 } else {
                     stack![self.workspace(compact_workspace(size.width), size.height, size.width), opaque(container(panel).center_x(Fill).center_y(Fill).style(|theme| container::Style { background: Some(colors(theme).scrim.into()), ..Default::default() }))].into()
@@ -9464,30 +9555,22 @@ impl CleanSlateApp {
     }
 
     fn import_settings_view(&self, height: f32) -> Element<'_, Message> {
-        let mut choices = column![text(
-            "Choose the microphone channels to edit. Their original timing stays aligned."
-        )]
-        .spacing(12);
-        choices = choices.push(
-            text(format!(
-                "{} selected · {} accepted or reserved tracks · maximum 8",
-                self.imports.choices.iter().filter(|c| c.selected).count(),
-                self.imports.reserved_track_count(self.project.as_ref())
-            ))
-            .size(14),
-        );
-        for (index, choice) in self.imports.choices.iter().enumerate() {
+        let selected = self.imports.choices.iter().filter(|c| c.selected).count();
+        let mut choices = column![].spacing(10);
+        if !self.imports.choices.is_empty() {
+            let reserved = self.imports.reserved_track_count(self.project.as_ref());
             choices = choices.push(
-                column![
-                    iced::widget::checkbox(choice.selected)
-                        .label(choice.source.channel.map_or_else(
-                            || "Mono".into(),
-                            |channel| format!("Channel {}", channel + 1)
-                        ))
-                        .on_toggle(move |selected| Message::ImportChannel(index, selected)),
-                    text_input("Track name", choice.source.name.as_deref().unwrap_or(""))
-                        .on_input(move |name| Message::ImportChannelName(index, name))
-                        .width(Fill),
+                text(format!(
+                    "{selected} selected  ·  {reserved} reserved  ·  8 max"
+                ))
+                .size(14)
+                .color(self.appearance.colors().muted),
+            );
+        }
+        let mut previous = None;
+        for (index, choice) in self.imports.choices.iter().enumerate() {
+            if previous != Some(&choice.source.path) {
+                choices = choices.push(hinted(
                     text(
                         choice
                             .source
@@ -9495,11 +9578,33 @@ impl CleanSlateApp {
                             .file_name()
                             .unwrap_or_default()
                             .to_string_lossy()
-                            .to_string()
+                            .into_owned(),
                     )
-                    .size(14),
-                ]
-                .spacing(12),
+                    .size(16),
+                    choice.source.path.display().to_string(),
+                ));
+                previous = Some(&choice.source.path);
+            }
+            let channel = choice
+                .source
+                .channel
+                .map_or_else(|| "Mono".into(), |ch| format!("Ch {}", ch + 1));
+            choices = choices.push(
+                container(
+                    row![
+                        iced::widget::checkbox(choice.selected)
+                            .on_toggle(move |selected| Message::ImportChannel(index, selected)),
+                        text("●").color(self.appearance.colors().track(index)),
+                        text_input("Track name", choice.source.name.as_deref().unwrap_or(""))
+                            .on_input(move |name| Message::ImportChannelName(index, name))
+                            .width(Fill),
+                        text(channel).size(14).width(60),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                )
+                .padding(10)
+                .style(editor_panel),
             );
         }
         if self.imports.choices.is_empty() && self.imports.is_busy() {
@@ -9543,19 +9648,20 @@ impl CleanSlateApp {
             .imports
             .loading()
             .is_some_and(|loading| loading.committing);
-        let mut actions = row![].spacing(12);
+        let mut actions = row![
+            Space::new().width(Fill),
+            button(if committing { "Finishing…" } else { "Cancel" })
+                .style(quiet_button)
+                .on_press_maybe((!committing).then_some(LegacyButton::CancelChannels))
+        ]
+        .spacing(12);
         if !self.imports.choices.is_empty() {
             actions = actions.push(
-                button("Import channels")
+                button("Import")
                     .style(primary_button)
-                    .on_press(LegacyButton::ConfirmChannels),
+                    .on_press_maybe((selected > 0).then_some(LegacyButton::ConfirmChannels)),
             );
         }
-        actions = actions.push(
-            button(if committing { "Finishing…" } else { "Cancel" })
-                .style(secondary_button)
-                .on_press_maybe((!committing).then_some(LegacyButton::CancelChannels)),
-        );
         container(
             column![
                 text("Import tracks").size(24),
@@ -10014,9 +10120,13 @@ impl CleanSlateApp {
         let mut controls = column![].spacing(8);
         if let Some(percent) = self.export.render_progress() {
             controls = controls
-                .push(text(format!("Preparing WAV files: {percent}%")))
+                .push(row![
+                    text("Preparing WAV files").width(Fill),
+                    text(format!("{percent}%"))
+                ])
+                .push(progress_bar(0.0..=100.0, f32::from(percent)).girth(6))
                 .push(
-                    button("Cancel WAV preparation")
+                    button("Cancel export")
                         .style(secondary_button)
                         .on_press(LegacyButton::Cancel),
                 );
@@ -10036,7 +10146,7 @@ impl CleanSlateApp {
             );
         }
         if self.export.is_saving() {
-            controls = controls.push(text("Checking and saving WAV files…")).push(
+            controls = controls.push(text("Checking and saving…")).push(
                 button("Cancel saving")
                     .style(secondary_button)
                     .on_press(LegacyButton::Cancel),
@@ -10046,7 +10156,7 @@ impl CleanSlateApp {
             let (heading, detail, color) = match outcome {
                 Ok(destination) => (
                     "Export complete",
-                    format!("WAV files saved to:\n{}", destination.display()),
+                    destination.display().to_string(),
                     self.appearance.colors().success,
                 ),
                 Err(error) => (
@@ -10094,91 +10204,96 @@ impl CleanSlateApp {
             return iced::widget::space().into();
         };
         let mut content = column![
-            text("Export WAV files").size(24),
+            text("Export audio").size(24),
             text(format!(
-                "{} tracks / channels · original sample rates",
+                "{} tracks  ·  Original sample rates",
                 project.sources.len()
             ))
+            .size(14)
+            .color(self.appearance.colors().muted)
         ]
-        .spacing(12);
+        .spacing(14);
+        let mut tracks = column![].spacing(6);
         for (i, index) in self.export_source_order().into_iter().enumerate() {
             let source = &project.sources[index];
-            content = content.push(
-                text(format!(
-                    "{}. {} · {} Hz · {} frames",
-                    i + 1,
-                    source.display_name(),
-                    source.metadata.grid.sample_rate,
-                    source.metadata.grid.frame_count
-                ))
-                .size(14),
+            tracks = tracks.push(
+                row![
+                    text(format!("{:02}", i + 1))
+                        .size(14)
+                        .color(self.appearance.colors().track(index)),
+                    text(source.display_name()).size(15).width(Fill),
+                    hinted(
+                        text(format!("{} Hz", source.metadata.grid.sample_rate)).size(14),
+                        format!("{} frames", source.metadata.grid.frame_count)
+                    )
+                ]
+                .align_y(iced::Center)
+                .spacing(12),
             );
         }
+        content = content.push(
+            container(tracks)
+                .padding(12)
+                .width(Fill)
+                .style(editor_panel),
+        );
         let compatible_grid = project.sources.first().is_some_and(|first| {
             project.sources.iter().all(|s| {
                 s.metadata.grid == first.metadata.grid
                     && s.metadata.timing_origin == first.metadata.timing_origin
             })
         });
-        content = content
-            .push(text("Output layout").size(18))
-            .push(iced::widget::radio(
-                "Separate mono WAV files",
-                crate::ExportLayout::SeparateMono,
-                Some(dialog.settings.layout),
-                Message::ExportLayout,
-            ));
-        if compatible_grid {
-            content = content.push(iced::widget::radio(
-                "One WAV with separate channels in the order above",
-                crate::ExportLayout::Multichannel,
-                Some(dialog.settings.layout),
-                Message::ExportLayout,
-            ));
-        } else {
-            content = content.push(text("Multichannel unavailable: sample rates, frame counts and timing must match. Separate WAVs keep native grids."));
-        }
-        content = content.push(text("Encoding").size(18));
-        for encoding in [
-            crate::ExportEncoding::PreserveSource,
-            crate::ExportEncoding::Pcm24,
-            crate::ExportEncoding::Float32,
+        let mut layouts = row![].spacing(4);
+        for (label, layout) in [
+            ("Separate WAV files", crate::ExportLayout::SeparateMono),
+            ("One multichannel WAV", crate::ExportLayout::Multichannel),
         ] {
-            let estimate = crate::ExportSettings {
-                encoding,
-                ..dialog.settings
-            }
-            .estimated_audio_bytes(project)
-            .map(|bytes| {
-                format!(
-                    "{:.2} MB estimated audio payload",
-                    bytes as f64 / 1_000_000.0
-                )
-            })
-            .unwrap_or_else(|e| e.to_string());
-            content = content.push(iced::widget::radio(
-                format!("{encoding} · {estimate}"),
-                encoding,
-                Some(dialog.settings.encoding),
-                Message::ExportEncoding,
-            ));
+            let enabled = compatible_grid || layout == crate::ExportLayout::SeparateMono;
+            layouts = layouts.push(
+                segment(label, dialog.settings.layout == layout)
+                    .on_press_maybe(enabled.then_some(LegacyButton::ExportLayout(layout))),
+            );
         }
-        content = content.push(text("Non-WAV and float64 sources use float32 with Preserve source encoding. PCM24 payload is 25% smaller than float32. Integer output uses final dither; exact silence stays silent.").size(14));
+        content = content.push(text("Layout").size(18)).push(layouts);
+        if !compatible_grid {
+            content = content
+                .push(text("Multichannel requires matching rates, lengths and timing.").size(14));
+        }
+        let mut formats = row![].spacing(4);
+        for (label, encoding) in [
+            ("Source", crate::ExportEncoding::PreserveSource),
+            ("24-bit PCM", crate::ExportEncoding::Pcm24),
+            ("32-bit float", crate::ExportEncoding::Float32),
+        ] {
+            formats = formats.push(
+                segment(label, dialog.settings.encoding == encoding)
+                    .on_press(LegacyButton::ExportEncoding(encoding)),
+            );
+        }
+        let estimate = dialog
+            .settings
+            .estimated_audio_bytes(project)
+            .map(|bytes| format!("About {:.2} MB", bytes as f64 / 1_000_000.0))
+            .unwrap_or_else(|e| e.to_string());
+        content = content.push(row![text("Format").size(18), hinted(ToolbarIcon::Info.view(None),
+            "Source uses 32-bit float for non-WAV and 64-bit float files. Integer output uses dither except during exact silence."),
+            Space::new().width(Fill), text(estimate).size(14)].spacing(8).align_y(iced::Center)).push(formats);
         let blocker = dialog.settings.validate_layout(project).err();
         if let Some(error) = &blocker {
             content = content.push(text(error.to_string()));
         }
         content = content.push(
-            button("Choose destination folder")
-                .style(secondary_button)
-                .on_press(LegacyButton::ExportDestination),
+            button(if dialog.destination.is_some() {
+                "Change folder…"
+            } else {
+                "Choose folder…"
+            })
+            .style(secondary_button)
+            .on_press(LegacyButton::ExportDestination),
         );
         content = content.push(
             text(dialog.destination.as_ref().map_or_else(
-                || {
-                    "Choose a location. A new CleanSlate export folder will be created inside it."
-                        .into()
-                },
+                || "Files go in a new CleanSlate export folder.".into(),
                 |p| p.display().to_string(),
             ))
             .size(14),
@@ -10192,7 +10307,7 @@ impl CleanSlateApp {
                     button("Cancel")
                         .style(secondary_button)
                         .on_press(LegacyButton::CancelExportDialog),
-                    button("Export files").style(primary_button).on_press_maybe(
+                    button("Export WAV").style(primary_button).on_press_maybe(
                         (blocker.is_none()
                             && dialog.destination.is_some()
                             && self.export_available())
@@ -10267,6 +10382,7 @@ impl CleanSlateApp {
             (_, Some(_), None) => "Ownership · outside analyzed audio".into(),
             _ => "Speaker activity · run Analyze to see estimates".into(),
         };
+        let welcome = self.project.is_none() && self.imports.jobs().is_empty();
         let header = row![
             column![
                 text(
@@ -10283,75 +10399,97 @@ impl CleanSlateApp {
                 )
                 .size(20)
             ]
-            .push(
+            .extend((!welcome && !self.imports.is_busy()).then(|| {
                 text(self.workspace_status())
                     .size(13)
                     .color(self.appearance.colors().muted)
-            )
+                    .into()
+            }))
             .spacing(2)
-            .width(190),
-            Space::new().width(Fill),
-            button("Import tracks")
-                .style(if self.project.is_none() {
-                    primary_button
-                } else {
-                    quiet_button
-                })
-                .on_press(LegacyButton::ImportStems),
-            self.shortcut_control(
-                Command::Menu,
-                button("Menu")
-                    .style(secondary_button)
-                    .on_press(LegacyButton::Menu)
-            ),
-            button("New project").style(quiet_button).on_press_maybe(
-                self.can_start_new_project()
-                    .then_some(LegacyButton::NewProject)
-            ),
+            .width(Fill),
+            self.action_control(Command::Reference, inspector_icon(ToolbarIcon::Keyboard)),
             button("Open project").style(quiet_button).on_press_maybe(
                 (!self.imports.is_busy() && !self.export.is_rendering())
                     .then_some(LegacyButton::OpenProject)
             ),
-            self.action_control(
-                Command::SaveProject,
-                button("Save project").style(quiet_button)
-            ),
-            self.action_control(
-                Command::SaveProjectAs,
-                button("Save as…").style(quiet_button)
-            ),
         ]
+        .extend(if welcome {
+            Vec::new()
+        } else {
+            vec![
+                button("Import tracks")
+                    .style(quiet_button)
+                    .on_press(LegacyButton::ImportStems)
+                    .into(),
+                button("New project")
+                    .style(quiet_button)
+                    .on_press_maybe(
+                        self.can_start_new_project()
+                            .then_some(LegacyButton::NewProject),
+                    )
+                    .into(),
+                self.action_control(Command::SaveProject, button("Save").style(quiet_button)),
+                self.action_control(
+                    Command::SaveProjectAs,
+                    button("Save as…").style(quiet_button),
+                ),
+            ]
+        })
+        .push(
+            self.shortcut_control(
+                Command::Menu,
+                button("Menu")
+                    .style(secondary_button)
+                    .on_press(LegacyButton::Menu),
+            ),
+        )
         .spacing(12)
         .align_y(iced::Center);
 
         let mut timeline_content = column![].spacing(6).height(Fill);
         if self.imports.jobs().iter().any(|job| !job.accepted) {
-            timeline_content = timeline_content.push(row![
-                text("Pending audio is excluded from Save, Analyze and Export. Ready tracks remain editable.").size(14),
-                button("Cancel all pending").style(secondary_button).on_press(LegacyButton::CancelPendingImports)
-            ].spacing(12));
+            let mut banner = row![].spacing(12).align_y(iced::Center);
+            if let Some(job) = self
+                .imports
+                .jobs()
+                .iter()
+                .find(|job| !job.accepted && job.events.is_some())
+            {
+                banner = banner.push(hinted(
+                    text(job.status.split(" · ").next().unwrap_or_default()).size(15),
+                    self.workspace_status(),
+                ));
+                if let Some(percent) = job.stage_percent {
+                    banner = banner
+                        .push(
+                            progress_bar(0.0..=100.0, f32::from(percent))
+                                .girth(6)
+                                .length(Fill),
+                        )
+                        .push(text(format!("{percent}%")).size(14));
+                } else {
+                    banner = banner.push(Space::new().width(Fill));
+                }
+            } else {
+                banner = banner.push(text("Pending tracks").width(Fill));
+            }
+            timeline_content = timeline_content.push(
+                container(
+                    banner.push(hinted(
+                        button("Cancel all")
+                            .style(quiet_button)
+                            .on_press(LegacyButton::CancelPendingImports),
+                        "Pending tracks are excluded from Save, Analyze and Export.",
+                    )),
+                )
+                .padding([6, 12])
+                .width(Fill)
+                .style(editor_panel),
+            );
         }
         if let Some(error) = &self.appearance_error {
             timeline_content =
                 timeline_content.push(text(error).size(14).color(self.appearance.colors().error));
-        }
-        if self.project.is_none() && self.imports.jobs().is_empty() {
-            timeline_content = timeline_content.push(
-                container(
-                    column![
-                        text("Start with your speaker tracks").size(22),
-                        text(
-                            "Import synchronized speaker tracks or a multichannel WAV, or drop them anywhere in this window."
-                        ),
-                        button("Import tracks").style(primary_button).on_press(LegacyButton::ImportStems),
-                    ]
-                    .spacing(12)
-                    .align_x(iced::Center),
-                )
-                .center_x(Fill)
-                .center_y(Fill)
-                .height(Fill),
-            );
         }
         if self.project.is_some() || !self.imports.jobs().is_empty() {
             timeline_content = timeline_content.push(
@@ -10376,7 +10514,14 @@ impl CleanSlateApp {
                     let mut actions = row![
                         text(job.sources[channel].display_name()).size(14),
                         Space::new().width(Fill),
-                        text(&job.status).size(14)
+                        text(if job.events.is_some() {
+                            "Preparing"
+                        } else if job.error.is_some() {
+                            "Failed"
+                        } else {
+                            "Queued"
+                        })
+                        .size(14)
                     ]
                     .spacing(8);
                     if job.error.is_some() {
@@ -10390,7 +10535,7 @@ impl CleanSlateApp {
                         button(if job.error.is_some() {
                             "Remove"
                         } else {
-                            "Cancel / Remove"
+                            "Cancel"
                         })
                         .style(secondary_button)
                         .on_press(LegacyButton::RemoveImport(id)),
@@ -10634,11 +10779,53 @@ impl CleanSlateApp {
             }
         }
 
-        let tracks: Element<'_, Message> = if self.project.is_none() {
-            scrollable(timeline_content).height(Fill).into()
-        } else {
-            timeline_content.into()
-        };
+        if self.project.is_none() {
+            let page = if welcome {
+                let mut start = column![
+                    ToolbarIcon::Meters { at_playhead: false }
+                        .view(Some(self.appearance.colors().focus)),
+                    text("Drop your speaker tracks").size(26),
+                    text("One file per mic, or one multichannel WAV")
+                        .size(15)
+                        .color(self.appearance.colors().muted),
+                    button("Import tracks")
+                        .style(primary_button)
+                        .padding([10, 24])
+                        .on_press(LegacyButton::ImportStems)
+                ]
+                .width(Fill)
+                .align_x(iced::Center)
+                .spacing(16);
+                for message in self.messages.iter().chain(self.appearance_error.iter()) {
+                    start = start.push(text(message).size(14));
+                }
+                column![
+                    header,
+                    container(
+                        container(scrollable(start).width(Fill).height(Length::Shrink))
+                            .max_width(620)
+                            .padding(48)
+                            .style(editor_panel)
+                    )
+                    .center_x(Fill)
+                    .center_y(Fill)
+                ]
+            } else {
+                for message in &self.messages {
+                    timeline_content = timeline_content.push(text(message).size(14));
+                }
+                column![header, scrollable(timeline_content).height(Fill)]
+            };
+            return crate::gui_controls::focus_scope(
+                container(page.spacing(12))
+                    .padding(12)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+                self.workspace_input_active(),
+            );
+        }
+        let tracks: Element<'_, Message> = timeline_content.into();
         let locked = self.playback_scroll == PlaybackScroll::Locked;
         let catch_up = self.playback_scroll == PlaybackScroll::Page;
         let meter_control = self.action_control(
@@ -10979,14 +11166,6 @@ impl CleanSlateApp {
             .padding(16)
             .width(if compact { Fill } else { Length::Fixed(340.0) })
             .style(editor_panel);
-        let inspector: Element<'_, Message> = if self.project.is_none() && self.imports.is_busy() {
-            container(column![text("Loading tracks").size(20),
-                text("Waveforms appear as tracks load. Once the source checks finish, add speaker examples and run Analyze."),
-                  text("You can scroll the tracks and drop more audio files. Editing becomes available when the import is validated."),
-              ].spacing(12)).padding(16).width(if compact { Fill } else { Length::Fixed(340.0) }).into()
-        } else {
-            inspector.into()
-        };
         let can_audition = self.analysis.preview.is_some()
             || self.audition.mode == AuditionMode::Original && self.readiness.original_playback;
         let can_stop = self.audition.is_playing()

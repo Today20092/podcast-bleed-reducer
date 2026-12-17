@@ -473,16 +473,16 @@ impl ImportSession {
                 Ok(Event::Preview(waveforms)) => {
                     updates.push(ImportUpdate::Redraw);
                     job.waveforms = waveforms;
+                    job.stage_percent = None;
                     job.status = "Coarse preview · not yet validated".into();
                 }
                 Ok(Event::Progress(stage, done, total)) => {
-                    job.status = if total == 0 {
-                        stage.into()
-                    } else {
-                        format!("{stage} · {:.0}%", 100.0 * done as f64 / total as f64)
-                    };
+                    job.status = stage.into();
+                    job.stage_percent = (total > 0)
+                        .then(|| (100.0 * done.min(total) as f64 / total as f64).round() as u8);
                 }
                 Ok(Event::Ready(identities, waveforms)) => {
+                    job.stage_percent = None;
                     updates.push(ImportUpdate::Redraw);
                     let path = project
                         .as_ref()

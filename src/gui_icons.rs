@@ -7,6 +7,7 @@ use iced::{
 #[derive(Clone, Copy)]
 pub(crate) enum ToolbarIcon {
     Waveform(crate::timeline_canvas::WaveformDisplay),
+    Keyboard,
     CatchUp,
     Lock { locked: bool },
     Center,
@@ -43,6 +44,7 @@ impl ToolbarIcon {
             Self::Waveform(crate::timeline_canvas::WaveformDisplay::Both) => {
                 include_bytes!("../assets/ui/waveform-both.svg")
             }
+            Self::Keyboard => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15.3h8"/></svg>"#,
             Self::CatchUp => include_bytes!("../assets/lucide/arrow-right-to-line.svg"),
             Self::Lock { locked: true } => include_bytes!("../assets/lucide/lock-keyhole.svg"),
             Self::Lock { locked: false } => {

@@ -26,6 +26,7 @@ pub(crate) struct Job {
     pub sources: Vec<AudioSource>,
     pub waveforms: Vec<WaveformCache>,
     pub status: String,
+    pub stage_percent: Option<u8>,
     pub error: Option<String>,
     pub accepted: bool,
     pub track_ids: Vec<crate::TrackId>,
@@ -56,6 +57,7 @@ impl Job {
             sources,
             waveforms,
             status: "Failed · Retry or Remove".into(),
+            stage_percent: None,
             error: Some(error),
             accepted: false,
             track_ids: vec![],
@@ -74,6 +76,7 @@ impl Job {
             sources,
             waveforms,
             status: "Queued".into(),
+            stage_percent: None,
             error: None,
             accepted: false,
             track_ids: vec![],
@@ -103,6 +106,7 @@ impl Job {
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.events = None;
         self.error = None;
+        self.stage_percent = None;
         self.status = "Queued · rechecking source metadata".into();
     }
 }
