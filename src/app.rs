@@ -9040,7 +9040,9 @@ impl CleanSlateApp {
             row![
                 text("Keyboard shortcuts").size(24),
                 Space::new().width(Fill),
-                button("Close    Enter / Esc").on_press(LegacyButton::CloseHelp)
+                button("Close    Esc")
+                    .style(quiet_button)
+                    .on_press(LegacyButton::CloseHelp)
             ]
             .spacing(16),
             text_input("Find a command, key or gesture", &self.shortcut_filter)
@@ -9050,24 +9052,26 @@ impl CleanSlateApp {
         .spacing(12)
         .width(Fill)
         .padding([0, 12]);
-        let commands = DEFINITIONS
-            .iter()
-            .map(|definition| {
-                (
-                    self.command_name(definition.command).to_owned(),
-                    self.shortcuts.hint(definition.command),
-                    format!(
-                        "{}{}",
-                        definition.context.name(),
-                        if definition.command == Command::SaveExample {
-                            " · Enter also confirms."
-                        } else {
-                            ""
-                        }
-                    ),
-                )
-            })
-            .collect::<Vec<_>>();
+        let mut groups: Vec<(&str, Vec<_>)> = Vec::new();
+        for definition in DEFINITIONS {
+            let heading = definition.context.name();
+            let index = groups
+                .iter()
+                .position(|(name, _)| *name == heading)
+                .unwrap_or_else(|| {
+                    groups.push((heading, Vec::new()));
+                    groups.len() - 1
+                });
+            groups[index].1.push((
+                self.command_name(definition.command).to_owned(),
+                self.shortcuts.hint(definition.command),
+                if definition.command == Command::SaveExample {
+                    "Enter also confirms.".to_owned()
+                } else {
+                    String::new()
+                },
+            ));
+        }
         let fixed = [
             (
                 "Cancel interaction or clear selection",
@@ -9153,19 +9157,19 @@ impl CleanSlateApp {
         .collect::<Vec<_>>();
         let query = self.shortcut_filter.trim().to_lowercase();
         let mut found = false;
-        for (heading, entries) in [
-            ("Application commands", commands),
-            ("Mouse, text & dialogs", fixed),
-        ] {
+        groups.push(("Mouse, text & dialogs", fixed));
+        for (heading, entries) in groups {
             let mut entries = entries
                 .into_iter()
-                .filter(|(name, binding, context)| shortcut_matches(&query, name, binding, context))
+                .filter(|(name, binding, note)| {
+                    shortcut_matches(&query, name, binding, &format!("{heading} {note}"))
+                })
                 .peekable();
             if entries.peek().is_none() {
                 continue;
             }
             found = true;
-            content = content.push(text(heading).size(18));
+            content = content.push(text(heading).size(15).color(self.appearance.colors().muted));
             for (action, binding, condition) in entries {
                 content = content.push(
                     responsive(move |size| {
@@ -9230,7 +9234,7 @@ impl CleanSlateApp {
                             row![description, bindings.width(220)].spacing(20).into()
                         };
                         column![
-                            container(body).padding([10, 0]).width(Fill),
+                            container(body).padding([6, 0]).width(Fill),
                             container(Space::new().height(1))
                                 .width(Fill)
                                 .style(|theme: &Theme| container::Style {
@@ -9354,15 +9358,14 @@ impl CleanSlateApp {
                     let selected = self.support_selected;
                     let mut body = column![
                         text("Purchase CleanSlate").size(24),
-                        text("Free to use. Yours to support.").size(18),
-                        text("CleanSlate is free and open source. If it helps your podcast, an optional one-time purchase supports development and maintenance. The full application stays free, whether you pay or not."),
-                        text("What your purchase supports").size(18),
-                        text("Work on microphone bleed reduction, a usable editor, testing and reliable packages. See the roadmap for current work and proposals; a purchase is for the value available today and does not promise future features."),
+                        text("Free and open source").size(18),
+                        text("Every feature is free. An optional purchase supports development, testing and maintenance."),
+                        text("Purchases cover today’s version. Roadmap plans can change.").size(14),
                     ].spacing(14);
                     for (index, label, command) in [(1, "Purchase on Ko-fi · choose an amount", Command::Purchase), (2, "Support on GitHub Sponsors · one-time or monthly", Command::Sponsor), (3, "View roadmap", Command::Roadmap)] {
                         body = body.push(button(text(format!("{}{}", if selected == index { "› " } else { "" }, label))).width(Fill).keyboard_enabled(false).selected(selected == index).style(secondary_button).on_press(RegisteredButton(command)));
                     }
-                    body = body.push(text("Opens the provider in your browser. Payment is optional; no payment details enter CleanSlate.").size(14))
+                    body = body.push(text("Your browser handles payment. CleanSlate never sees payment details.").size(14))
                         .push(iced::widget::checkbox(self.hide_support_intro).label(if selected == 4 { "› Don't show again" } else { "Don't show again" }).on_toggle(Message::HideSupportIntro));
                     if let Some(feedback) = &self.app_feedback { body = body.push(text(feedback).size(14)); }
                     column![scrollable(body).id("app-dialog").height((size.height - 220.0).clamp(140.0, 560.0)), button(if selected == 0 { "› Continue    Esc" } else { "Continue    Esc" }).keyboard_enabled(false).selected(selected == 0).style(primary_button).on_press(LegacyButton::CloseHelp)].spacing(16).into()
@@ -9444,8 +9447,7 @@ impl CleanSlateApp {
                 } else {
                     column![
                         text("Help").size(24),
-                        text("Tab or Up/Down to select · Enter to activate · Esc to close")
-                            .size(14),
+                        text("↑ ↓  Navigate     Enter  Open     Esc  Close").size(14),
                         self.shortcut_control(
                             Command::Reference,
                             button(text(format!(
@@ -9557,17 +9559,21 @@ impl CleanSlateApp {
     }
 
     fn import_settings_view(&self, height: f32) -> Element<'_, Message> {
-        let selected = self.imports.choices.iter().filter(|c| c.selected).count();
+        let selected = self
+            .imports
+            .selected_channels(self.project.as_ref())
+            .count();
         let mut choices = column![].spacing(10);
         if !self.imports.choices.is_empty() {
-            let reserved = self.imports.reserved_track_count(self.project.as_ref());
-            choices = choices.push(
-                text(format!(
-                    "{selected} selected  ·  {reserved} reserved  ·  8 max"
-                ))
-                .size(14)
-                .color(self.appearance.colors().muted),
-            );
+            let available = crate::import_session::MAX_TRACKS
+                .saturating_sub(self.imports.reserved_track_count(self.project.as_ref()));
+            if selected > available {
+                choices = choices.push(
+                    text(format!("Select up to {available} tracks"))
+                        .size(14)
+                        .color(self.appearance.colors().warning),
+                );
+            }
         }
         let mut previous = None;
         for (index, choice) in self.imports.choices.iter().enumerate() {
@@ -9666,7 +9672,14 @@ impl CleanSlateApp {
         }
         container(
             column![
-                text("Import tracks").size(24),
+                text(if self.imports.choices.is_empty() {
+                    "Preparing tracks".into()
+                } else if selected == 1 {
+                    "Import 1 track".into()
+                } else {
+                    format!("Import {selected} tracks")
+                })
+                .size(24),
                 scrollable(choices).height(Fill),
                 actions
             ]
@@ -10306,8 +10319,9 @@ impl CleanSlateApp {
         content
             .push(
                 row![
+                    Space::new().width(Fill),
                     button("Cancel")
-                        .style(secondary_button)
+                        .style(quiet_button)
                         .on_press(LegacyButton::CancelExportDialog),
                     button("Export WAV").style(primary_button).on_press_maybe(
                         (blocker.is_none()

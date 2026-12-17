@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_TRACKS: usize = 8;
+pub(crate) const MAX_TRACKS: usize = 8;
 
 /// Replaces the whole session from disk. New recordings go through `reserve`.
 pub(crate) enum SourceRequest {
@@ -222,17 +222,22 @@ impl ImportSession {
         true
     }
 
+    pub(crate) fn selected_channels<'a>(
+        &'a self,
+        project: Option<&'a Project>,
+    ) -> impl Iterator<Item = &'a AudioSource> {
+        self.choices
+            .iter()
+            .filter(move |c| c.selected && !contains_channel(project, &c.source))
+            .map(|c| &c.source)
+    }
+
     /// Reserve the selected channels, or say what is wrong with the selection.
     pub(crate) fn confirm_channels(
         &mut self,
         project: Option<&Project>,
     ) -> Result<Vec<ImportUpdate>, String> {
-        let additions: Vec<_> = self
-            .choices
-            .iter()
-            .filter(|c| c.selected && !contains_channel(project, &c.source))
-            .map(|c| c.source.clone())
-            .collect();
+        let additions: Vec<_> = self.selected_channels(project).cloned().collect();
         if additions.is_empty() || self.reserved_track_count(project) + additions.len() > MAX_TRACKS
         {
             return Err(
