@@ -1482,13 +1482,10 @@ mod tests {
 
     #[test]
     fn paused_catch_up_allows_browsing_until_playback_resumes() {
-        use super::{CleanSlateApp, Message, PlaybackScroll};
-        use crate::timeline::{TimelineEvent, TimelineViewport};
+        use super::{Message, PlaybackScroll};
+        use crate::timeline::TimelineEvent;
         for end in [TimelineEvent::PanEnd, TimelineEvent::PanCancel] {
-            let mut app = CleanSlateApp {
-                timeline: TimelineViewport::new(100 * crate::TICKS_PER_SECOND),
-                ..Default::default()
-            };
+            let (root, mut app) = analyzed_app();
             app.timeline.zoom_at(0.0, 1000.0, 1.0);
             let _ = app.update(Message::Timeline(TimelineEvent::PanStart));
             let _ = app.update(Message::Timeline(TimelineEvent::Pan {
@@ -1502,9 +1499,28 @@ mod tests {
             assert_eq!(app.timeline.start(), browsed);
             assert_eq!(app.timeline.playhead(), 0);
             assert_eq!(app.playback_scroll, PlaybackScroll::Page);
-            app.timeline.follow_playhead(app.playback_scroll);
+            let _ = app.update(Message::Audition);
             assert_eq!(app.timeline.start(), 0.0);
+            let _ = app.update(Message::Stop);
+            drop(app);
+            std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn play_reveals_a_playhead_beyond_the_right_edge_immediately() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        app.timeline.zoom_at(0.0, 1000.0, 1.0);
+        app.timeline.seek(7 * crate::TICKS_PER_SECOND / 2);
+        assert!(app.timeline.x_for_sample(app.timeline.playhead(), 1000.0) > 1000.0);
+        let _ = app.update(Message::Audition);
+        assert!(
+            (0.0..1000.0).contains(&app.timeline.x_for_sample(app.timeline.playhead(), 1000.0))
+        );
+        let _ = app.update(Message::Stop);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -9808,13 +9824,18 @@ impl CleanSlateApp {
         } else {
             "▸"
         };
-        let analyze: Element<'_, Message> = if self.analysis.result.is_some() {
-            hinted(
-                inspector_icon(ToolbarIcon::Refresh).on_press(LegacyButton::AnalyzeReferences),
-                "Re-analyze",
-            )
-        } else {
-            button("Analyze")
+        let analyze: Element<'_, Message> =
+            if self.analysis.result.is_some() && !self.analysis_is_next_action() {
+                hinted(
+                    inspector_icon(ToolbarIcon::Refresh).on_press(LegacyButton::AnalyzeReferences),
+                    "Re-analyze",
+                )
+            } else {
+                button(if self.analysis.result.is_some() {
+                    "Re-analyze"
+                } else {
+                    "Analyze"
+                })
                 .style(if self.analysis_is_next_action() {
                     primary_button
                 } else {
@@ -9822,7 +9843,7 @@ impl CleanSlateApp {
                 })
                 .on_press(LegacyButton::AnalyzeReferences)
                 .into()
-        };
+            };
         let mut controls = column![
             row![
                 hinted(
