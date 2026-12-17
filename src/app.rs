@@ -2036,7 +2036,7 @@ mod tests {
                 collect(child, origin, centers);
             }
         }
-        let app = super::CleanSlateApp::default();
+        let (root, app) = analyzed_app();
         let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
@@ -2064,6 +2064,8 @@ mod tests {
             assert!((centers[1] - centers[0] - 48.0).abs() < 1.0);
             assert!((centers[2] - centers[1] - 48.0).abs() < 1.0);
         }
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -10820,8 +10822,7 @@ impl CleanSlateApp {
                 container(page.spacing(12))
                     .padding(12)
                     .width(Fill)
-                    .height(Fill)
-                    .into(),
+                    .height(Fill),
                 self.workspace_input_active(),
             );
         }
