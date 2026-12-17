@@ -5879,7 +5879,6 @@ impl CleanSlateApp {
         {
             row![
                 text_input("Value", draft)
-                    .font(iced::Font::MONOSPACE)
                     .id("sound-value")
                     .on_input(Message::SoundText)
                     .on_submit(Message::CommitSound)
@@ -5890,7 +5889,7 @@ impl CleanSlateApp {
             .into()
         } else {
             mouse_area(
-                button(text(value).size(15).font(iced::Font::MONOSPACE))
+                button(text(value).size(15))
                     .id(parameter.control_id())
                     .padding([6, 10])
                     .width(108)
@@ -10159,6 +10158,7 @@ impl CleanSlateApp {
             self.selecting_range || self.calibrating,
         )
         .with_revision(self.waveform_revision)
+        .with_track(index)
         .with_display(self.waveform_display)
         .with_editing_target(self.editing_track() == Some(index))
         .with_context(move |point, time| Message::OpenTimelineMenu(index, time, point))
@@ -10306,7 +10306,7 @@ impl CleanSlateApp {
                 )
                 .padding([0, 12]),
             );
-            for (accepted, pending) in self.import_display_rows() {
+            for (lane, (accepted, pending)) in self.import_display_rows().into_iter().enumerate() {
                 if let Some((job_index, channel)) = pending {
                     let job = &self.imports.jobs()[job_index];
                     let id = job.id;
@@ -10346,6 +10346,7 @@ impl CleanSlateApp {
                                 None,
                                 false,
                             )
+                            .with_track(lane)
                             .with_display(self.waveform_display)
                             .with_revision(self.waveform_revision),
                         )
@@ -10378,7 +10379,6 @@ impl CleanSlateApp {
                 {
                     let mut editor = column![
                         row![
-                            text(format!("Speaker {}", source.speaker_id.0)).size(14),
                             text_input("Track name", name)
                                 .id("track-name")
                                 .size(14)
@@ -10408,8 +10408,12 @@ impl CleanSlateApp {
                 } else {
                     iced::widget::tooltip(
                         button(
-                            text(format!("Speaker {} · {short_name}", source.speaker_id.0))
-                                .size(14)
+                            text(short_name)
+                                .size(16)
+                                .font(iced::Font {
+                                    weight: iced::font::Weight::Semibold,
+                                    ..iced::Font::DEFAULT
+                                })
                                 .color(self.appearance.colors().text),
                         )
                         .style(button::text)
@@ -10420,7 +10424,21 @@ impl CleanSlateApp {
                     )
                     .into()
                 };
+                let palette = self.appearance.colors();
+                let badge = container(
+                    text(format!("{:02}", source.speaker_id.0))
+                        .size(14)
+                        .color(palette.surface),
+                )
+                .padding([3, 7])
+                .style(move |_| container::Style {
+                    background: Some(palette.track(index).into()),
+                    border: iced::border::rounded(6),
+                    ..Default::default()
+                });
                 let mut header = row![
+                    badge,
+                    title,
                     button(
                         text(if self.audition.is_soloed(index) {
                             "Solo · on"
@@ -10436,7 +10454,6 @@ impl CleanSlateApp {
                     })
                     .selected(self.audition.is_soloed(index))
                     .on_press(LegacyButton::SoloTrack(index)),
-                    title,
                     self.example_chip(Some(source.speaker_id)),
                     text(if self.editing_track() == Some(index) {
                         "Editing"

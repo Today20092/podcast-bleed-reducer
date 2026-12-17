@@ -79,6 +79,7 @@ impl std::fmt::Display for WaveformDisplay {
 
 pub(crate) struct TimelineCanvas<'a, Message> {
     display: WaveformDisplay,
+    track_index: usize,
     revision: u64,
     cache: Option<&'a WaveformCache>,
     viewport: &'a TimelineViewport,
@@ -106,6 +107,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
     ) -> Self {
         Self {
             display: WaveformDisplay::Both,
+            track_index: 0,
             revision: 0,
             cache: Some(cache),
             viewport,
@@ -131,6 +133,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
     ) -> Self {
         Self {
             display: WaveformDisplay::Both,
+            track_index: 0,
             revision: 0,
             cache: None,
             viewport,
@@ -151,6 +154,11 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
 }
 
 impl<'a, Message> TimelineCanvas<'a, Message> {
+    pub fn with_track(mut self, index: usize) -> Self {
+        self.track_index = index;
+        self
+    }
+
     pub fn with_display(mut self, display: WaveformDisplay) -> Self {
         self.display = display;
         self
@@ -227,6 +235,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             view: view(self.viewport),
             appearance,
             display: self.display,
+            track_index: self.track_index,
             revision: self.revision,
             envelope: self.envelope().cloned(),
         }
@@ -236,6 +245,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         key.view == view(self.viewport)
             && key.appearance == appearance
             && key.display == self.display
+            && key.track_index == self.track_index
             && key.revision == self.revision
             && same_curve(key.envelope.as_ref(), self.envelope())
     }
@@ -316,7 +326,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
                 &original,
                 canvas::Stroke::default()
                     .with_width(1.0)
-                    .with_color(colors.original_waveform),
+                    .with_color(colors.source_peak(self.track_index)),
             );
         }
         if let Some(envelope) = envelope {
@@ -336,7 +346,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
                     &processed,
                     canvas::Stroke::default()
                         .with_width(1.4)
-                        .with_color(colors.waveform),
+                        .with_color(colors.track(self.track_index)),
                 );
             }
             let gain_path = canvas::Path::new(|builder| {
@@ -353,7 +363,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             frame.stroke(
                 &gain_path,
                 canvas::Stroke::default()
-                    .with_width(1.5)
+                    .with_width(2.0)
                     .with_color(colors.gain),
             );
         }
@@ -501,6 +511,7 @@ struct WaveformKey {
     view: View,
     appearance: Appearance,
     display: WaveformDisplay,
+    track_index: usize,
     revision: u64,
     envelope: Option<crate::GainEnvelope>,
 }
@@ -1017,6 +1028,15 @@ impl<Message: 'static> canvas::Program<Message> for TimelineCanvas<'_, Message> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_track_invalidates_the_cached_peak_color() {
+        let viewport = TimelineViewport::new(100 * TICKS_PER_SECOND);
+        let lane = TimelineCanvas::ruler(&viewport, false, |event| event);
+        let key = lane.waveform_key(Appearance::Dark);
+        assert!(lane.waveform_matches(&key, Appearance::Dark));
+        assert!(!lane.with_track(1).waveform_matches(&key, Appearance::Dark));
+    }
 
     #[test]
     fn middle_pan_publishes_phases_and_finishes_outside_the_canvas() {

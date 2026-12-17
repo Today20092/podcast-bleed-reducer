@@ -187,8 +187,7 @@ pub(crate) struct Colors {
     pub selection: Color,
     pub zoom: Color,
     pub attenuation: Color,
-    pub waveform: Color,
-    pub original_waveform: Color,
+    tracks: [Color; 8],
     pub gain: Color,
     pub label: Color,
     pub active_label: Color,
@@ -196,6 +195,19 @@ pub(crate) struct Colors {
     pub label_text: Color,
     pub playhead: Color,
 }
+impl Colors {
+    pub(crate) fn track(&self, index: usize) -> Color {
+        self.tracks[index % self.tracks.len()]
+    }
+
+    pub(crate) fn source_peak(&self, index: usize) -> Color {
+        Color {
+            a: 0.8,
+            ..self.track(index)
+        }
+    }
+}
+
 impl Appearance {
     pub(crate) fn from_theme(theme: &Theme) -> Self {
         if theme.palette().background.r > 0.5 {
@@ -229,9 +241,17 @@ impl Appearance {
                 selection: Color::from_rgba8(70, 120, 220, 0.18),
                 zoom: Color::from_rgba8(95, 180, 255, 0.25),
                 attenuation: Color::from_rgba8(220, 65, 65, 0.24),
-                waveform: iced::color!(0x6FBEB7),
-                original_waveform: Color::from_rgba8(111, 190, 183, 0.65),
-                gain: iced::color!(0xD282F5),
+                tracks: [
+                    iced::color!(0x43E0CC),
+                    iced::color!(0xFFB45E),
+                    iced::color!(0xCEACFF),
+                    iced::color!(0x83CCFF),
+                    iced::color!(0xFF9EB9),
+                    iced::color!(0xA6DF82),
+                    iced::color!(0xFFAA92),
+                    iced::color!(0xACBEFF),
+                ],
+                gain: iced::color!(0xFFD479),
                 label: iced::color!(0x6E87BE),
                 active_label: iced::color!(0x5A87FF),
                 selected_label: iced::color!(0xA0B9FF),
@@ -261,9 +281,17 @@ impl Appearance {
                 selection: Color::from_rgba8(40, 90, 170, 0.15),
                 zoom: Color::from_rgba8(25, 90, 155, 0.22),
                 attenuation: Color::from_rgba8(185, 40, 50, 0.16),
-                waveform: iced::color!(0x176D66),
-                original_waveform: Color::from_rgba8(23, 109, 102, 0.75),
-                gain: iced::color!(0x76359A),
+                tracks: [
+                    iced::color!(0x00635C),
+                    iced::color!(0x884400),
+                    iced::color!(0x62389B),
+                    iced::color!(0x005483),
+                    iced::color!(0x942754),
+                    iced::color!(0x38620F),
+                    iced::color!(0x94341E),
+                    iced::color!(0x364D96),
+                ],
+                gain: iced::color!(0x795000),
                 label: iced::color!(0xB9CBE5),
                 active_label: iced::color!(0x285A91),
                 selected_label: iced::color!(0x92B2DD),
@@ -355,7 +383,9 @@ mod tests {
                         "{appearance:?} overlay playhead"
                     );
                     assert!(
-                        contrast(c.waveform, background) >= 3.0,
+                        c.tracks
+                            .iter()
+                            .all(|&track| contrast(track, background) >= 3.0),
                         "{appearance:?} overlay waveform"
                     );
                     assert!(
@@ -368,14 +398,17 @@ mod tests {
                     contrast(c.text, combined) >= 4.5,
                     "{appearance:?} combined overlays"
                 );
-                for foreground in [c.waveform, c.gain] {
+                for foreground in c.tracks.into_iter().chain([c.gain]) {
                     assert!(
                         contrast(foreground, background) >= 3.0,
                         "{appearance:?} drawing role {foreground:?}"
                     );
                 }
                 assert!(
-                    contrast(composite(c.original_waveform, background), background) >= 3.0,
+                    (0..c.tracks.len()).all(|i| contrast(
+                        composite(c.source_peak(i), background),
+                        background
+                    ) >= 3.0),
                     "{appearance:?} original waveform alpha"
                 );
             }
