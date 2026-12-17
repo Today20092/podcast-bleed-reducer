@@ -11,6 +11,13 @@ pub(crate) enum ToolbarIcon {
     Lock { locked: bool },
     Center,
     Meters { at_playhead: bool },
+    Undo,
+    Redo,
+    Locate,
+    Delete,
+    Refresh,
+    Reset,
+    Info,
     Previous,
     Play,
     Pause,
@@ -20,6 +27,13 @@ pub(crate) enum ToolbarIcon {
 impl ToolbarIcon {
     pub(crate) fn view<Message: 'static>(self, tint: Option<Color>) -> Element<'static, Message> {
         let bytes: &'static [u8] = match self {
+            Self::Undo => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3"/></svg>"#,
+            Self::Redo => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 6 6-6 6m6-6H10a6 6 0 0 0-6 6v3"/></svg>"#,
+            Self::Locate => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M11 12h2"/></svg>"#,
+            Self::Delete => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>"#,
+            Self::Refresh => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 16 1M20 15a8.5 8.5 0 0 1-16-1"/></svg>"#,
+            Self::Reset => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>"#,
+            Self::Info => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5"/></svg>"#,
             Self::Waveform(crate::timeline_canvas::WaveformDisplay::Original) => {
                 include_bytes!("../assets/ui/waveform-original.svg")
             }

@@ -1481,6 +1481,33 @@ mod tests {
     }
 
     #[test]
+    fn paused_catch_up_allows_browsing_until_playback_resumes() {
+        use super::{CleanSlateApp, Message, PlaybackScroll};
+        use crate::timeline::{TimelineEvent, TimelineViewport};
+        for end in [TimelineEvent::PanEnd, TimelineEvent::PanCancel] {
+            let mut app = CleanSlateApp {
+                timeline: TimelineViewport::new(100 * crate::TICKS_PER_SECOND),
+                ..Default::default()
+            };
+            app.timeline.zoom_at(0.0, 1000.0, 1.0);
+            let _ = app.update(Message::Timeline(TimelineEvent::PanStart));
+            let _ = app.update(Message::Timeline(TimelineEvent::Pan {
+                delta_x: -150.0,
+                width: 1000.0,
+            }));
+            let browsed = app.timeline.start();
+            assert!(browsed > 0.0);
+            let _ = app.update(Message::Timeline(end));
+            let _ = app.update(Message::PlaybackFrame);
+            assert_eq!(app.timeline.start(), browsed);
+            assert_eq!(app.timeline.playhead(), 0);
+            assert_eq!(app.playback_scroll, PlaybackScroll::Page);
+            app.timeline.follow_playhead(app.playback_scroll);
+            assert_eq!(app.timeline.start(), 0.0);
+        }
+    }
+
+    #[test]
     fn manual_pan_disables_playback_follow_and_stays_put() {
         let mut app = super::CleanSlateApp {
             timeline: crate::timeline::TimelineViewport::new(100 * crate::TICKS_PER_SECOND),
@@ -5840,6 +5867,27 @@ fn flat_button(theme: &Theme, status: button::Status, selected: bool) -> button:
     }
 }
 
+fn inspector_icon<'a>(icon: ToolbarIcon) -> crate::gui_controls::ControlButton<'a, Message> {
+    button(icon.view(None)).padding(6).style(quiet_button)
+}
+
+fn hinted<'a>(
+    control: impl Into<Element<'a, Message>>,
+    hint: impl Into<String>,
+) -> Element<'a, Message> {
+    iced::widget::tooltip(
+        control,
+        container(text(hint.into()).size(13))
+            .padding(8)
+            .max_width(280)
+            .style(editor_panel),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(Duration::from_millis(400))
+    .snap_within_viewport(true)
+    .into()
+}
+
 fn toolbar_label(icon: ToolbarIcon, label: &str) -> Element<'_, Message> {
     row![icon.view(None), text(label).size(13)]
         .spacing(6)
@@ -5965,10 +6013,8 @@ impl CleanSlateApp {
         label: &'static str,
     ) -> Element<'_, Message> {
         row![
-            self.sound_dial(parameter, 56.0),
-            column![text(label).size(14), self.sound_value(parameter, "")]
-                .spacing(4)
-                .width(Fill),
+            self.sound_dial(parameter, 46.0),
+            container(self.sound_value(parameter, label)).width(Fill),
         ]
         .spacing(12)
         .align_y(iced::Center)
@@ -6505,6 +6551,9 @@ impl CleanSlateApp {
             self.timeline.selection().filter(|_| selection_only),
         ) {
             self.messages = vec![error.to_string()];
+        } else if !selection_only && self.playback_scroll == PlaybackScroll::Page {
+            self.timeline.cancel_catch_up();
+            self.timeline.follow_playhead(self.playback_scroll);
         }
     }
 
@@ -7520,10 +7569,15 @@ impl CleanSlateApp {
             if self.timeline.is_middle_panning() {
                 // Read the audio position while follow is suspended, before capturing the new anchor.
                 self.update_playback_position();
+                // Catch up follows moving audio. A paused drag only changes the view.
+                let mode = match self.playback_scroll {
+                    PlaybackScroll::Page if !self.audition.is_playing() => PlaybackScroll::Off,
+                    mode => mode,
+                };
                 if cancel {
-                    self.timeline.cancel_middle_pan(self.playback_scroll);
+                    self.timeline.cancel_middle_pan(mode);
                 } else {
-                    self.timeline.finish_middle_pan(self.playback_scroll);
+                    self.timeline.finish_middle_pan(mode);
                 }
             }
             return Task::none();
@@ -9748,71 +9802,59 @@ impl CleanSlateApp {
         let Some(project) = &self.project else {
             return column![].into();
         };
-        let mut controls = column![
-            row![
-                inspector_heading("Speaker examples"),
-                Space::new().width(Fill),
-                text(format!("{} saved", project.reference_labels().len()))
-                    .size(13)
-                    .color(self.appearance.colors().muted),
-            ]
-            .align_y(iced::Center),
-        ]
-        .spacing(8);
-        controls = controls.push(
-            row![
-                self.shortcut_control(
-                    Command::UndoLabels,
-                    button(text("Undo").size(14))
-                        .padding([7, 10])
-                        .width(Fill)
-                        .style(inspector_button)
-                        .on_press(LegacyButton::UndoReferences)
-                ),
-                self.shortcut_control(
-                    Command::RedoLabels,
-                    button(text("Redo").size(14))
-                        .padding([7, 10])
-                        .width(Fill)
-                        .style(inspector_button)
-                        .on_press(LegacyButton::RedoReferences)
-                ),
-                button(
-                    text(if self.analysis.result.is_some() {
-                        "Re-analyze"
-                    } else {
-                        "Analyze"
-                    })
-                    .size(14)
-                )
-                .padding([7, 10])
-                .width(Fill)
+        let count = project.reference_labels().len();
+        let arrow = if self.calibration_timing {
+            "▾"
+        } else {
+            "▸"
+        };
+        let analyze: Element<'_, Message> = if self.analysis.result.is_some() {
+            hinted(
+                inspector_icon(ToolbarIcon::Refresh).on_press(LegacyButton::AnalyzeReferences),
+                "Re-analyze",
+            )
+        } else {
+            button("Analyze")
                 .style(if self.analysis_is_next_action() {
                     primary_button
                 } else {
                     inspector_button
                 })
-                .on_press(LegacyButton::AnalyzeReferences),
+                .on_press(LegacyButton::AnalyzeReferences)
+                .into()
+        };
+        let mut controls = column![
+            row![
+                hinted(
+                    button(text(format!("{arrow}  Examples  ·  {count}")).size(15))
+                        .style(quiet_button)
+                        .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
+                    "Drag the ends to resize an example. Right-click to change speakers or delete."
+                ),
+                Space::new().width(Fill),
+                self.shortcut_control(
+                    Command::UndoLabels,
+                    inspector_icon(ToolbarIcon::Undo).on_press(LegacyButton::UndoReferences)
+                ),
+                self.shortcut_control(
+                    Command::RedoLabels,
+                    inspector_icon(ToolbarIcon::Redo).on_press(LegacyButton::RedoReferences)
+                ),
             ]
-            .spacing(6)
-            .width(Fill),
-        );
-        controls = controls.push(
-            iced::widget::checkbox(self.analysis.auto_update())
-                .label("Auto-update")
-                .on_toggle(Message::AutoUpdate)
-                .size(16)
-                .text_size(14),
-        );
-        controls = controls.push(
-            button(if self.calibration_timing {
-                "Hide examples ▾"
-            } else {
-                "Show examples ▸"
-            })
-            .style(quiet_button)
-            .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
-        );
+            .spacing(4)
+            .align_y(iced::Center),
+            row![
+                iced::widget::checkbox(self.analysis.auto_update())
+                    .label("Auto-update")
+                    .on_toggle(Message::AutoUpdate)
+                    .size(16)
+                    .text_size(14),
+                Space::new().width(Fill),
+                analyze,
+            ]
+            .align_y(iced::Center),
+        ]
+        .spacing(6);
         if let Some(notice) = project.calibration_notice()
             && (!project.pending_source_reviews().is_empty() || !self.readiness.analysis_matches)
         {
@@ -9825,10 +9867,6 @@ impl CleanSlateApp {
         }
         let mut examples = column![].spacing(8);
         if self.calibration_timing {
-            examples = examples.push(
-                text("Drag an example's ends to resize. Right-click to change speakers or delete.")
-                    .size(14),
-            );
             if project.reference_labels().is_empty() {
                 examples = examples.push(
                     text("No examples yet. Drag across a waveform and choose who is talking.")
@@ -9836,52 +9874,56 @@ impl CleanSlateApp {
                 );
             }
             for label in project.reference_labels() {
-                examples = examples.push(
-                    container(
+                let failed = self.analysis.rejected_examples().contains(&label.id);
+                let palette = self.appearance.colors();
+                let duration =
+                    (label.range.end - label.range.start) as f64 / TICKS_PER_SECOND as f64;
+                let mut item = column![
+                    row![
                         column![
-                            if self.analysis.rejected_examples().contains(&label.id) {
-                                text(format!("{} · needs fixing", example_speakers(label)))
-                                    .size(14)
-                                    .color(self.appearance.colors().error)
-                            } else {
-                                text(example_speakers(label)).size(14)
-                            },
+                            text(example_speakers(label)).size(14),
                             text(format!(
-                                "{}–{} · {:.2} seconds",
-                                example_time(label.range.start),
-                                example_time(label.range.end),
-                                (label.range.end - label.range.start) as f64
-                                    / TICKS_PER_SECOND as f64
+                                "{}  ·  {duration:.2} s",
+                                example_time(label.range.start)
                             ))
-                            .size(14),
-                            text(
-                                self.analysis
-                                    .example_report()
-                                    .and_then(|report| {
-                                        crate::example_status::reason(report, label.id)
-                                    })
-                                    .unwrap_or_default()
-                            )
                             .size(13)
-                            .color(self.appearance.colors().error),
-                            row![
-                                button(text("Play").size(14))
-                                    .style(button::text)
-                                    .on_press(LegacyButton::PlayExample(label.id)),
-                                button(text("Show on timeline").size(14))
-                                    .style(button::text)
-                                    .on_press(LegacyButton::ShowExample(label.id)),
-                                button(text("Delete").size(13))
-                                    .style(button::text)
-                                    .on_press(LegacyButton::RemoveReference(label.id)),
-                            ]
-                            .spacing(5),
+                            .color(palette.muted),
                         ]
-                        .spacing(4),
-                    )
-                    .padding([8, 0])
-                    .width(Fill),
-                );
+                        .spacing(2)
+                        .width(Fill),
+                        hinted(
+                            inspector_icon(ToolbarIcon::Play)
+                                .on_press(LegacyButton::PlayExample(label.id)),
+                            "Play example"
+                        ),
+                        hinted(
+                            inspector_icon(ToolbarIcon::Locate)
+                                .on_press(LegacyButton::ShowExample(label.id)),
+                            format!(
+                                "Show on timeline · {}–{}",
+                                example_time(label.range.start),
+                                example_time(label.range.end)
+                            )
+                        ),
+                        hinted(
+                            inspector_icon(ToolbarIcon::Delete)
+                                .on_press(LegacyButton::RemoveReference(label.id)),
+                            "Delete example"
+                        ),
+                    ]
+                    .spacing(3)
+                    .align_y(iced::Center)
+                ]
+                .spacing(4);
+                if failed {
+                    let reason = self
+                        .analysis
+                        .example_report()
+                        .and_then(|report| crate::example_status::reason(report, label.id))
+                        .unwrap_or_else(|| "Needs fixing".into());
+                    item = item.push(text(reason).size(13).color(palette.error));
+                }
+                examples = examples.push(container(item).padding([4, 6]).width(Fill));
             }
         }
         controls = controls.push(crate::gui_disclosure::reveal(
@@ -10645,7 +10687,7 @@ impl CleanSlateApp {
                 // The room-tone chip moves to the sound dock with the layout redesign.
                 self.example_chip(None),
                 iced::widget::tooltip(
-                    text("Drag to mark a speaker example · red shading shows reduced volume")
+                    text("Drag to mark speech")
                         .size(14).color(self.appearance.colors().muted),
                     container(text("Click to seek. Drag to label speech or room tone.\nWheel to zoom. Ctrl-wheel or middle-drag to pan.\nWhile locked, release a middle-drag to set the new lock position.").size(14))
                         .padding(12).style(editor_panel),
@@ -10779,9 +10821,11 @@ impl CleanSlateApp {
                         })
                         .selected(parameters.mute)
                         .on_press(LegacyButton::Mute),
-                    button(text("Reset").size(13))
-                        .style(inspector_button)
-                        .on_press(LegacyButton::ResetSound(SoundParameter::Attenuation)),
+                    hinted(
+                        inspector_icon(ToolbarIcon::Reset)
+                            .on_press(LegacyButton::ResetSound(SoundParameter::Attenuation)),
+                        "Reset attenuation"
+                    ),
                 ]
                 .spacing(6),
             ]
@@ -10791,22 +10835,22 @@ impl CleanSlateApp {
         .spacing(14)
         .align_y(iced::Center);
         let transitions = column![
-            inspector_heading("Transitions and gaps"),
             row![
+                inspector_heading("Sound"),
+                Space::new().width(Fill),
                 self.action_control(
                     Command::SoundPresets,
                     button("Presets…").style(inspector_button)
                 ),
-                self.action_control(
-                    Command::UndoSound,
-                    button("Undo sound").style(inspector_button)
-                ),
-                self.action_control(Command::RedoSound, button("Redo").style(inspector_button)),
+                self.action_control(Command::UndoSound, inspector_icon(ToolbarIcon::Undo)),
+                self.action_control(Command::RedoSound, inspector_icon(ToolbarIcon::Redo)),
             ]
-            .spacing(6),
-            self.timing_control(SoundParameter::Open, "Fade to full volume"),
-            self.timing_control(SoundParameter::Close, "Fade to reduced volume"),
-            self.timing_control(SoundParameter::Gap, "Ignore gaps shorter than"),
+            .spacing(4)
+            .align_y(iced::Center),
+            attenuation,
+            self.timing_control(SoundParameter::Open, "Fade to full"),
+            self.timing_control(SoundParameter::Close, "Fade down"),
+            self.timing_control(SoundParameter::Gap, "Ignore gaps <"),
         ]
         .spacing(12);
         let mut inspector_header = column![preview_state].spacing(6);
@@ -10874,7 +10918,6 @@ impl CleanSlateApp {
         let body = column![
             self.calibration_controls(),
             iced::widget::rule::horizontal(1),
-            attenuation,
             transitions,
             iced::widget::rule::horizontal(1),
             setup,
@@ -11076,7 +11119,10 @@ impl CleanSlateApp {
 
         let ownership_monitor = row![
             text(ownership_status).size(16).width(Fill),
-            text("Speaker estimates · bars do not show volume").size(13),
+            hinted(
+                ToolbarIcon::Info.view(Some(self.appearance.colors().muted)),
+                "Bars estimate speaker activity, not volume. Red shading shows reduced volume."
+            ),
         ]
         .spacing(8)
         .align_y(iced::Center);
