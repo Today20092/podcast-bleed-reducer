@@ -38,11 +38,13 @@ The Iced workspace combines validated sources, 16 kHz analysis copies, human ref
 
 Import synchronized mono tracks, declare supplied synchronization when appropriate, and listen in Original mode to find solo speech and room tone. Click to seek; Space plays/stops. Drag across a waveform to open the speaker multiselect immediately. Select nobody for room tone, one person for solo speech, or several for overlap, then save the label. Supply a solo reference for each speaker and a room reference. Additional examples across the recording can improve calibration. Analyze validates reference usability; merely saving a label does not establish that it is usable. Speaker numbers are stable identities, not inferred names.
 
-Open Speaker examples to browse saved clips with readable times. Play auditions a clip; Show on timeline selects and zooms to it. Click a clip's strip on the waveform and drag its left or right handle to adjust the boundaries. Release saves one undoable change; Escape cancels the drag. Right-click the clip to change its speakers or delete it. Edits preserve exact internal timing, and conflicting labels require explicit replacement. Analyze again after changing examples.
+Open **Examples** to see each clip’s speaker, start time and duration. The triangle plays the clip, the crosshair zooms to it and the trash can deletes it. Hover for action names and the full time range. Click a clip's strip on the waveform and drag its left or right handle to adjust the boundaries. Release saves one undoable change; Escape cancels the drag. Right-click the clip to change its speakers or delete it. Edits preserve exact internal timing, and conflicting labels require explicit replacement. With Auto-update on, changing examples starts a new analysis automatically. With Auto-update off, use **Analyze** for the first pass and **Re-analyze** when edits need processing. The circular arrow reruns an up-to-date analysis.
+
+During import, the bar shows progress for the current stage of the active recording. Hover over its label for queue details. Pending tracks stay out of Save, Analyze and Export. You can cancel one recording or all pending imports.
 
 ## Multichannel WAV import
 
-Import tracks and file drops also accept multichannel WAV/BWF recordings. Choose speaker channels shows the channels initially selected; deselect recorder mixes or unused inputs and edit the names before importing. Names come from iXML interleave metadata when present, with Channel N as the fallback. Each selected channel becomes an editable track backed by the original WAV, with its native sample rate, frame count and timing intact. Import does not create separate source WAVs.
+Import tracks and file drops also accept multichannel WAV/BWF recordings. The Import tracks dialog preselects the channels. Deselect recorder mixes or unused inputs and edit the names before importing. Names come from iXML interleave metadata when present, with Channel N as the fallback. Each selected channel becomes an editable track backed by the original WAV, with its native sample rate, frame count and timing intact. Import does not create separate source WAVs.
 
 Recorders split a long take into files at their file-size limit, such as `261207-T001_0001.WAV` and `261207-T001_0002.WAV`. Import the first file: CleanSlate reads the following files of the take after it as one continuous recording. A file continues the take only when its name has the next four-digit number, its WAV format matches, and its BEXT timecode starts where the previous file ends. If you select every file of the take, the later files are absorbed into the first. The files stay unchanged and must stay together in their folder.
 
@@ -66,7 +68,7 @@ The Waveform group at the right of the Timeline toolbar has three icon buttons. 
 
 Processed drawing uses conservative bounds. In the compact overview, blue marks human references, gray marks automatic gain and teal marks effective gain. Overview pixels summarize their entire time interval, so a brief owned or uncertain region remains visible. Gain drawing includes per-pixel extrema, including excursions shorter than one pixel.
 
-The main waveform uses a purple gain curve and muted red backgrounds wherever applied gain is below full volume. A shaded span means reduced volume, not proof that nobody is speaking. Gain curves, shading and speaker examples remain visible in all three waveform views.
+Each numbered speaker badge matches its waveform color. The main waveform uses a gold gain curve and muted red backgrounds wherever applied gain is below full volume. A shaded span means reduced volume, not proof that nobody is speaking. Gain curves, shading and speaker examples remain visible in all three waveform views.
 
 ![Three microphone lanes with gain transitions, reduced-volume shading and speaker activity estimates at the playhead.](images/alpha7-editor-overview.png)
 
@@ -74,7 +76,7 @@ The curve shows when volume falls and returns to full level. Each track also sho
 
 ![Rotary attenuation and timing controls with editable numeric values, Mute, Reset.](images/alpha7-sound-controls.png)
 
-**Attenuation** sets the reduced level. The two fade controls set the maximum transition durations. **Ignore gaps shorter than** keeps brief automatic gaps open. A large attenuation dial and three smaller timing dials sit beside editable numeric values. Drag or turn the wheel over a dial, hold Shift for fine adjustment, double-click to type, and Ctrl-click on Windows/Linux or Command-click on macOS to reset. Indicators animate briefly between values; the sound changes immediately. The screenshot's values are a session example, not recommended defaults. The 1.1.0 screenshot also shows the removed gain-point button.
+**Attenuation** sets the reduced level. The two fade controls set the maximum transition durations. **Ignore gaps <** keeps brief automatic gaps open. A large attenuation dial and three smaller timing dials sit beside editable numeric values. Drag or turn the wheel over a dial, hold Shift for fine adjustment, double-click to type, and Ctrl-click on Windows/Linux or Command-click on macOS to reset. Indicators animate briefly between values; the sound changes immediately. The screenshot's values are a session example, not recommended defaults. The 1.1.0 screenshot also shows the removed gain-point button.
 
 See the [fade-and-gap plots](effective-envelopes.md) for the difference between shortening fades to fit a gap and keeping a short automatic gap at full volume.
 
@@ -90,7 +92,7 @@ The centered transport has fixed-size icons to return to the selection or record
 
 Compare **Original** with **Processed**, then listen to **Removed** for wanted speech that should remain. **Monitor** changes listening level only. Track-header **Solo** buttons can monitor several tracks together; they do not change exported gain.
 
-Catch up is enabled by default. Its arrow-to-edge icon has a selected state and a tooltip showing the current shortcut. The timeline stays still while the playhead crosses the view, then slides left at the right edge so playback continues near the left side. Panning, seeking, zooming and fitting do not deselect Catch up. Middle-drag suspends following during the gesture and resumes it on release. Turn Catch up off with its button or shortcut when you want a manual view. Choosing Lock selects that separate follow mode instead.
+Catch up is enabled by default. Its arrow-to-edge icon has a selected state and a tooltip showing the current shortcut. The timeline stays still while the playhead crosses the view, then slides left at the right edge so playback continues near the left side. Panning, seeking, zooming and fitting do not deselect Catch up. While paused, middle-drag or Ctrl-scroll to explore anywhere. Press Play to bring an off-screen playhead back into view. During playback, following resumes when you release the middle button. Turn Catch up off with its button or shortcut when you want a manual view. Choosing Lock selects that separate follow mode instead.
 
 Lock keeps the playhead at a fixed horizontal position. While locked, middle-drag pans freely without disabling Lock; release anchors the then-current playhead position on screen. A click without movement preserves the prior anchor, cancellation restores it, and explicit follow-mode or Center commands take precedence. Center moves the view to the playhead once. Settings has an optional Unlock playhead when zooming preference; it is off by default. Meters changes the placement of the speaker estimates. Panning and follow controls do not seek or edit labels, selection, gain or the saved project.
 
@@ -106,7 +108,7 @@ Final rendering applies the accepted effective envelopes at each source's native
 
 ## Keyboard shortcuts
 
-Open Menu → Settings to change command bindings. Select Change, press the key or chord, review it, then confirm with Enter or Apply. Escape cancels capture. You can unbind an action, restore one default or restore all defaults. Settings saves locally, independently of the project. Same-context conflicts and reserved keys are rejected. The shortcut reference and command hints show the effective bindings.
+Click the keyboard icon or press **Ctrl+/** to search by command, shortcut or gesture. Clear the search to see all commands, including unbound ones. Open Menu → Settings to change command bindings. Select Change, press the key or chord, review it, then confirm with Enter or Apply. Escape cancels capture. You can unbind an action, restore one default or restore all defaults. Settings saves locally, independently of the project. Same-context conflicts and reserved keys are rejected. The shortcut reference and command hints show the effective bindings.
 
 Meters is available in the command list without a default shortcut; assign one if you use it often. Registered timeline actions use the same availability and activation for buttons and shortcuts. Some older dialog and editing buttons remain explicit exceptions and are not individually remappable.
 
@@ -136,13 +138,13 @@ The menu groups configuration, help/project links and application information in
 
 ## Export settings
 
-Open Export after checking the current result. The dialog lists track/channel order and original sample rates and offers payload-size estimates. Choose a writable parent location; CleanSlate creates a new export folder inside it without replacing existing files.
+Open Export after checking the current result. The dialog lists track/channel order and original sample rates and shows the estimated audio size for the selected format. Choose a writable parent location; CleanSlate creates a new export folder inside it without replacing existing files.
 
 | Setting | Behavior |
 | --- | --- |
-| Separate mono WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. |
-| One WAV with separate channels | One processed multichannel file in the displayed track order. It keeps channels separate rather than summing them. |
-| Preserve source encoding | The default encoding. Supported WAV encodings are retained; non-WAV and float64 sources use float32. |
+| Separate WAV files | One processed file per track, keeping each native sample rate and timing. This is the default layout. |
+| One multichannel WAV | One processed multichannel file in the displayed track order. It keeps channels separate rather than summing them. |
+| Source | The default encoding. Supported WAV encodings are retained; non-WAV and float64 sources use float32. |
 | 24-bit PCM | A common integer encoding for delivery. |
 | 32-bit float | Floating-point delivery without integer quantization. |
 

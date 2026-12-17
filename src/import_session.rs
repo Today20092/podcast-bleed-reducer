@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_TRACKS: usize = 8;
+pub(crate) const MAX_TRACKS: usize = 8;
 
 /// Replaces the whole session from disk. New recordings go through `reserve`.
 pub(crate) enum SourceRequest {
@@ -222,17 +222,22 @@ impl ImportSession {
         true
     }
 
+    pub(crate) fn selected_channels<'a>(
+        &'a self,
+        project: Option<&'a Project>,
+    ) -> impl Iterator<Item = &'a AudioSource> {
+        self.choices
+            .iter()
+            .filter(move |c| c.selected && !contains_channel(project, &c.source))
+            .map(|c| &c.source)
+    }
+
     /// Reserve the selected channels, or say what is wrong with the selection.
     pub(crate) fn confirm_channels(
         &mut self,
         project: Option<&Project>,
     ) -> Result<Vec<ImportUpdate>, String> {
-        let additions: Vec<_> = self
-            .choices
-            .iter()
-            .filter(|c| c.selected && !contains_channel(project, &c.source))
-            .map(|c| c.source.clone())
-            .collect();
+        let additions: Vec<_> = self.selected_channels(project).cloned().collect();
         if additions.is_empty() || self.reserved_track_count(project) + additions.len() > MAX_TRACKS
         {
             return Err(
@@ -473,16 +478,16 @@ impl ImportSession {
                 Ok(Event::Preview(waveforms)) => {
                     updates.push(ImportUpdate::Redraw);
                     job.waveforms = waveforms;
+                    job.stage_percent = None;
                     job.status = "Coarse preview · not yet validated".into();
                 }
                 Ok(Event::Progress(stage, done, total)) => {
-                    job.status = if total == 0 {
-                        stage.into()
-                    } else {
-                        format!("{stage} · {:.0}%", 100.0 * done as f64 / total as f64)
-                    };
+                    job.status = stage.into();
+                    job.stage_percent = (total > 0)
+                        .then(|| (100.0 * done.min(total) as f64 / total as f64).round() as u8);
                 }
                 Ok(Event::Ready(identities, waveforms)) => {
+                    job.stage_percent = None;
                     updates.push(ImportUpdate::Redraw);
                     let path = project
                         .as_ref()
