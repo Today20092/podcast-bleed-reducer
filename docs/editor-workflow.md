@@ -66,7 +66,7 @@ The Waveform group at the right of the Timeline toolbar has three icon buttons. 
 
 Processed drawing uses conservative bounds. In the compact overview, blue marks human references, gray marks automatic gain and teal marks effective gain. Overview pixels summarize their entire time interval, so a brief owned or uncertain region remains visible. Gain drawing includes per-pixel extrema, including excursions shorter than one pixel.
 
-The main waveform uses a purple gain curve and muted red backgrounds wherever applied gain is below full volume. A shaded span means reduced volume, not proof that nobody is speaking. Gain curves, shading and speaker examples remain visible in all three waveform views.
+Each numbered speaker badge matches its waveform color. The main waveform uses a gold gain curve and muted red backgrounds wherever applied gain is below full volume. A shaded span means reduced volume, not proof that nobody is speaking. Gain curves, shading and speaker examples remain visible in all three waveform views.
 
 ![Three microphone lanes with gain transitions, reduced-volume shading and speaker activity estimates at the playhead.](images/alpha7-editor-overview.png)
 
