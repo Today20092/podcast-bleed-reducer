@@ -17,393 +17,6 @@ use std::{
     },
 };
 
-#[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    #[test]
-    fn range_protection_forces_exact_unity_during_attenuation_and_recovery() {
-        let regions = vec![
-            Region {
-                start: crate::timebase::detector_time(0),
-                end: crate::timebase::detector_time(100),
-                decision: Decision::Owned(vec![0]),
-            },
-            Region {
-                start: crate::timebase::detector_time(100),
-                end: crate::timebase::detector_time(200),
-                decision: Decision::Owned(vec![0, 1]),
-            },
-            Region {
-                start: crate::timebase::detector_time(200),
-                end: crate::timebase::detector_time(300),
-                decision: Decision::Owned(vec![0]),
-            },
-        ];
-        let protections = vec![
-            Protection {
-                track: Some(1),
-                start: crate::timebase::detector_time(20),
-                end: crate::timebase::detector_time(40),
-            },
-            Protection {
-                track: None,
-                start: crate::timebase::detector_time(30),
-                end: crate::timebase::detector_time(60),
-            },
-            Protection {
-                track: Some(1),
-                start: crate::timebase::detector_time(150),
-                end: crate::timebase::detector_time(180),
-            },
-        ];
-        let envelope = gain_envelope(1, 300, &regions, &protections, 0.125, 10.0, 20.0);
-        assert!(envelope.gain_at(19) < 1.0);
-        for sample in (20..60).chain(150..180) {
-            assert_eq!(envelope.gain_at(sample), 1.0, "protected sample {sample}");
-        }
-        assert!(envelope.gain_at(60) < 1.0, "protection end is exclusive");
-        assert!(
-            envelope.gain_at(149) < 1.0,
-            "second range starts during recovery"
-        );
-        assert_eq!(envelope.gain_bounds(20, 60), Some((1.0, 1.0)));
-        let other = gain_envelope(2, 300, &regions, &protections, 0.125, 10.0, 20.0);
-        assert!(other.gain_at(20) < 1.0, "track-specific protection leaked");
-        assert_eq!(
-            other.gain_at(30),
-            1.0,
-            "session protection omitted another track"
-        );
-        let mut cursor = crate::GainCursor::default();
-        for sample in 0..300 {
-            assert_eq!(
-                envelope.gain_at_sequential(sample, &mut cursor),
-                envelope.gain_at(sample)
-            );
-        }
-    }
-
-    // Independent sample-scanning oracle, including the explicit unity override.
-    fn scanned_envelope(
-        track: usize,
-        sample_count: usize,
-        regions: &[Region],
-        protections: &[Protection],
-        attenuation: f32,
-        open_samples: f32,
-        close_samples: f32,
-    ) -> GainEnvelope {
-        let mut envelope = GainEnvelope {
-            effective: None,
-            sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
-            sample_count,
-            points: vec![],
-        };
-        if sample_count == 0 {
-            return envelope;
-        }
-        let mut target = target_gain_with_attenuation(track, 0, regions, protections, attenuation);
-        envelope.points.push(GainPoint {
-            sample: 0,
-            gain: target,
-            alpha: 0.0,
-            target,
-        });
-        for sample in 1..sample_count {
-            if protections.iter().any(|p| {
-                p.start <= crate::timebase::detector_time(sample)
-                    && crate::timebase::detector_time(sample) < p.end
-                    && p.track.is_none_or(|owner| owner == track)
-            }) {
-                if envelope.points.last().unwrap().gain != 1.0 || target != 1.0 {
-                    envelope.points.push(GainPoint {
-                        sample,
-                        gain: 1.0,
-                        alpha: 0.0,
-                        target: 1.0,
-                    });
-                }
-                target = 1.0;
-                continue;
-            }
-            let next =
-                target_gain_with_attenuation(track, sample, regions, protections, attenuation);
-            if next == target {
-                continue;
-            }
-            let gain = envelope.gain_at(sample - 1);
-            target = next;
-            let alpha = 1.0
-                - (-1.0
-                    / if target > gain {
-                        open_samples
-                    } else {
-                        close_samples
-                    })
-                .exp();
-            envelope.points.push(GainPoint {
-                sample,
-                gain: gain + alpha * (target - gain),
-                alpha,
-                target,
-            });
-        }
-        envelope
-    }
-
-    #[test]
-    fn envelope_matches_sample_scan_at_region_and_protection_edges() {
-        // Sorted starts, including ties, overlaps, gaps and empty intervals.
-        let regions = vec![
-            Region {
-                start: crate::timebase::detector_time(3),
-                end: crate::timebase::detector_time(18),
-                decision: Decision::NoSpeech,
-            },
-            Region {
-                start: crate::timebase::detector_time(8),
-                end: crate::timebase::detector_time(12),
-                decision: Decision::Owned(vec![0, 1]),
-            },
-            Region {
-                start: crate::timebase::detector_time(8),
-                end: crate::timebase::detector_time(10),
-                decision: Decision::Owned(vec![1]),
-            },
-            Region {
-                start: crate::timebase::detector_time(15),
-                end: crate::timebase::detector_time(15),
-                decision: Decision::NoSpeech,
-            },
-            Region {
-                start: crate::timebase::detector_time(20),
-                end: crate::timebase::detector_time(28),
-                decision: Decision::Uncertain,
-            },
-            Region {
-                start: crate::timebase::detector_time(28),
-                end: crate::timebase::detector_time(64),
-                decision: Decision::NoSpeech,
-            },
-        ];
-        let protections = vec![
-            Protection {
-                track: Some(0),
-                start: crate::timebase::detector_time(35),
-                end: u64::MAX,
-            },
-            Protection {
-                track: None,
-                start: crate::timebase::detector_time(5),
-                end: crate::timebase::detector_time(9),
-            },
-            Protection {
-                track: Some(1),
-                start: crate::timebase::detector_time(8),
-                end: crate::timebase::detector_time(14),
-            },
-            Protection {
-                track: None,
-                start: crate::timebase::detector_time(9),
-                end: crate::timebase::detector_time(11),
-            },
-            Protection {
-                track: None,
-                start: crate::timebase::detector_time(30),
-                end: crate::timebase::detector_time(30),
-            },
-            Protection {
-                track: Some(2),
-                start: crate::timebase::detector_time(0),
-                end: crate::timebase::detector_time(2),
-            },
-        ];
-        for track in 0..3 {
-            for count in [0, 1, 8, 64] {
-                for floor in [0.0, 0.25, 1.0] {
-                    for (open, close) in [(1.0, 1.0), (10.0, 20.0), (2400.0, 24000.0)] {
-                        for (regions, protections) in [
-                            (regions.as_slice(), protections.as_slice()),
-                            (regions.as_slice(), &[][..]),
-                            (&[][..], protections.as_slice()),
-                            (&[][..], &[][..]),
-                        ] {
-                            let actual = gain_envelope(
-                                track,
-                                count,
-                                regions,
-                                protections,
-                                floor,
-                                open,
-                                close,
-                            );
-                            let expected = scanned_envelope(
-                                track,
-                                count,
-                                regions,
-                                protections,
-                                floor,
-                                open,
-                                close,
-                            );
-                            assert_eq!(actual.sample_count(), count);
-                            for sample in 0..count {
-                                assert_eq!(
-                                    actual.gain_at(sample),
-                                    expected.gain_at(sample),
-                                    "track {track}, count {count}, sample {sample}"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "long-session construction benchmark; run with --ignored --nocapture"]
-    fn long_session_gain_construction_benchmark() {
-        use std::{hint::black_box, time::Instant};
-        let count = 239_660_221;
-        let regions: Vec<_> = (0..count)
-            .step_by(48_000)
-            .enumerate()
-            .map(|(index, start)| Region {
-                start: crate::timebase::detector_time(start),
-                end: crate::timebase::detector_time((start + 48_000).min(count)),
-                decision: if index % 2 == 0 {
-                    Decision::NoSpeech
-                } else {
-                    Decision::Owned(vec![index % 3])
-                },
-            })
-            .collect();
-        let start = Instant::now();
-        let expected: Vec<_> = (0..3)
-            .map(|track| scanned_envelope(track, count, &regions, &[], 0.25, 2400.0, 24000.0))
-            .collect();
-        let scanned = start.elapsed();
-        let start = Instant::now();
-        let actual: Vec<_> = (0..3)
-            .map(|track| {
-                black_box(gain_envelope(
-                    track,
-                    count,
-                    &regions,
-                    &[],
-                    0.25,
-                    2400.0,
-                    24000.0,
-                ))
-            })
-            .collect();
-        let swept = start.elapsed();
-        assert_eq!(actual, expected);
-        println!(
-            "samples={count}, tracks=3, regions={}, sample_scan={scanned:?}, edge_sweep={swept:?}, speedup={:.1}x",
-            regions.len(),
-            scanned.as_secs_f64() / swept.as_secs_f64()
-        );
-        assert!(
-            swept < scanned,
-            "edge construction must beat the sample scan"
-        );
-    }
-
-    #[test]
-    fn gain_bounds_include_internal_open_close_and_protection_edges() {
-        let regions = vec![
-            Region {
-                start: crate::timebase::detector_time(0),
-                end: crate::timebase::detector_time(20),
-                decision: Decision::NoSpeech,
-            },
-            Region {
-                start: crate::timebase::detector_time(20),
-                end: crate::timebase::detector_time(40),
-                decision: Decision::Owned(vec![0]),
-            },
-            Region {
-                start: crate::timebase::detector_time(40),
-                end: crate::timebase::detector_time(80),
-                decision: Decision::NoSpeech,
-            },
-        ];
-        let protections = [Protection {
-            track: Some(0),
-            start: crate::timebase::detector_time(55),
-            end: crate::timebase::detector_time(65),
-        }];
-        let envelope = gain_envelope(0, 80, &regions, &protections, 0.25, 4.0, 6.0);
-        for (start, end) in [
-            (0, 80),
-            (20, 40),
-            (40, 55),
-            (55, 65),
-            (65, 80),
-            (38, 70),
-            (79, 99),
-        ] {
-            let actual: Vec<_> = (start..end.min(80))
-                .map(|sample| envelope.gain_at(sample))
-                .collect();
-            let expected = actual
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &gain| {
-                    (low.min(gain), high.max(gain))
-                });
-            assert_eq!(envelope.gain_bounds(start, end), Some(expected));
-        }
-        assert_eq!(envelope.gain_bounds(80, 90), None);
-        assert_eq!(envelope.gain_bounds(20, 20), None);
-        assert_eq!(GainEnvelope::constant(0, 1.0).gain_bounds(0, 10), None);
-        assert!(envelope.gain_bounds(0, 80).unwrap().1 > envelope.gain_at(0));
-    }
-
-    #[test]
-    fn one_pole_matches_closed_form_and_retargets_from_current_gain() {
-        let floor = 0.25;
-        let regions = vec![
-            Region {
-                start: crate::timebase::detector_time(0),
-                end: crate::timebase::detector_time(10),
-                decision: Decision::NoSpeech,
-            },
-            Region {
-                start: crate::timebase::detector_time(10),
-                end: crate::timebase::detector_time(30),
-                decision: Decision::Owned(vec![0]),
-            },
-            Region {
-                start: crate::timebase::detector_time(30),
-                end: crate::timebase::detector_time(40),
-                decision: Decision::NoSpeech,
-            },
-            Region {
-                start: crate::timebase::detector_time(40),
-                end: crate::timebase::detector_time(60),
-                decision: Decision::Owned(vec![0]),
-            },
-        ];
-        let envelope = gain_envelope(0, 60, &regions, &[], floor, 10.0, 20.0);
-
-        assert_eq!(envelope.gain_at(0), floor);
-        for elapsed in [1, 5, 10] {
-            let expected = 1.0 - (1.0 - floor) * (-(elapsed as f32) / 10.0).exp();
-            assert!((envelope.gain_at(10 + elapsed - 1) - expected).abs() < 1e-6);
-        }
-        let before_close = envelope.gain_at(29);
-        assert!(envelope.gain_at(30) < before_close);
-        let expected_close = floor + (before_close - floor) * (-10.0_f32 / 20.0).exp();
-        assert!((envelope.gain_at(39) - expected_close).abs() < 1e-6);
-        assert!(envelope.gain_at(40) > envelope.gain_at(39));
-        assert!(envelope.gain_at(40) < 1.0);
-        assert_eq!(envelope.points.len(), 4);
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decision {
     Owned(Vec<usize>),
@@ -966,4 +579,391 @@ fn target_gain_with_attenuation(
         }
     }
     if covered { attenuation } else { 1.0 }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn range_protection_forces_exact_unity_during_attenuation_and_recovery() {
+        let regions = vec![
+            Region {
+                start: crate::timebase::detector_time(0),
+                end: crate::timebase::detector_time(100),
+                decision: Decision::Owned(vec![0]),
+            },
+            Region {
+                start: crate::timebase::detector_time(100),
+                end: crate::timebase::detector_time(200),
+                decision: Decision::Owned(vec![0, 1]),
+            },
+            Region {
+                start: crate::timebase::detector_time(200),
+                end: crate::timebase::detector_time(300),
+                decision: Decision::Owned(vec![0]),
+            },
+        ];
+        let protections = vec![
+            Protection {
+                track: Some(1),
+                start: crate::timebase::detector_time(20),
+                end: crate::timebase::detector_time(40),
+            },
+            Protection {
+                track: None,
+                start: crate::timebase::detector_time(30),
+                end: crate::timebase::detector_time(60),
+            },
+            Protection {
+                track: Some(1),
+                start: crate::timebase::detector_time(150),
+                end: crate::timebase::detector_time(180),
+            },
+        ];
+        let envelope = gain_envelope(1, 300, &regions, &protections, 0.125, 10.0, 20.0);
+        assert!(envelope.gain_at(19) < 1.0);
+        for sample in (20..60).chain(150..180) {
+            assert_eq!(envelope.gain_at(sample), 1.0, "protected sample {sample}");
+        }
+        assert!(envelope.gain_at(60) < 1.0, "protection end is exclusive");
+        assert!(
+            envelope.gain_at(149) < 1.0,
+            "second range starts during recovery"
+        );
+        assert_eq!(envelope.gain_bounds(20, 60), Some((1.0, 1.0)));
+        let other = gain_envelope(2, 300, &regions, &protections, 0.125, 10.0, 20.0);
+        assert!(other.gain_at(20) < 1.0, "track-specific protection leaked");
+        assert_eq!(
+            other.gain_at(30),
+            1.0,
+            "session protection omitted another track"
+        );
+        let mut cursor = crate::GainCursor::default();
+        for sample in 0..300 {
+            assert_eq!(
+                envelope.gain_at_sequential(sample, &mut cursor),
+                envelope.gain_at(sample)
+            );
+        }
+    }
+
+    // Independent sample-scanning oracle, including the explicit unity override.
+    fn scanned_envelope(
+        track: usize,
+        sample_count: usize,
+        regions: &[Region],
+        protections: &[Protection],
+        attenuation: f32,
+        open_samples: f32,
+        close_samples: f32,
+    ) -> GainEnvelope {
+        let mut envelope = GainEnvelope {
+            effective: None,
+            sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
+            sample_count,
+            points: vec![],
+        };
+        if sample_count == 0 {
+            return envelope;
+        }
+        let mut target = target_gain_with_attenuation(track, 0, regions, protections, attenuation);
+        envelope.points.push(GainPoint {
+            sample: 0,
+            gain: target,
+            alpha: 0.0,
+            target,
+        });
+        for sample in 1..sample_count {
+            if protections.iter().any(|p| {
+                p.start <= crate::timebase::detector_time(sample)
+                    && crate::timebase::detector_time(sample) < p.end
+                    && p.track.is_none_or(|owner| owner == track)
+            }) {
+                if envelope.points.last().unwrap().gain != 1.0 || target != 1.0 {
+                    envelope.points.push(GainPoint {
+                        sample,
+                        gain: 1.0,
+                        alpha: 0.0,
+                        target: 1.0,
+                    });
+                }
+                target = 1.0;
+                continue;
+            }
+            let next =
+                target_gain_with_attenuation(track, sample, regions, protections, attenuation);
+            if next == target {
+                continue;
+            }
+            let gain = envelope.gain_at(sample - 1);
+            target = next;
+            let alpha = 1.0
+                - (-1.0
+                    / if target > gain {
+                        open_samples
+                    } else {
+                        close_samples
+                    })
+                .exp();
+            envelope.points.push(GainPoint {
+                sample,
+                gain: gain + alpha * (target - gain),
+                alpha,
+                target,
+            });
+        }
+        envelope
+    }
+
+    #[test]
+    fn envelope_matches_sample_scan_at_region_and_protection_edges() {
+        // Sorted starts, including ties, overlaps, gaps and empty intervals.
+        let regions = vec![
+            Region {
+                start: crate::timebase::detector_time(3),
+                end: crate::timebase::detector_time(18),
+                decision: Decision::NoSpeech,
+            },
+            Region {
+                start: crate::timebase::detector_time(8),
+                end: crate::timebase::detector_time(12),
+                decision: Decision::Owned(vec![0, 1]),
+            },
+            Region {
+                start: crate::timebase::detector_time(8),
+                end: crate::timebase::detector_time(10),
+                decision: Decision::Owned(vec![1]),
+            },
+            Region {
+                start: crate::timebase::detector_time(15),
+                end: crate::timebase::detector_time(15),
+                decision: Decision::NoSpeech,
+            },
+            Region {
+                start: crate::timebase::detector_time(20),
+                end: crate::timebase::detector_time(28),
+                decision: Decision::Uncertain,
+            },
+            Region {
+                start: crate::timebase::detector_time(28),
+                end: crate::timebase::detector_time(64),
+                decision: Decision::NoSpeech,
+            },
+        ];
+        let protections = vec![
+            Protection {
+                track: Some(0),
+                start: crate::timebase::detector_time(35),
+                end: u64::MAX,
+            },
+            Protection {
+                track: None,
+                start: crate::timebase::detector_time(5),
+                end: crate::timebase::detector_time(9),
+            },
+            Protection {
+                track: Some(1),
+                start: crate::timebase::detector_time(8),
+                end: crate::timebase::detector_time(14),
+            },
+            Protection {
+                track: None,
+                start: crate::timebase::detector_time(9),
+                end: crate::timebase::detector_time(11),
+            },
+            Protection {
+                track: None,
+                start: crate::timebase::detector_time(30),
+                end: crate::timebase::detector_time(30),
+            },
+            Protection {
+                track: Some(2),
+                start: crate::timebase::detector_time(0),
+                end: crate::timebase::detector_time(2),
+            },
+        ];
+        for track in 0..3 {
+            for count in [0, 1, 8, 64] {
+                for floor in [0.0, 0.25, 1.0] {
+                    for (open, close) in [(1.0, 1.0), (10.0, 20.0), (2400.0, 24000.0)] {
+                        for (regions, protections) in [
+                            (regions.as_slice(), protections.as_slice()),
+                            (regions.as_slice(), &[][..]),
+                            (&[][..], protections.as_slice()),
+                            (&[][..], &[][..]),
+                        ] {
+                            let actual = gain_envelope(
+                                track,
+                                count,
+                                regions,
+                                protections,
+                                floor,
+                                open,
+                                close,
+                            );
+                            let expected = scanned_envelope(
+                                track,
+                                count,
+                                regions,
+                                protections,
+                                floor,
+                                open,
+                                close,
+                            );
+                            assert_eq!(actual.sample_count(), count);
+                            for sample in 0..count {
+                                assert_eq!(
+                                    actual.gain_at(sample),
+                                    expected.gain_at(sample),
+                                    "track {track}, count {count}, sample {sample}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "long-session construction benchmark; run with --ignored --nocapture"]
+    fn long_session_gain_construction_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let count = 239_660_221;
+        let regions: Vec<_> = (0..count)
+            .step_by(48_000)
+            .enumerate()
+            .map(|(index, start)| Region {
+                start: crate::timebase::detector_time(start),
+                end: crate::timebase::detector_time((start + 48_000).min(count)),
+                decision: if index % 2 == 0 {
+                    Decision::NoSpeech
+                } else {
+                    Decision::Owned(vec![index % 3])
+                },
+            })
+            .collect();
+        let start = Instant::now();
+        let expected: Vec<_> = (0..3)
+            .map(|track| scanned_envelope(track, count, &regions, &[], 0.25, 2400.0, 24000.0))
+            .collect();
+        let scanned = start.elapsed();
+        let start = Instant::now();
+        let actual: Vec<_> = (0..3)
+            .map(|track| {
+                black_box(gain_envelope(
+                    track,
+                    count,
+                    &regions,
+                    &[],
+                    0.25,
+                    2400.0,
+                    24000.0,
+                ))
+            })
+            .collect();
+        let swept = start.elapsed();
+        assert_eq!(actual, expected);
+        println!(
+            "samples={count}, tracks=3, regions={}, sample_scan={scanned:?}, edge_sweep={swept:?}, speedup={:.1}x",
+            regions.len(),
+            scanned.as_secs_f64() / swept.as_secs_f64()
+        );
+        assert!(
+            swept < scanned,
+            "edge construction must beat the sample scan"
+        );
+    }
+
+    #[test]
+    fn gain_bounds_include_internal_open_close_and_protection_edges() {
+        let regions = vec![
+            Region {
+                start: crate::timebase::detector_time(0),
+                end: crate::timebase::detector_time(20),
+                decision: Decision::NoSpeech,
+            },
+            Region {
+                start: crate::timebase::detector_time(20),
+                end: crate::timebase::detector_time(40),
+                decision: Decision::Owned(vec![0]),
+            },
+            Region {
+                start: crate::timebase::detector_time(40),
+                end: crate::timebase::detector_time(80),
+                decision: Decision::NoSpeech,
+            },
+        ];
+        let protections = [Protection {
+            track: Some(0),
+            start: crate::timebase::detector_time(55),
+            end: crate::timebase::detector_time(65),
+        }];
+        let envelope = gain_envelope(0, 80, &regions, &protections, 0.25, 4.0, 6.0);
+        for (start, end) in [
+            (0, 80),
+            (20, 40),
+            (40, 55),
+            (55, 65),
+            (65, 80),
+            (38, 70),
+            (79, 99),
+        ] {
+            let actual: Vec<_> = (start..end.min(80))
+                .map(|sample| envelope.gain_at(sample))
+                .collect();
+            let expected = actual
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &gain| {
+                    (low.min(gain), high.max(gain))
+                });
+            assert_eq!(envelope.gain_bounds(start, end), Some(expected));
+        }
+        assert_eq!(envelope.gain_bounds(80, 90), None);
+        assert_eq!(envelope.gain_bounds(20, 20), None);
+        assert_eq!(GainEnvelope::constant(0, 1.0).gain_bounds(0, 10), None);
+        assert!(envelope.gain_bounds(0, 80).unwrap().1 > envelope.gain_at(0));
+    }
+
+    #[test]
+    fn one_pole_matches_closed_form_and_retargets_from_current_gain() {
+        let floor = 0.25;
+        let regions = vec![
+            Region {
+                start: crate::timebase::detector_time(0),
+                end: crate::timebase::detector_time(10),
+                decision: Decision::NoSpeech,
+            },
+            Region {
+                start: crate::timebase::detector_time(10),
+                end: crate::timebase::detector_time(30),
+                decision: Decision::Owned(vec![0]),
+            },
+            Region {
+                start: crate::timebase::detector_time(30),
+                end: crate::timebase::detector_time(40),
+                decision: Decision::NoSpeech,
+            },
+            Region {
+                start: crate::timebase::detector_time(40),
+                end: crate::timebase::detector_time(60),
+                decision: Decision::Owned(vec![0]),
+            },
+        ];
+        let envelope = gain_envelope(0, 60, &regions, &[], floor, 10.0, 20.0);
+
+        assert_eq!(envelope.gain_at(0), floor);
+        for elapsed in [1, 5, 10] {
+            let expected = 1.0 - (1.0 - floor) * (-(elapsed as f32) / 10.0).exp();
+            assert!((envelope.gain_at(10 + elapsed - 1) - expected).abs() < 1e-6);
+        }
+        let before_close = envelope.gain_at(29);
+        assert!(envelope.gain_at(30) < before_close);
+        let expected_close = floor + (before_close - floor) * (-10.0_f32 / 20.0).exp();
+        assert!((envelope.gain_at(39) - expected_close).abs() < 1e-6);
+        assert!(envelope.gain_at(40) > envelope.gain_at(39));
+        assert!(envelope.gain_at(40) < 1.0);
+        assert_eq!(envelope.points.len(), 4);
+    }
 }
