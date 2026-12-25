@@ -98,7 +98,7 @@ Each original unchecked item and its recorded evidence remain in the linked clos
 Run the same `pwsh -File scripts/package.ps1 -Version VERSION` command natively on
 each target system. On Mac, set `MACOSX_DEPLOYMENT_TARGET=13.0` for all builds/tests.
 On Ubuntu 24.04 install `libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf
-desktop-file-utils libfuse2t64`. Install PowerShell 7 and the pinned Rust 1.99.0 compiler
+desktop-file-utils libfuse2t64`. Install PowerShell 7 and the pinned Rust 1.101.0 compiler
 on every build system. Cross-compiling is not a substitute for the native checks.
 
 The script builds with `scripts/release.toml`. Windows packaging bundles Microsoft's

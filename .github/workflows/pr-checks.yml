@@ -76,9 +76,9 @@ jobs:
           sudo apt-get install -y libasound2-dev libdbus-1-dev libssl-dev pkg-config
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { throw 'Compiler installation failed' }
-          rustup override set 1.99.0
+          rustup override set 1.101.0
           if ($LASTEXITCODE -ne 0) { throw 'Compiler selection failed' }
       - name: Check and test
         run: ./scripts/check.ps1

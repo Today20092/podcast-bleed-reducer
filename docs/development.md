@@ -8,7 +8,7 @@ New contributors should start with [contributing](../CONTRIBUTING.md) for propos
 
 Start work on a scoped branch from current `main`, the only long-lived desktop branch. Read [repository instructions](../AGENTS.md), the [branch and build workflow](branch-workflow.md), and the [active implementation tracker](../.scratch/offline-supervised-migration/implementation.md) before choosing work. `main` can be ahead of the published packages; release tags identify those.
 
-The Rust package uses edition 2024 and pins Rust 1.99.0 in `rust-toolchain.toml`. Install the Windows MSVC build prerequisites. For ordinary local iteration, use `pwsh -NoProfile -File scripts/gui-dev.ps1 -BuildOnly` and `pwsh -NoProfile -File scripts/check.ps1 -Local`; these share one application-data build cache and profile across worktrees. For an intentional release-profile source build, run:
+The Rust package uses edition 2024 and pins Rust 1.101.0 in `rust-toolchain.toml`. Install the Windows MSVC build prerequisites. For ordinary local iteration, use `pwsh -NoProfile -File scripts/gui-dev.ps1 -BuildOnly` and `pwsh -NoProfile -File scripts/check.ps1 -Local`; these share one application-data build cache and profile across worktrees. For an intentional release-profile source build, run:
 
 ```powershell
 cargo build --release --locked

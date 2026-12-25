@@ -57,9 +57,9 @@ jobs:
           sudo apt-get install -y libasound2-dev libdbus-1-dev libssl-dev pkg-config patchelf desktop-file-utils libfuse2t64
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { throw 'Compiler installation failed' }
-          rustup override set 1.99.0
+          rustup override set 1.101.0
           if ($LASTEXITCODE -ne 0) { throw 'Compiler selection failed' }
       - uses: actions/cache/restore@v6
         id: rust-cache
@@ -71,8 +71,8 @@ jobs:
             ~/.cache/ort.pyke.io
             ~/Library/Caches/ort.pyke.io
             target
-          key: ${{ matrix.runner }}-${{ matrix.platform }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: ${{ matrix.runner }}-${{ matrix.platform }}-rust-1.99.0-${{ hashFiles('Cargo.lock') }}-
+          key: ${{ matrix.runner }}-${{ matrix.platform }}-rust-1.101.0-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: ${{ matrix.runner }}-${{ matrix.platform }}-rust-1.101.0-${{ hashFiles('Cargo.lock') }}-
       - name: Restore native build inputs
         if: steps.rust-cache.outputs.cache-matched-key != ''
         run: |
