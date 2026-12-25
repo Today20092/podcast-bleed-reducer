@@ -51,6 +51,8 @@ path = ".scratch/offline-supervised-editor/pan-drawing-probe.rs"
 [profile.release]
 debug = false
 strip = "symbols"
+# Keeps the build machine's folders, such as the user name, out of the shipped file.
+trim-paths = "object"
 # Decoding, resampling and matrix code is spread over many small crates.
 lto = "thin"
 codegen-units = 1
