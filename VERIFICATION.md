@@ -8,7 +8,7 @@ Pick checks by what the change can break. Run every row that matches, plus the t
 | --- | --- | --- |
 | Docs | Check every changed link and anchor. Check changed commands as described in [Commands in docs](#commands-in-docs). | `git diff --check`. CI skips the platform matrix when nothing else changed. |
 | Desktop Rust | Focused tests below | `pwsh -NoProfile -File scripts/check.ps1 -Local` |
-| Desktop GUI | Focused tests and the affected [hands-on](#hands-on-checks) rows | The same, plus what you saw in the window |
+| Desktop GUI | Focused tests and the affected [hands-on](#hands-on-checks) rows | The same, plus what you saw in the window. CI uploads [screenshots](docs/gui-development.md#screenshots-from-ci) of the main screens. |
 | Detector, gain, playback or export | Focused tests | The same, plus a [listening check](#listening-check) |
 | `scripts/` or workflows | The matching `scripts/test-*.ps1` | `scripts/check.ps1 -Local` |
 

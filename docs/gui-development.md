@@ -6,6 +6,10 @@ Ticket 118: the result of a WAV export stays beside the export controls. A green
 
 New user commands must follow the [action and shortcut contract](agents/actions-and-shortcuts.md). Declare the command once, handle it through shared dispatch and use `action_control` for its button: Settings, reference entries and effective-binding hints then share its identity. Defaults are optional; an Unbound action remains customizable. Existing editing/dialog/legacy exceptions are individually inventoried rather than automatically inherited by new controls.
 
+## Screenshots from CI
+
+The test `main_screens_render_to_png` in `src/app/tests.rs` draws the start screen, a session with examples marked, the analyzed editor, the export dialog and the shortcuts dialog offscreen at 1400×900 (the PNG files are twice that size). The Linux job of the PR checks sets `CLEANSLATE_SCREENSHOTS` and uploads the files as the `screenshots` artifact on every run: download them with `gh run download <run-id> -n screenshots`. They show synthetic fixture audio, are drawn by the software renderer with Fira Sans, and are not compared with earlier images. To write them locally, set `CLEANSLATE_SCREENSHOTS` to a folder and `ICED_TEST_BACKEND` to `tiny-skia`, then run `scripts/check.ps1 -Local -Test main_screens_render_to_png`.
+
 ## Transport and waveform display
 Ticket 73 adds registered Menu → Check for updates and dialog actions using shared
 dispatch, availability and shortcut hints. Updates are manual; no network task runs

@@ -9,7 +9,7 @@ foreach ($workflow in @($pr, $release)) {
 $prMatrix = [regex]::Matches($pr, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
 $releaseMatrix = [regex]::Matches($release, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
 if ($prMatrix.Count -ne 3 -or (Compare-Object $prMatrix $releaseMatrix)) { throw 'PR checks must cover all native release runners' }
-if ($pr -notmatch '(?m)^  pull_request:$' -or $pr -match 'pull_request_target|contents: write|secrets\.|actions/cache(?:/save)?@|upload-artifact|package.ps1|gh release' -or $pr -notmatch 'persist-credentials: false') { throw 'PR workflow must remain read-only and check-only' }
+if ($pr -notmatch '(?m)^  pull_request:$' -or $pr -match 'pull_request_target|contents: write|secrets\.|actions/cache(?:/save)?@|package.ps1|gh release' -or $pr -notmatch 'persist-credentials: false') { throw 'PR workflow must remain read-only and check-only' }
 $check = Get-Content -LiteralPath "$PSScriptRoot/check.ps1" -Raw
 foreach ($command in @("Invoke-CheckCargo (@('fmt', '--all', '--', '--check'))", "Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + `$cargoArguments + @('--', '-D', 'warnings'))", "Invoke-CheckCargo (@('test', '--all-targets') + `$cargoArguments + @('--', '--nocapture'))", "Invoke-CheckCargo (@('test', '-p', 'cleanslate-ownership-model') + `$cargoArguments)")) {
     if (-not $check.Contains($command)) { throw "Missing required check: $command" }
