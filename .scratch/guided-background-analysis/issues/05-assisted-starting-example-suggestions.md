@@ -6,7 +6,8 @@
 
 **Blocked by:** 01: Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD; 02: Per-speaker calibration checklist and instant per-label quality feedback
 
-**Status:** ready-for-agent
+Status: claimed
+Assignee: t3/9546b080
 
 ## UX & Behavioral Contract
 

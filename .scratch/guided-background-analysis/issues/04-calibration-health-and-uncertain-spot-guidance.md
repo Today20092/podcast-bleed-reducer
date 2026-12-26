@@ -6,7 +6,8 @@
 
 **Blocked by:** 03: Automatic debounced background analysis on label changes (ADR-0006 amendment)
 
-**Status:** ready-for-agent
+Status: claimed
+Assignee: t3/9546b080
 
 ## UX & Behavioral Contract
 
