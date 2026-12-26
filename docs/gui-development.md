@@ -143,6 +143,8 @@ Analysis audio, acoustic facts and speech detection need no examples, so they st
 
 Each track header shows its speaker's example status, and a room-tone chip sits above the tracks. Examples are checked against the prepared audio as they change. Analysis then runs by itself; progress is the line above the tracks, and Auto-update in the inspector pauses it.
 
+A current analysis adds one calibration-health line under Auto-update: a reassurance, or which bleed pair or how many borderline spots would gain from another example. The registered **Next uncertain spot** action (no default binding) appears with it when spots exist and shows them in rank order. It changes the view only, and seeks when nothing is playing. The line and button hide while the analysis is stale.
+
 After successful result installation, the message area reports total elapsed time and measured source-check, audio-preparation, example-check, speaker-analysis and timeline times. Recording position describes audio already processed, not estimated time remaining. This feedback does not establish a processing speedup or long-session qualification.
 
 ## Hot reload assessment

@@ -1,8 +1,8 @@
 //! Trusted-reference ownership models, separate from fixed extractors and gain edits.
 use crate::{
-    AcousticEvidenceCache, AnalysisAudioIdentity, OwnershipModel, OwnershipTrainingExample,
-    OwnershipTrainingSettings, PreparedAnalysisAudio, Project, RenderBlocker, SpeakerId,
-    SpeakerMapping, TICKS_PER_SECOND, TrackId,
+    AcousticEvidenceCache, AnalysisAudioIdentity, CalibrationHealth, OwnershipModel,
+    OwnershipTrainingExample, OwnershipTrainingSettings, PreparedAnalysisAudio, Project,
+    RenderBlocker, SpeakerId, SpeakerMapping, TICKS_PER_SECOND, TrackId, TransferStatus,
     acoustics::{SessionAcoustics, verify_payloads},
     parallel::try_map,
 };
@@ -110,6 +110,8 @@ pub struct SessionOwnership {
     pub cache_key: String,
     pub duration: u64,
     pub models: Option<SessionOwnershipModels>,
+    /// Where another example would help; guidance only.
+    pub health: CalibrationHealth,
     tracks: Vec<TrackId>,
     probabilities: Vec<Vec<f32>>,
     warnings: Vec<Vec<u8>>,
@@ -494,6 +496,7 @@ impl SessionOwnershipCache {
             cache_key: key,
             duration,
             models: Some(model_set),
+            health: CalibrationHealth::default(),
             tracks: project.sources.iter().map(|s| s.track_id).collect(),
             probabilities: vec![],
             warnings: vec![],
@@ -548,6 +551,34 @@ impl SessionOwnershipCache {
             })?
             .into_iter()
             .unzip();
+        let unreliable_bleed = project
+            .sources
+            .iter()
+            .flat_map(|talker| {
+                project
+                    .sources
+                    .iter()
+                    .map(move |microphone| (talker, microphone))
+            })
+            .filter(|(talker, microphone)| {
+                talker.track_id != microphone.track_id
+                    && acoustics
+                        .transfer(talker.track_id, microphone.track_id)
+                        .is_none_or(|fit| matches!(fit.status, TransferStatus::Unreliable))
+            })
+            .map(|(talker, microphone)| (talker.speaker_id, microphone.speaker_id))
+            .collect();
+        let labeled: Vec<_> = project
+            .reference_labels()
+            .iter()
+            .map(|label| label.range)
+            .collect();
+        result.health = CalibrationHealth::new(
+            unreliable_bleed,
+            &result.probabilities,
+            &result.raw_speech,
+            &labeled,
+        );
         // Every read is complete, so one check proves all evidence came from verified audio.
         feedback("Verifying analysis audio before accepting speaker activity");
         if let Err(error) = verify_payloads(audio, cancelled) {

@@ -5323,6 +5323,8 @@ pub struct CleanSlateApp {
     selection_track: Option<usize>,
     reference_menu: Option<(usize, iced::Point)>,
     selected_example: Option<u64>,
+    /// Which uncertain spot the next press of Next uncertain spot shows.
+    uncertain_spot: usize,
     example_draft: Option<TimeRange>,
     setup_details: bool,
     analysis_details_open: bool,
@@ -5446,6 +5448,7 @@ impl Default for CleanSlateApp {
             selection_track: None,
             reference_menu: None,
             selected_example: None,
+            uncertain_spot: 0,
             example_draft: None,
             setup_details: false,
             analysis_details_open: false,
@@ -6607,8 +6610,18 @@ impl CleanSlateApp {
         self.readiness_due = true;
         if update == AnalysisUpdate::Installed {
             self.messages.clear();
+            self.uncertain_spot = 0;
         }
         self.envelopes_changed();
+    }
+
+    /// Guidance from the installed analysis; hidden once the examples or sources change.
+    fn calibration_health(&self) -> Option<&crate::CalibrationHealth> {
+        self.analysis
+            .result
+            .as_ref()
+            .filter(|_| !self.analysis.stale)
+            .map(|result| &result.ownership.health)
     }
 
     fn envelopes_changed(&mut self) {
@@ -6799,6 +6812,25 @@ impl CleanSlateApp {
                     {
                         self.timeline.fit_range(start, end);
                         self.user_zoomed();
+                    }
+                }
+                None
+            }
+            UncertainSpot => {
+                let spot = self.calibration_health().and_then(|health| {
+                    let spots = &health.uncertain_spots;
+                    spots.get(self.uncertain_spot % spots.len().max(1)).copied()
+                });
+                if let Some(spot) = spot {
+                    self.uncertain_spot = self.uncertain_spot.wrapping_add(1);
+                    self.timeline.show_range(spot.start, spot.end);
+                    // Following the playhead would scroll straight back; audition keeps playing.
+                    let playing = self.audition.is_playing() || self.audition.is_waiting();
+                    if playing || self.playback_scroll == PlaybackScroll::Locked {
+                        self.playback_scroll = PlaybackScroll::Off;
+                    }
+                    if !playing {
+                        self.timeline.seek(spot.start);
                     }
                 }
                 None
@@ -7154,11 +7186,23 @@ impl CleanSlateApp {
             }
             CancelUpdate => return self.update_dialog.as_ref().is_some_and(|d| d.busy),
             CloseUpdate => return self.update_dialog.as_ref().is_some_and(|d| !d.busy),
+            UncertainSpot => {
+                if self
+                    .calibration_health()
+                    .is_none_or(|health| health.uncertain_spots.is_empty())
+                {
+                    return false;
+                }
+            }
             _ => {}
         }
         if matches!(
             command,
-            Command::Center | Command::Lock | Command::CatchUp | Command::Meters
+            Command::Center
+                | Command::Lock
+                | Command::CatchUp
+                | Command::Meters
+                | Command::UncertainSpot
         ) {
             self.workspace_input_active()
                 && self.sound_draft.is_none()
@@ -9997,6 +10041,23 @@ impl CleanSlateApp {
             .align_y(iced::Center),
         ]
         .spacing(6);
+        if let Some(health) = self.calibration_health() {
+            controls = controls.push(
+                text(health.summary())
+                    .size(13)
+                    .color(self.appearance.colors().muted),
+            );
+            if !health.uncertain_spots.is_empty() {
+                controls = controls.push(
+                    self.action_control(
+                        Command::UncertainSpot,
+                        button(text("Next uncertain spot").size(13))
+                            .padding([3, 10])
+                            .style(secondary_button),
+                    ),
+                );
+            }
+        }
         if let Some(notice) = project.calibration_notice()
             && (!project.pending_source_reviews().is_empty() || !self.readiness.analysis_matches)
         {

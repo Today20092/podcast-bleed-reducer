@@ -40,6 +40,8 @@ Import synchronized mono tracks, declare supplied synchronization when appropria
 
 Open **Examples** to see each clip’s speaker, start time and duration. The triangle plays the clip, the crosshair zooms to it and the trash can deletes it. Hover for action names and the full time range. Click a clip's strip on the waveform and drag its left or right handle to adjust the boundaries. Release saves one undoable change; Escape cancels the drag. Right-click the clip to change its speakers or delete it. Edits preserve exact internal timing, and conflicting labels require explicit replacement. With Auto-update on, changing examples starts a new analysis automatically. With Auto-update off, use **Analyze** for the first pass and **Re-analyze** when edits need processing. The circular arrow reruns an up-to-date analysis.
 
+After analysis, a line under Auto-update says whether the examples are enough. "Calibration looks solid" means you can audition and add examples only where you hear a mistake. Otherwise it names a speaker whose bleed needs a clearer solo example, or counts the borderline spots: unlabeled speech the analysis could not assign to a track. **Next uncertain spot** shows the next of up to five such spots on the timeline, the most doubtful first. It only moves the view (and the playhead when nothing is playing); it adds no example and never blocks export. Mark who is talking there and the next analysis drops the spot. The action has no default shortcut; assign one in Settings.
+
 During import, the bar shows progress for the current stage of the active recording. Hover over its label for queue details. Pending tracks stay out of Save, Analyze and Export. You can cancel one recording or all pending imports.
 
 ## Multichannel WAV import

@@ -110,6 +110,7 @@ commands! {
     Speaker6 => ("Toggle speaker 6", Popup, ["6"]),
     Speaker7 => ("Toggle speaker 7", Popup, ["7"]),
     Speaker8 => ("Toggle speaker 8", Popup, ["8"]),
+    UncertainSpot => ("Next uncertain spot", Workspace, []),
 }
 use Command::*;
 impl Command {
