@@ -10,7 +10,7 @@
 2. Add an eligible field to `SoundSettings` and extend `From<AutomixParameters>`, `validate`, `apply_to` and the factory definitions together. Domain validation also serves `prepared_analysis::validate_parameters` and typed UI sound entry. Add the control's existing UI metadata and rendering separately; preset CRUD, selection and file orchestration need no field-specific branch.
 3. Introduce a new stored version when extending the preset schema. Decode the previous version at `Presets::load`, then normalize its available values against current project sound at application. Older presets leave controls absent from their version unchanged. Keep historical decoding out of GUI callers, reject newer unsupported versions, and retain a previous-version fixture. Version 1 currently has exactly four required fields; do not add a fake future field or migration until the schema changes.
 4. Define project-load compatibility independently. Projects store applied values, not references to preset definitions, so changing factory values or deleting presets must not change saved sound.
-5. Extend interface-level tests in `src/sound.rs`, `tests/project.rs` and the focused preset action test in `src/app.rs`. Cover invalid input without partial mutation, undo, preserved mute, saved project values and the real older-version fixture when introduced.
+5. Extend interface-level tests in `src/sound.rs`, `tests/project.rs` and the focused preset action test in `src/app/tests.rs`. Cover invalid input without partial mutation, undo, preserved mute, saved project values and the real older-version fixture when introduced.
 
 ## Save and recovery ownership
 
