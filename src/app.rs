@@ -1960,6 +1960,42 @@ mod tests {
     }
 
     #[test]
+    fn deleting_the_last_example_blocks_export_and_names_it_until_undo() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        let project = app.project.as_ref().unwrap();
+        let speaker = project.sources[1].speaker_id;
+        let solo = project
+            .reference_labels()
+            .iter()
+            .find(|label| label.active_speakers == [speaker])
+            .unwrap()
+            .id;
+        assert!(app.export_available());
+
+        let _ = app.update(Message::RemoveReference(solo));
+        assert!(app.analysis.stale && app.analysis.preview.is_some());
+        assert!(!app.export_available() && !app.can_prepare_export());
+        assert_eq!(
+            app.next_action(),
+            format!(
+                "1 of 2 speakers + room tone marked — analysis will start automatically once Speaker {} has 1 example",
+                speaker.0
+            )
+        );
+
+        let _ = app.update(Message::UndoReferences);
+        assert!(
+            app.analysis.awaits_auto(),
+            "the restored example is analyzed"
+        );
+        assert_eq!(app.next_action(), "Analysis runs automatically.");
+        assert!(!app.export_available(), "until that analysis installs");
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn idle_work_and_paused_examples_do_not_spin_the_window() {
         use super::Message;
         assert!(super::draws_playback(true, false, None));
@@ -3438,6 +3474,74 @@ mod tests {
         drain(&mut app);
         assert!(!app.messages.is_empty());
         assert!(app.audition.waiting().is_none());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn suggestions_stay_out_of_the_project_until_accepted() {
+        use super::{Message, SuggestionAction};
+        let directory =
+            std::env::temp_dir().join(format!("cleanslate-suggestions-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("voice.wav");
+        write_wav(&source, &vec![0.0; 48_000]);
+        let path = directory.join("episode.cleanslate");
+        let mut app = super::CleanSlateApp {
+            project: Some(synchronized_project(&path, vec![source]).unwrap()),
+            ..Default::default()
+        };
+        app.timeline
+            .set_total_samples(crate::timebase::detector_time(48_000));
+        let saved = std::fs::read(&path).unwrap();
+        let speaker = app.project.as_ref().unwrap().sources[0].speaker_id;
+        let room = crate::TimeRange {
+            start: crate::timebase::detector_time(1),
+            end: crate::timebase::detector_time(24_001),
+        };
+        let solo = crate::TimeRange {
+            start: crate::timebase::detector_time(24_001),
+            end: crate::timebase::detector_time(40_001),
+        };
+        app.analysis.suggestions = crate::example_suggestions::ExampleSuggestions {
+            room_tone: Some(room),
+            solos: vec![Some(solo)],
+        };
+        assert_eq!(app.suggestion(None), Some(room));
+        assert_eq!(app.suggestion(Some(speaker)), Some(solo));
+
+        // Offered and dismissed suggestions change neither the project nor its file.
+        let _ = app.update(Message::Suggestion(
+            Some(speaker),
+            SuggestionAction::Dismiss,
+        ));
+        assert_eq!(app.suggestion(Some(speaker)), None);
+        assert_eq!(app.suggestion(None), Some(room));
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        assert!(!app.analysis.stale);
+
+        // Accept saves an ordinary example and leaves the owner's selection alone.
+        app.timeline.set_selection(Some((1, 2)));
+        let selection = app.timeline.selection();
+        let _ = app.update(Message::Suggestion(None, SuggestionAction::Accept));
+        assert!(
+            app.calibration_error.is_none(),
+            "{:?}",
+            app.calibration_error
+        );
+        let labels = app.project.as_ref().unwrap().reference_labels();
+        assert_eq!(labels.len(), 1);
+        assert!(labels[0].active_speakers.is_empty());
+        assert_eq!(labels[0].range, room);
+        assert!(app.analysis.stale, "the edit schedules automatic analysis");
+        assert_eq!(app.suggestion(None), None);
+        assert_eq!(app.timeline.selection(), selection);
+        assert!(app.calibration_selection.is_none() && app.reference_speakers.is_empty());
+
+        // It undoes like a drawn example, and the suggestion is offered again.
+        let _ = app.update(Message::UndoReferences);
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
+        assert_eq!(app.suggestion(None), Some(room));
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -5323,6 +5427,8 @@ pub struct CleanSlateApp {
     selection_track: Option<usize>,
     reference_menu: Option<(usize, iced::Point)>,
     selected_example: Option<u64>,
+    /// Which uncertain spot the next press of Next uncertain spot shows.
+    uncertain_spot: usize,
     example_draft: Option<TimeRange>,
     setup_details: bool,
     analysis_details_open: bool,
@@ -5446,6 +5552,7 @@ impl Default for CleanSlateApp {
             selection_track: None,
             reference_menu: None,
             selected_example: None,
+            uncertain_spot: 0,
             example_draft: None,
             setup_details: false,
             analysis_details_open: false,
@@ -5483,6 +5590,14 @@ enum DialogAnswer {
         save: bool,
         restart: bool,
     },
+}
+
+/// What to do with the suggested starting example of a speaker, or of room tone.
+#[derive(Clone, Copy, Debug)]
+enum SuggestionAction {
+    Play,
+    Accept,
+    Dismiss,
 }
 
 #[derive(Debug, Clone)]
@@ -5533,6 +5648,7 @@ enum Message {
     ShowExample(u64),
     PlayExample(u64),
     MarkExample(Option<SpeakerId>),
+    Suggestion(Option<SpeakerId>, SuggestionAction),
     AutoUpdate(bool),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
@@ -5674,6 +5790,7 @@ legacy_buttons! {
     SetupDetails(a: bool) => "SetupDetails: Text/value editor or disclosure with local input ownership.",
     MarkExample(a: Option<SpeakerId>) => "MarkExample: Explicit speaker or room tone; only shows how to mark it.",
     ShowExample(a: u64) => "ShowExample: Explicit item arguments; current source, range and selection validation retained.",
+    Suggestion(a: Option<SpeakerId>, b: SuggestionAction) => "Suggestion: Explicit speaker or room tone; the open suggestion is resolved at activation and Accept saves through SaveReference.",
     SoloTrack(a: usize) => "SoloTrack: Explicit item arguments; current source, range and selection validation retained.",
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
     SubmitExport => "SubmitExport: Transient dialog, capture or menu navigation.",
@@ -5686,8 +5803,8 @@ legacy_buttons! {
 /// Derived state that needs source files or digests, so `view` never computes it.
 #[derive(Debug, Default, PartialEq)]
 struct Readiness {
-    /// Speakers without a current solo example, as shown to the user.
-    missing_speakers: Vec<String>,
+    /// Speakers without a current solo example.
+    missing_speakers: Vec<SpeakerId>,
     room_tone: bool,
     /// The installed analysis still describes the project and its sources.
     analysis_matches: bool,
@@ -5701,7 +5818,7 @@ fn draws_playback(playing: bool, minimized: bool, reference_paused: Option<bool>
     playing && !minimized && reference_paused != Some(true)
 }
 
-fn missing_references(project: &Project) -> (Vec<String>, bool) {
+fn missing_references(project: &Project) -> (Vec<SpeakerId>, bool) {
     let current: Vec<_> = project
         .reference_labels()
         .iter()
@@ -5715,7 +5832,7 @@ fn missing_references(project: &Project) -> (Vec<String>, bool) {
                 .iter()
                 .any(|label| label.active_speakers == [source.speaker_id])
         })
-        .map(|source| format!("Speaker {} solo", source.speaker_id.0))
+        .map(|source| source.speaker_id)
         .collect();
     let room = current.iter().any(|label| label.active_speakers.is_empty());
     (missing, room)
@@ -6607,8 +6724,18 @@ impl CleanSlateApp {
         self.readiness_due = true;
         if update == AnalysisUpdate::Installed {
             self.messages.clear();
+            self.uncertain_spot = 0;
         }
         self.envelopes_changed();
+    }
+
+    /// Guidance from the installed analysis; hidden once the examples or sources change.
+    fn calibration_health(&self) -> Option<&crate::CalibrationHealth> {
+        self.analysis
+            .result
+            .as_ref()
+            .filter(|_| !self.analysis.stale)
+            .map(|result| &result.ownership.health)
     }
 
     fn envelopes_changed(&mut self) {
@@ -6803,6 +6930,25 @@ impl CleanSlateApp {
                 }
                 None
             }
+            UncertainSpot => {
+                let spot = self.calibration_health().and_then(|health| {
+                    let spots = &health.uncertain_spots;
+                    spots.get(self.uncertain_spot % spots.len().max(1)).copied()
+                });
+                if let Some(spot) = spot {
+                    self.uncertain_spot = self.uncertain_spot.wrapping_add(1);
+                    self.timeline.show_range(spot.start, spot.end);
+                    // Following the playhead would scroll straight back; audition keeps playing.
+                    let playing = self.audition.is_playing() || self.audition.is_waiting();
+                    if playing || self.playback_scroll == PlaybackScroll::Locked {
+                        self.playback_scroll = PlaybackScroll::Off;
+                    }
+                    if !playing {
+                        self.timeline.seek(spot.start);
+                    }
+                }
+                None
+            }
         };
         if let Some(message) = message {
             self.apply(message)
@@ -6884,6 +7030,23 @@ impl CleanSlateApp {
     fn mark_reference_edit(&mut self) {
         self.analysis.mark_stale();
         self.calibration_error = None;
+    }
+    /// The open suggestion for `speaker`, or for room tone, while that example is still needed.
+    fn suggestion(&self, speaker: Option<SpeakerId>) -> Option<TimeRange> {
+        let project = self.project.as_ref()?;
+        let suggestions = &self.analysis.suggestions;
+        let range = match speaker {
+            Some(speaker) => {
+                let track = project
+                    .sources
+                    .iter()
+                    .position(|source| source.speaker_id == speaker)?;
+                *suggestions.solos.get(track)?
+            }
+            None => suggestions.room_tone,
+        }?;
+        let status = crate::example_status::example_status(project, speaker, None);
+        (status.state == ExampleState::Needed).then_some(range)
     }
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
@@ -7154,11 +7317,22 @@ impl CleanSlateApp {
             }
             CancelUpdate => return self.update_dialog.as_ref().is_some_and(|d| d.busy),
             CloseUpdate => return self.update_dialog.as_ref().is_some_and(|d| !d.busy),
+            UncertainSpot
+                if self
+                    .calibration_health()
+                    .is_none_or(|health| health.uncertain_spots.is_empty()) =>
+            {
+                return false;
+            }
             _ => {}
         }
         if matches!(
             command,
-            Command::Center | Command::Lock | Command::CatchUp | Command::Meters
+            Command::Center
+                | Command::Lock
+                | Command::CatchUp
+                | Command::Meters
+                | Command::UncertainSpot
         ) {
             self.workspace_input_active()
                 && self.sound_draft.is_none()
@@ -8161,13 +8335,70 @@ impl CleanSlateApp {
             }
             Message::AutoUpdate(on) => self.analysis.set_auto_update(on),
             Message::MarkExample(speaker) => {
+                // One track has nobody else to exclude.
+                let single = self
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.sources.len() == 1);
                 self.messages = vec![match speaker {
+                    Some(_) if single => "Drag across a moment of clear speech.".into(),
                     Some(speaker) => format!(
                         "Drag across a moment where only Speaker {} is talking.",
                         speaker.0
                     ),
                     None => "Drag across a quiet moment where nobody is talking.".into(),
                 }];
+            }
+            Message::Suggestion(speaker, action) => {
+                if let Some(range) = self.suggestion(speaker) {
+                    match action {
+                        SuggestionAction::Play => {
+                            self.stop_audition();
+                            self.close_reference_menu();
+                            self.selected_example = None;
+                            self.example_draft = None;
+                            self.selection_track = None;
+                            self.timeline.set_selection(Some((range.start, range.end)));
+                            self.timeline.show_range(range.start, range.end);
+                            if self.playback_scroll == PlaybackScroll::Locked {
+                                self.playback_scroll = PlaybackScroll::Off;
+                            }
+                            self.timeline.seek(range.start);
+                            self.play(true);
+                        }
+                        SuggestionAction::Accept => {
+                            // Saved as a drawn example is; the owner's selection stays as it was.
+                            let selected = self.selected_example.take();
+                            let selection = self.calibration_selection;
+                            let speakers = std::mem::replace(
+                                &mut self.reference_speakers,
+                                speaker.into_iter().collect(),
+                            );
+                            self.capture_calibration_range(range.start, range.end);
+                            let _ = self.apply(Message::SaveReference(false));
+                            self.selected_example = selected;
+                            self.calibration_selection = selection;
+                            self.reference_speakers = speakers;
+                        }
+                        SuggestionAction::Dismiss => {
+                            let track = self.project.as_ref().and_then(|project| {
+                                project
+                                    .sources
+                                    .iter()
+                                    .position(|source| Some(source.speaker_id) == speaker)
+                            });
+                            let suggestions = &mut self.analysis.suggestions;
+                            match track {
+                                Some(track) => {
+                                    if let Some(solo) = suggestions.solos.get_mut(track) {
+                                        *solo = None;
+                                    }
+                                }
+                                None => suggestions.room_tone = None,
+                            }
+                        }
+                    }
+                }
             }
             Message::ShowExample(id) | Message::PlayExample(id) => {
                 let play = matches!(message, Message::PlayExample(_));
@@ -9775,39 +10006,41 @@ impl CleanSlateApp {
         "Examples ready · run Analyze".into()
     }
 
-    fn next_action(&self) -> &'static str {
+    fn next_action(&self) -> String {
         let Some(project) = &self.project else {
-            return "Open a project or import speaker tracks, including multichannel WAVs.";
+            return "Open a project or import speaker tracks, including multichannel WAVs.".into();
         };
         if self.analysis.running().is_some() {
-            return "Analyzing. Original playback remains available.";
+            return "Analyzing. Original playback remains available.".into();
         }
         if !project.pending_source_reviews().is_empty()
             || project.sources.iter().any(|source| !source.available)
         {
-            return "Review source files below before Analyze or Export.";
+            return "Review source files below before Analyze or Export.".into();
         }
-        let missing = &self.readiness.missing_speakers;
-        if missing.is_empty() && !self.readiness.room_tone {
-            return "Add a room-tone example.";
-        }
-        if !missing.is_empty() {
-            return "Add a clear speech example for each speaker.";
+        if let Some(progress) = crate::example_status::progress(
+            project.sources.len(),
+            &self.readiness.missing_speakers,
+            self.readiness.room_tone,
+            self.analysis.auto_update(),
+        ) {
+            return progress;
         }
         if project.require_alignment().is_err() {
-            return "Confirm synchronized recording starts below before Analyze.";
+            return "Confirm synchronized recording starts below before Analyze.".into();
         }
         if self.analysis.stale || self.analysis.result.is_none() {
             if !self.analysis.rejected_examples().is_empty() {
-                return "Fix the examples marked on the tracks.";
+                return "Fix the examples marked on the tracks.".into();
             }
             return if self.analysis.auto_update() && self.analysis.error.is_none() {
                 "Analysis runs automatically."
             } else {
                 "Run Analyze to apply your saved examples."
-            };
+            }
+            .into();
         }
-        "Audition Processed or Removed, then export."
+        "Audition Processed or Removed, then export.".into()
     }
 
     fn analysis_is_next_action(&self) -> bool {
@@ -9836,18 +10069,22 @@ impl CleanSlateApp {
             if status.count == 1 { "" } else { "s" }
         );
         let detail = format!("{count} · {:.1} s", status.seconds);
+        // One track has nobody else to exclude, so its example is plain speech.
+        let single = project.sources.len() == 1;
         let (label, hint, message, failed) = match status.state {
             ExampleState::Needed => (
-                if speaker.is_some() {
-                    "+ Mark a solo moment".into()
-                } else {
-                    "+ Room tone".into()
-                },
-                if speaker.is_some() {
-                    "Mark about 2 seconds where only this speaker talks.".into()
-                } else {
-                    "Mark a quiet moment where nobody talks.".into()
-                },
+                match speaker {
+                    Some(_) if single => "+ Mark speech",
+                    Some(_) => "+ Mark a solo moment",
+                    None => "+ Room tone",
+                }
+                .into(),
+                match speaker {
+                    Some(_) if single => "Mark about 2 seconds of clear speech.",
+                    Some(_) => "Mark about 2 seconds where only this speaker talks.",
+                    None => "Mark a quiet moment where nobody talks.",
+                }
+                .into(),
                 LegacyButton::MarkExample(speaker),
                 false,
             ),
@@ -9886,7 +10123,7 @@ impl CleanSlateApp {
         if failed {
             content = content.color(self.appearance.colors().error);
         }
-        iced::widget::tooltip(
+        let chip: Element<'_, Message> = iced::widget::tooltip(
             button(content)
                 .padding([3, 10])
                 .style(secondary_button)
@@ -9897,6 +10134,41 @@ impl CleanSlateApp {
                 .style(editor_panel),
             iced::widget::tooltip::Position::Bottom,
         )
+        .into();
+        let Some(range) = self.suggestion(speaker) else {
+            return chip;
+        };
+        let action = |action| LegacyButton::Suggestion(speaker, action);
+        row![
+            chip,
+            text(format!("Suggested {}", example_time(range.start)))
+                .size(13)
+                .color(self.appearance.colors().muted),
+            hinted(
+                inspector_icon(ToolbarIcon::Play).on_press(action(SuggestionAction::Play)),
+                format!(
+                    "Play the suggested moment · {}–{}",
+                    example_time(range.start),
+                    example_time(range.end)
+                )
+            ),
+            hinted(
+                button(text("Accept").size(13))
+                    .padding([3, 10])
+                    .style(secondary_button)
+                    .on_press(action(SuggestionAction::Accept)),
+                "Save this moment as the example. You can still resize, undo or delete it."
+            ),
+            hinted(
+                button(text("Dismiss").size(13))
+                    .padding([3, 10])
+                    .style(quiet_button)
+                    .on_press(action(SuggestionAction::Dismiss)),
+                "Hide this suggestion and mark the example yourself."
+            ),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
         .into()
     }
 
@@ -9997,6 +10269,23 @@ impl CleanSlateApp {
             .align_y(iced::Center),
         ]
         .spacing(6);
+        if let Some(health) = self.calibration_health() {
+            controls = controls.push(
+                text(health.summary())
+                    .size(13)
+                    .color(self.appearance.colors().muted),
+            );
+            if !health.uncertain_spots.is_empty() {
+                controls = controls.push(
+                    self.action_control(
+                        Command::UncertainSpot,
+                        button(text("Next uncertain spot").size(13))
+                            .padding([3, 10])
+                            .style(secondary_button),
+                    ),
+                );
+            }
+        }
         if let Some(notice) = project.calibration_notice()
             && (!project.pending_source_reviews().is_empty() || !self.readiness.analysis_matches)
         {

@@ -116,6 +116,10 @@ impl EditorAnalysisWorker {
     pub(crate) fn audio(&self) -> Option<Arc<Vec<crate::PreparedAnalysisAudio>>> {
         self.audio.clone()
     }
+    /// Candidate starting examples, once the fixed evidence is prepared.
+    pub(crate) fn suggestions(&self) -> Option<crate::example_suggestions::ExampleSuggestions> {
+        self.ownership.suggestions()
+    }
     /// Examples the last readiness check rejected; empty once they pass.
     pub fn rejected_examples(&self) -> &[u64] {
         &self.rejected_examples

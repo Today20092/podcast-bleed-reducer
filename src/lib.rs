@@ -13,6 +13,7 @@ mod audio_io;
 mod audition;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod audition_session;
+mod calibration_health;
 mod delivery;
 pub mod detector_quality;
 mod editor_benchmark;
@@ -22,6 +23,8 @@ mod editor_workflow;
 mod effective_envelope;
 #[cfg(feature = "desktop-ui")]
 mod example_status;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod example_suggestions;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod export_session;
 #[cfg(feature = "desktop-ui")]
@@ -77,6 +80,7 @@ pub use audio_io::{
     validate_cancellable, wav_channel_sources,
 };
 pub use audition::{AuditionMode, AuditionPlayback, PreparedAudio};
+pub use calibration_health::CalibrationHealth;
 pub use cleanslate_ownership_model::{
     OwnershipModel, OwnershipTrainingExample, OwnershipTrainingSettings,
 };

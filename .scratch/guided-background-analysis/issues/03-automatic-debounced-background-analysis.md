@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD; 02: Per-speaker calibration checklist and instant per-label quality feedback
 
-Status: claimed
+Status: done
 Assignee: t3/e9f62d75
 
 ## UX & Behavioral Contract
@@ -38,3 +38,4 @@ Assignee: t3/e9f62d75
 ## Comments
 
 - 2026-12-16 results: `scripts/check.ps1 -Local` passed on `c746434`. Test `examples_start_and_update_analysis_without_a_request` covers the automatic first run, coalesced edits, export blocking while stale, pause/resume and cancel. Window check (same build as ticket 02): a fully labelled 4-second synthetic project analyzed by itself, showed Re-analyze and enabled Export. Still open: playback staying uninterrupted during an update was not exercised by hand, and no listening check was done, so this ticket stays claimed. The progress line was not observed (the run was too short).
+- 2026-12-25 owner decision: the owner waived the hand check of uninterrupted playback during an update and the listening check, so this ticket is done. Neither check was run.

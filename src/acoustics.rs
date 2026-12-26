@@ -265,6 +265,12 @@ impl AcousticEvidenceCache {
                 .unwrap_or(0),
         }))
     }
+    /// Speech-band levels in dB of the installed fixed evidence, one row for each track.
+    pub(crate) fn fixed_levels(&self) -> Option<&[Vec<f32>]> {
+        self.fixed
+            .as_ref()
+            .map(|fixed| fixed.band.levels.as_slice())
+    }
     pub(crate) fn install_fixed(&mut self, fixed: Arc<FixedAcoustics>) {
         if self.fixed.as_ref().is_none_or(|old| old.key != fixed.key) {
             self.stats.fixed_preparations += 1;
