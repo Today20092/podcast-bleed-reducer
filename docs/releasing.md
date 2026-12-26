@@ -47,7 +47,7 @@ Stable means we recommend and maintain the documented workflow: import synchroni
 
 Use [Semantic Versioning 2.0.0](https://semver.org/). For this desktop application, the public compatibility contract is the documented workflow and supported inputs/exports, existing saved projects, speaker examples and persisted preferences. Preserve these across compatible updates; migrate stored data safely when its representation changes. Internal format or implementation changes alone do not require a major version when compatibility is preserved. Compatibility does not promise identical reanalysis results after a documented algorithm fix or improvement; preserve saved speaker examples and explain consequential sound changes.
 
-**Open decision for the next release:** on 2026-12-16 the owner removed gain editing, which 1.0.0 and 1.1.0 saved in projects. The table below makes that an incompatible change. The owner must choose the next version before release preparation; no version was changed. Its release notes need the [recovery steps](effective-envelopes.md#projects-with-manual-gain-edits).
+**Decision for the next release (owner, 2026-12-25):** removing gain editing on 2026-12-16 is an incompatible change, so the next version is 2.0.0. It starts as `2.0.0-beta.1`. Its release notes carry the [recovery steps](effective-envelopes.md#projects-with-manual-gain-edits). 1.1.0 was never published: the owner deleted its draft on 2026-12-25 and kept the `v1.1.0` tag as history, so that number is not reused.
 
 | Change | Version after 1.0.0 | Selection rule |
 | --- | --- | --- |
@@ -215,6 +215,6 @@ or dispatch **Update published download links** after changing release assets.
 
 These receipts record what was tested and published on their dates. They are not instructions.
 
-- [1.1.0](research/stable1.1-release-receipt-2026-10-23.md), prepared as a draft, with its [artifact access record](research/stable1.1-artifact-access-2026-10-26.md)
+- [1.1.0](research/stable1.1-release-receipt-2026-10-23.md), prepared as a draft and never published (draft deleted 2026-12-25), with its [artifact access record](research/stable1.1-artifact-access-2026-10-26.md)
 - [1.0.0](research/stable1-release-receipt-2026-10-22.md), the first stable release
 - [0.1.0-alpha.8](research/alpha8-release-receipt-2026-10-22.md), the last prerelease. Alpha.7 failed the dependency-license gate and was not published.

@@ -18,3 +18,7 @@ Each step needs the owner's authorization for this release: promotion, tagging a
 - [ ] Verify the final native packages, checksums and the Windows package self-check. Disclose physical checks that were not run.
 - [ ] The owner signs the exact checked Windows descriptor. Verify the pinned key and publish all verified assets.
 - [ ] Merge the generated download update and record the source and package identities.
+
+## Comments
+
+- 2026-12-25 owner decisions: version 2.0.0, starting with `2.0.0-beta.1`. The unpublished `v1.1.0` draft was deleted (`gh release delete v1.1.0`); the `v1.1.0` tag stays. The owner asked for a beta first. This ticket stays open for the stable 2.0.0 release.
