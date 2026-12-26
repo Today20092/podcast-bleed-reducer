@@ -7317,13 +7317,12 @@ impl CleanSlateApp {
             }
             CancelUpdate => return self.update_dialog.as_ref().is_some_and(|d| d.busy),
             CloseUpdate => return self.update_dialog.as_ref().is_some_and(|d| !d.busy),
-            UncertainSpot => {
+            UncertainSpot
                 if self
                     .calibration_health()
-                    .is_none_or(|health| health.uncertain_spots.is_empty())
-                {
-                    return false;
-                }
+                    .is_none_or(|health| health.uncertain_spots.is_empty()) =>
+            {
+                return false;
             }
             _ => {}
         }
