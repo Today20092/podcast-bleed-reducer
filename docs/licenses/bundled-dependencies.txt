@@ -788,7 +788,7 @@ SOFTWARE.
 
 
 ======================================================================
-Applies to: iced_core, iced_debug, iced_futures, iced_graphics, iced_program, iced_renderer, iced_runtime, iced_tiny_skia, iced_wgpu, iced_widget, iced_winit
+Applies to: iced_core, iced_debug, iced_futures, iced_graphics, iced_program, iced_renderer, iced_runtime, iced_selector, iced_test, iced_tiny_skia, iced_wgpu, iced_widget, iced_winit
 Source: iced 0.14.0 crate archive LICENSE (https://github.com/iced-rs/iced)
 The workspace crates share this upstream root license.
 

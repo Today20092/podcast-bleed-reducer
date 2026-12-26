@@ -1579,6 +1579,17 @@ fn rebuilt(before: &[Drawing], after: &[Drawing]) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// Four seconds of constant level for each of the two fixture tracks.
+fn flat_waveforms() -> Vec<crate::waveform_cache::WaveformCache> {
+    (0..2)
+        .map(|_| {
+            let mut builder = crate::waveform_cache::WaveformBuilder::default();
+            builder.push(&vec![0.5; 48_000 * 4]);
+            builder.finish(48_000)
+        })
+        .collect()
+}
+
 /// An analyzed two-track session with a selection.
 fn analyzed_app() -> (std::path::PathBuf, super::CleanSlateApp) {
     let (root, mut project, audio) = export_fixture::session();
@@ -1597,13 +1608,7 @@ fn analyzed_app() -> (std::path::PathBuf, super::CleanSlateApp) {
             None,
         )
         .unwrap();
-    let waveforms = (0..2)
-        .map(|_| {
-            let mut builder = crate::waveform_cache::WaveformBuilder::default();
-            builder.push(&vec![0.5; 48_000 * 4]);
-            builder.finish(48_000)
-        })
-        .collect();
+    let waveforms = flat_waveforms();
     let preview = crate::AnalysisPreview {
         stems: project.source_paths(),
         envelopes: effective.envelopes.clone(),
@@ -4436,4 +4441,56 @@ fn current_render_export_readiness_tracks_parameter_staleness() {
     assert!(!app.export_ready());
     assert_eq!(app.project.unwrap().render(), &crate::RenderState::Stale);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// Draws the main screens offscreen. CI sets `CLEANSLATE_SCREENSHOTS` to keep them as PNG files.
+#[test]
+fn main_screens_render_to_png() {
+    use super::{CleanSlateApp, Message};
+    let folder = std::env::var_os("CLEANSLATE_SCREENSHOTS")
+        .filter(|folder| !folder.is_empty())
+        .map(std::path::PathBuf::from);
+    let capture = |name: &str, app: &CleanSlateApp| {
+        let mut simulator: iced_test::Simulator<'_, Message> = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1400.0, 900.0),
+            app.view(),
+        );
+        let snapshot = simulator.snapshot(&app.theme()).unwrap();
+        if let Some(folder) = &folder {
+            // `matches_image` appends the renderer name and compares with an existing file:
+            // remove that file, since this is capture and not comparison.
+            for renderer in ["tiny-skia", "wgpu"] {
+                let _ = std::fs::remove_file(folder.join(format!("{name}-{renderer}.png")));
+            }
+            assert!(snapshot.matches_image(folder.join(name)).unwrap());
+        }
+    };
+
+    let mut app = CleanSlateApp::default();
+    capture("1-start", &app);
+    let _ = app.update(Message::KeyboardShortcuts);
+    assert!(app.shortcuts_open);
+    capture("5-shortcuts", &app);
+
+    let (labelled_root, project, _audio) = export_fixture::session();
+    let mut app = CleanSlateApp {
+        preview_parameters: project.parameters(),
+        project: Some(project),
+        waveforms: flat_waveforms(),
+        timeline: super::TimelineViewport::new(4 * crate::TICKS_PER_SECOND),
+        ..Default::default()
+    };
+    app.refresh_readiness();
+    capture("2-examples-marked", &app);
+    drop(app);
+    std::fs::remove_dir_all(labelled_root).unwrap();
+
+    let (root, mut app) = analyzed_app();
+    capture("3-analyzed", &app);
+    let _ = app.update(Message::Export);
+    assert!(app.export.dialog.is_some());
+    capture("4-export-dialog", &app);
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
 }

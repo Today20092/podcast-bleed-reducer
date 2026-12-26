@@ -81,7 +81,18 @@ jobs:
           rustup override set 1.101.0
           if ($LASTEXITCODE -ne 0) { throw 'Compiler selection failed' }
       - name: Check and test
+        env:
+          # The screenshot test draws in software on every runner; only Linux keeps the files.
+          ICED_TEST_BACKEND: tiny-skia
+          CLEANSLATE_SCREENSHOTS: ${{ runner.os == 'Linux' && format('{0}/screenshots', runner.temp) || '' }}
         run: ./scripts/check.ps1
+      - name: Upload screenshots
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: warn
 
   # Ticket and worktree claiming; Windows only, like the owner's machine.
   coordination:
