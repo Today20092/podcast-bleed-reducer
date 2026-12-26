@@ -31,7 +31,7 @@ impl contract::ButtonAction<Message> for NewAction {
     & rustc --edition 2024 --crate-name action_contract --crate-type lib --emit metadata -A dead_code $fixture -o $metadata 2> $diagnostics
     if ($LASTEXITCODE -ne 0) { throw ([IO.File]::ReadAllText($diagnostics)) }
     # Supplement the typed boundary by rejecting direct native-button construction.
-    $appSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/app.rs'))
+    $appSource = ('app.rs', 'app/view.rs' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../src/$_")) }) -join "`n"
     if ($appSource -match 'iced::widget::button\s*\(|\bButton::new\s*\(') {
         throw 'Application buttons must use gui_controls::button and its typed action contract.'
     }
