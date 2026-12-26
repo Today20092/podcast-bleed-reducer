@@ -1,5 +1,7 @@
 //! What the window shows: every `view` method of the app.
 use super::*;
+// Named so it wins over the standard `column!` macro, which a glob import does not.
+use iced::widget::column;
 
 impl CleanSlateApp {
     pub(super) fn shortcut_reference(&self) -> Element<'_, Message> {
