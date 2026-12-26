@@ -25,7 +25,7 @@ The `legacy_buttons!` declaration in [app.rs](../../src/app.rs) is the individua
 | `ApplyShortcut`, `CaptureShortcut`, `RestoreAllShortcuts`, `RestoreShortcut`, `UnbindShortcut` | Current Settings/capture operation with an explicit registered-command argument. |
 | `CancelChannels`, `ConfirmChannels`, `CancelExportDialog`, `ExportDestination`, `SubmitExport` | Current import/export dialog navigation and confirmation. |
 | `CloseHelp`, `DismissReferenceMenu`, `KeyboardShortcuts`, `Menu`, `Settings`, `About`, `OpenLink`, `CopyVersion` | Current menu/dialog navigation or its explicit built-in link/diagnostic operation. |
-| `ContextReference`, `MarkExample`, `RemoveReference`, `PlayExample`, `ShowExample` | A current label identity/range/speaker set is required; preserve stale-item checks. |
+| `ContextReference`, `MarkExample`, `RemoveReference`, `PlayExample`, `ShowExample`, `Suggestion` | A current label identity/range/speaker set is required; preserve stale-item checks. `Suggestion` carries the speaker (or room tone) and Play, Accept or Dismiss; it resolves the open suggestion at activation, and Accept saves through `SaveReference`. |
 | `DeleteRegion`, `GainAction`, `InsertGainPoint`, `ProtectSelection` | A current validated track/range/gain selection is required. |
 | `RebindSource`, `Relink`, `SoloTrack` | Explicit current source/track argument and bounds/identity checks. |
 | `RemoveImport`, `RetryImport` | Explicit pending-import identity. |

@@ -282,6 +282,15 @@ impl SessionOwnershipCache {
         self.install_vad(vad);
         Ok(())
     }
+    /// Candidate starting examples, once speech detection and acoustic levels are installed.
+    pub(crate) fn suggestions(&self) -> Option<crate::example_suggestions::ExampleSuggestions> {
+        let vad = self.vad.as_ref()?;
+        let levels = self.acoustics.fixed_levels()?;
+        Some(crate::example_suggestions::ExampleSuggestions::find(
+            &vad.probabilities,
+            levels,
+        ))
+    }
     fn fixed_vad(
         &self,
         audio: &[PreparedAnalysisAudio],

@@ -24,6 +24,8 @@ mod effective_envelope;
 #[cfg(feature = "desktop-ui")]
 mod example_status;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
+mod example_suggestions;
+#[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod export_session;
 #[cfg(feature = "desktop-ui")]
 mod gui_controls;

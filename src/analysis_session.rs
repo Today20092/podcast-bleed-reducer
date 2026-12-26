@@ -101,6 +101,9 @@ pub(crate) struct AnalysisSession {
     checking: Option<ExampleCheck>,
     /// The examples last checked, and what the check said about them unless it failed.
     checked: Option<(Vec<ReferenceLabel>, Option<ReferenceReadiness>)>,
+    /// Candidate starting examples from the prepared evidence. Never saved: accepting one
+    /// in the window makes an ordinary example.
+    pub(crate) suggestions: crate::example_suggestions::ExampleSuggestions,
     /// When to consider running analysis without being asked.
     auto_at: Option<Instant>,
     /// These examples were already analyzed, or the user cancelled; wait for an edit.
@@ -330,6 +333,7 @@ impl AnalysisSession {
         self.audio = None;
         self.checking = None;
         self.checked = None;
+        self.suggestions = Default::default();
     }
 
     pub(crate) fn envelopes(&self) -> Option<Arc<[GainEnvelope]>> {
@@ -593,14 +597,18 @@ impl AnalysisSession {
         };
         let worker = match run.result.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Ok((_, worker)) => Some(worker),
+            Ok((completed, worker)) => Some((completed.is_ok(), worker)),
             Err(mpsc::TryRecvError::Disconnected) => None,
         };
         let (run, _) = self.preparing.take().unwrap();
-        if let Some(worker) = worker
+        if let Some((prepared, worker)) = worker
             && run.source_generation == self.source_generation
         {
             self.audio = worker.audio();
+            // A failed preparation leaves the evidence of earlier sources in the worker.
+            if prepared {
+                self.suggestions = worker.suggestions().unwrap_or_default();
+            }
             self.worker = worker;
         }
     }
@@ -951,6 +959,7 @@ mod tests {
         let stats = session.worker_stats();
         assert_eq!(stats.fixed_vad_preparations, 1);
         assert_eq!(stats.fixed_acoustic_preparations, 1);
+        assert_eq!(session.suggestions.solos.len(), project.sources.len());
         session.prepare(&project);
         assert!(
             !session.is_preparing(),

@@ -3441,6 +3441,74 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn suggestions_stay_out_of_the_project_until_accepted() {
+        use super::{Message, SuggestionAction};
+        let directory =
+            std::env::temp_dir().join(format!("cleanslate-suggestions-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("voice.wav");
+        write_wav(&source, &vec![0.0; 48_000]);
+        let path = directory.join("episode.cleanslate");
+        let mut app = super::CleanSlateApp {
+            project: Some(synchronized_project(&path, vec![source]).unwrap()),
+            ..Default::default()
+        };
+        app.timeline
+            .set_total_samples(crate::timebase::detector_time(48_000));
+        let saved = std::fs::read(&path).unwrap();
+        let speaker = app.project.as_ref().unwrap().sources[0].speaker_id;
+        let room = crate::TimeRange {
+            start: crate::timebase::detector_time(1),
+            end: crate::timebase::detector_time(24_001),
+        };
+        let solo = crate::TimeRange {
+            start: crate::timebase::detector_time(24_001),
+            end: crate::timebase::detector_time(40_001),
+        };
+        app.analysis.suggestions = crate::example_suggestions::ExampleSuggestions {
+            room_tone: Some(room),
+            solos: vec![Some(solo)],
+        };
+        assert_eq!(app.suggestion(None), Some(room));
+        assert_eq!(app.suggestion(Some(speaker)), Some(solo));
+
+        // Offered and dismissed suggestions change neither the project nor its file.
+        let _ = app.update(Message::Suggestion(
+            Some(speaker),
+            SuggestionAction::Dismiss,
+        ));
+        assert_eq!(app.suggestion(Some(speaker)), None);
+        assert_eq!(app.suggestion(None), Some(room));
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        assert!(!app.analysis.stale);
+
+        // Accept saves an ordinary example and leaves the owner's selection alone.
+        app.timeline.set_selection(Some((1, 2)));
+        let selection = app.timeline.selection();
+        let _ = app.update(Message::Suggestion(None, SuggestionAction::Accept));
+        assert!(
+            app.calibration_error.is_none(),
+            "{:?}",
+            app.calibration_error
+        );
+        let labels = app.project.as_ref().unwrap().reference_labels();
+        assert_eq!(labels.len(), 1);
+        assert!(labels[0].active_speakers.is_empty());
+        assert_eq!(labels[0].range, room);
+        assert!(app.analysis.stale, "the edit schedules automatic analysis");
+        assert_eq!(app.suggestion(None), None);
+        assert_eq!(app.timeline.selection(), selection);
+        assert!(app.calibration_selection.is_none() && app.reference_speakers.is_empty());
+
+        // It undoes like a drawn example, and the suggestion is offered again.
+        let _ = app.update(Message::UndoReferences);
+        assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
+        assert_eq!(app.suggestion(None), Some(room));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     fn write_wav(path: &std::path::Path, samples: &[f32]) {
         let writer =
             bwavfile::WaveWriter::create(path, bwavfile::WaveFmt::new_pcm_mono(48_000, 16))
@@ -5488,6 +5556,14 @@ enum DialogAnswer {
     },
 }
 
+/// What to do with the suggested starting example of a speaker, or of room tone.
+#[derive(Clone, Copy, Debug)]
+enum SuggestionAction {
+    Play,
+    Accept,
+    Dismiss,
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     RequestClose(bool),
@@ -5536,6 +5612,7 @@ enum Message {
     ShowExample(u64),
     PlayExample(u64),
     MarkExample(Option<SpeakerId>),
+    Suggestion(Option<SpeakerId>, SuggestionAction),
     AutoUpdate(bool),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
@@ -5677,6 +5754,7 @@ legacy_buttons! {
     SetupDetails(a: bool) => "SetupDetails: Text/value editor or disclosure with local input ownership.",
     MarkExample(a: Option<SpeakerId>) => "MarkExample: Explicit speaker or room tone; only shows how to mark it.",
     ShowExample(a: u64) => "ShowExample: Explicit item arguments; current source, range and selection validation retained.",
+    Suggestion(a: Option<SpeakerId>, b: SuggestionAction) => "Suggestion: Explicit speaker or room tone; the open suggestion is resolved at activation and Accept saves through SaveReference.",
     SoloTrack(a: usize) => "SoloTrack: Explicit item arguments; current source, range and selection validation retained.",
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
     SubmitExport => "SubmitExport: Transient dialog, capture or menu navigation.",
@@ -6916,6 +6994,23 @@ impl CleanSlateApp {
     fn mark_reference_edit(&mut self) {
         self.analysis.mark_stale();
         self.calibration_error = None;
+    }
+    /// The open suggestion for `speaker`, or for room tone, while that example is still needed.
+    fn suggestion(&self, speaker: Option<SpeakerId>) -> Option<TimeRange> {
+        let project = self.project.as_ref()?;
+        let suggestions = &self.analysis.suggestions;
+        let range = match speaker {
+            Some(speaker) => {
+                let track = project
+                    .sources
+                    .iter()
+                    .position(|source| source.speaker_id == speaker)?;
+                *suggestions.solos.get(track)?
+            }
+            None => suggestions.room_tone,
+        }?;
+        let status = crate::example_status::example_status(project, speaker, None);
+        (status.state == ExampleState::Needed).then_some(range)
     }
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
@@ -8212,6 +8307,57 @@ impl CleanSlateApp {
                     ),
                     None => "Drag across a quiet moment where nobody is talking.".into(),
                 }];
+            }
+            Message::Suggestion(speaker, action) => {
+                if let Some(range) = self.suggestion(speaker) {
+                    match action {
+                        SuggestionAction::Play => {
+                            self.stop_audition();
+                            self.close_reference_menu();
+                            self.selected_example = None;
+                            self.example_draft = None;
+                            self.selection_track = None;
+                            self.timeline.set_selection(Some((range.start, range.end)));
+                            self.timeline.show_range(range.start, range.end);
+                            if self.playback_scroll == PlaybackScroll::Locked {
+                                self.playback_scroll = PlaybackScroll::Off;
+                            }
+                            self.timeline.seek(range.start);
+                            self.play(true);
+                        }
+                        SuggestionAction::Accept => {
+                            // Saved as a drawn example is; the owner's selection stays as it was.
+                            let selected = self.selected_example.take();
+                            let selection = self.calibration_selection;
+                            let speakers = std::mem::replace(
+                                &mut self.reference_speakers,
+                                speaker.into_iter().collect(),
+                            );
+                            self.capture_calibration_range(range.start, range.end);
+                            let _ = self.apply(Message::SaveReference(false));
+                            self.selected_example = selected;
+                            self.calibration_selection = selection;
+                            self.reference_speakers = speakers;
+                        }
+                        SuggestionAction::Dismiss => {
+                            let track = self.project.as_ref().and_then(|project| {
+                                project
+                                    .sources
+                                    .iter()
+                                    .position(|source| Some(source.speaker_id) == speaker)
+                            });
+                            let suggestions = &mut self.analysis.suggestions;
+                            match track {
+                                Some(track) => {
+                                    if let Some(solo) = suggestions.solos.get_mut(track) {
+                                        *solo = None;
+                                    }
+                                }
+                                None => suggestions.room_tone = None,
+                            }
+                        }
+                    }
+                }
             }
             Message::ShowExample(id) | Message::PlayExample(id) => {
                 let play = matches!(message, Message::PlayExample(_));
@@ -9930,7 +10076,7 @@ impl CleanSlateApp {
         if failed {
             content = content.color(self.appearance.colors().error);
         }
-        iced::widget::tooltip(
+        let chip: Element<'_, Message> = iced::widget::tooltip(
             button(content)
                 .padding([3, 10])
                 .style(secondary_button)
@@ -9941,6 +10087,41 @@ impl CleanSlateApp {
                 .style(editor_panel),
             iced::widget::tooltip::Position::Bottom,
         )
+        .into();
+        let Some(range) = self.suggestion(speaker) else {
+            return chip;
+        };
+        let action = |action| LegacyButton::Suggestion(speaker, action);
+        row![
+            chip,
+            text(format!("Suggested {}", example_time(range.start)))
+                .size(13)
+                .color(self.appearance.colors().muted),
+            hinted(
+                inspector_icon(ToolbarIcon::Play).on_press(action(SuggestionAction::Play)),
+                format!(
+                    "Play the suggested moment · {}–{}",
+                    example_time(range.start),
+                    example_time(range.end)
+                )
+            ),
+            hinted(
+                button(text("Accept").size(13))
+                    .padding([3, 10])
+                    .style(secondary_button)
+                    .on_press(action(SuggestionAction::Accept)),
+                "Save this moment as the example. You can still resize, undo or delete it."
+            ),
+            hinted(
+                button(text("Dismiss").size(13))
+                    .padding([3, 10])
+                    .style(quiet_button)
+                    .on_press(action(SuggestionAction::Dismiss)),
+                "Hide this suggestion and mark the example yourself."
+            ),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
         .into()
     }
 
