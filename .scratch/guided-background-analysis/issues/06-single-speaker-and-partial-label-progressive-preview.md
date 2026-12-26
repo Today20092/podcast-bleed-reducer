@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Per-speaker calibration checklist and instant per-label quality feedback; 03: Automatic debounced background analysis on label changes (ADR-0006 amendment)
 
-Status: claimed
+Status: done
 Assignee: t3/9546b080
 
 ## UX & Behavioral Contract
@@ -39,3 +39,4 @@ Assignee: t3/9546b080
   - New tests: `example_status::tests::progress_names_what_analysis_still_waits_for`; `analysis_session::tests::one_track_analyzes_itself_from_one_speech_and_one_room_tone_example`; `analysis_session::tests::a_deleted_last_example_keeps_the_stale_preview_until_it_is_restored`; `app` test `deleting_the_last_example_blocks_export_and_names_it_until_undo`. The polling helper `idle` of the ticket 03 test is now shared by these tests.
   - Not changed: the Analyze button still runs on request with examples missing and reports which are missing; the preview is retained.
   - Open risk: no test analyzed a one-track project before. If the one-track test fails in CI, the failure message is the analysis error and shows what one track lacks.
+- 2026-12-25 CI: PR #95 checks passed on `1176551` for linux-x64, macos-arm64 and windows-x64 (build, clippy and tests). No local build, `scripts/gui-dev.ps1` window check or listening check was run, on the owner's instruction.

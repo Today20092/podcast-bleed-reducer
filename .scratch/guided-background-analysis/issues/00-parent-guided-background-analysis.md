@@ -1,7 +1,7 @@
 # 00: Parent — Guided Labeling & Progressive Background Analysis
 
 **Type:** parent
-**Status:** ready-for-agent
+**Status:** done
 **Scope:** CleanSlate Desktop (`rust-app`) — pre-computing label-independent analysis evidence, guiding users on how many examples to mark, instant per-label quality validation, automatic debounced background analysis, post-analysis calibration health / uncertain-spot guidance, and optional editable starting suggestions.
 **Out of scope:** Changing the core logistic ownership model architecture or Silero VAD weights, silently promoting unverified auto-guesses into authoritative human references, weakening export staleness/source-validation gates, or plugin workspaces.
 
@@ -38,12 +38,12 @@ Implementing agents must:
 
 | # | Ticket | Area | Blocked by | Status |
 | --- | --- | --- | --- | --- |
-| 01 | [Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD](01-background-fixed-evidence-precomputation.md) | Engine & Worker | None | `ready-for-agent` |
-| 02 | [Per-speaker calibration checklist and instant per-label quality feedback](02-calibration-readiness-checklist-and-instant-label-validation.md) | Calibration UX | 01 | `ready-for-agent` |
-| 03 | [Automatic debounced background analysis on label changes (ADR-0006 amendment)](03-automatic-debounced-background-analysis.md) | Progressive Analysis | 01, 02 | `ready-for-agent` |
-| 04 | [Post-analysis calibration health summary and "Jump to uncertain spot" guidance](04-calibration-health-and-uncertain-spot-guidance.md) | Refinement UX | 03 | `ready-for-agent` |
-| 05 | [One-click editable suggestions for initial room tone and solo speaker examples](05-assisted-starting-example-suggestions.md) | Assisted Calibration | 01, 02 | `ready-for-agent` |
-| 06 | [Partial-label and single-track progressive workflow polish](06-single-speaker-and-partial-label-progressive-preview.md) | Edge Cases & States | 02, 03 | `ready-for-agent` |
+| 01 | [Background pre-computation of fixed analysis audio, acoustic facts, and Silero VAD](01-background-fixed-evidence-precomputation.md) | Engine & Worker | None | `done` |
+| 02 | [Per-speaker calibration checklist and instant per-label quality feedback](02-calibration-readiness-checklist-and-instant-label-validation.md) | Calibration UX | 01 | `done` |
+| 03 | [Automatic debounced background analysis on label changes (ADR-0006 amendment)](03-automatic-debounced-background-analysis.md) | Progressive Analysis | 01, 02 | `done` |
+| 04 | [Post-analysis calibration health summary and "Jump to uncertain spot" guidance](04-calibration-health-and-uncertain-spot-guidance.md) | Refinement UX | 03 | `done` |
+| 05 | [One-click editable suggestions for initial room tone and solo speaker examples](05-assisted-starting-example-suggestions.md) | Assisted Calibration | 01, 02 | `done` |
+| 06 | [Partial-label and single-track progressive workflow polish](06-single-speaker-and-partial-label-progressive-preview.md) | Edge Cases & States | 02, 03 | `done` |
 
 ## Execution Frontier
 
