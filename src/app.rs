@@ -1960,6 +1960,42 @@ mod tests {
     }
 
     #[test]
+    fn deleting_the_last_example_blocks_export_and_names_it_until_undo() {
+        use super::Message;
+        let (root, mut app) = analyzed_app();
+        let project = app.project.as_ref().unwrap();
+        let speaker = project.sources[1].speaker_id;
+        let solo = project
+            .reference_labels()
+            .iter()
+            .find(|label| label.active_speakers == [speaker])
+            .unwrap()
+            .id;
+        assert!(app.export_available());
+
+        let _ = app.update(Message::RemoveReference(solo));
+        assert!(app.analysis.stale && app.analysis.preview.is_some());
+        assert!(!app.export_available() && !app.can_prepare_export());
+        assert_eq!(
+            app.next_action(),
+            format!(
+                "1 of 2 speakers + room tone marked — analysis will start automatically once Speaker {} has 1 example",
+                speaker.0
+            )
+        );
+
+        let _ = app.update(Message::UndoReferences);
+        assert!(
+            app.analysis.awaits_auto(),
+            "the restored example is analyzed"
+        );
+        assert_eq!(app.next_action(), "Analysis runs automatically.");
+        assert!(!app.export_available(), "until that analysis installs");
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn idle_work_and_paused_examples_do_not_spin_the_window() {
         use super::Message;
         assert!(super::draws_playback(true, false, None));
@@ -5767,8 +5803,8 @@ legacy_buttons! {
 /// Derived state that needs source files or digests, so `view` never computes it.
 #[derive(Debug, Default, PartialEq)]
 struct Readiness {
-    /// Speakers without a current solo example, as shown to the user.
-    missing_speakers: Vec<String>,
+    /// Speakers without a current solo example.
+    missing_speakers: Vec<SpeakerId>,
     room_tone: bool,
     /// The installed analysis still describes the project and its sources.
     analysis_matches: bool,
@@ -5782,7 +5818,7 @@ fn draws_playback(playing: bool, minimized: bool, reference_paused: Option<bool>
     playing && !minimized && reference_paused != Some(true)
 }
 
-fn missing_references(project: &Project) -> (Vec<String>, bool) {
+fn missing_references(project: &Project) -> (Vec<SpeakerId>, bool) {
     let current: Vec<_> = project
         .reference_labels()
         .iter()
@@ -5796,7 +5832,7 @@ fn missing_references(project: &Project) -> (Vec<String>, bool) {
                 .iter()
                 .any(|label| label.active_speakers == [source.speaker_id])
         })
-        .map(|source| format!("Speaker {} solo", source.speaker_id.0))
+        .map(|source| source.speaker_id)
         .collect();
     let room = current.iter().any(|label| label.active_speakers.is_empty());
     (missing, room)
@@ -8300,7 +8336,13 @@ impl CleanSlateApp {
             }
             Message::AutoUpdate(on) => self.analysis.set_auto_update(on),
             Message::MarkExample(speaker) => {
+                // One track has nobody else to exclude.
+                let single = self
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.sources.len() == 1);
                 self.messages = vec![match speaker {
+                    Some(_) if single => "Drag across a moment of clear speech.".into(),
                     Some(speaker) => format!(
                         "Drag across a moment where only Speaker {} is talking.",
                         speaker.0
@@ -9965,39 +10007,41 @@ impl CleanSlateApp {
         "Examples ready · run Analyze".into()
     }
 
-    fn next_action(&self) -> &'static str {
+    fn next_action(&self) -> String {
         let Some(project) = &self.project else {
-            return "Open a project or import speaker tracks, including multichannel WAVs.";
+            return "Open a project or import speaker tracks, including multichannel WAVs.".into();
         };
         if self.analysis.running().is_some() {
-            return "Analyzing. Original playback remains available.";
+            return "Analyzing. Original playback remains available.".into();
         }
         if !project.pending_source_reviews().is_empty()
             || project.sources.iter().any(|source| !source.available)
         {
-            return "Review source files below before Analyze or Export.";
+            return "Review source files below before Analyze or Export.".into();
         }
-        let missing = &self.readiness.missing_speakers;
-        if missing.is_empty() && !self.readiness.room_tone {
-            return "Add a room-tone example.";
-        }
-        if !missing.is_empty() {
-            return "Add a clear speech example for each speaker.";
+        if let Some(progress) = crate::example_status::progress(
+            project.sources.len(),
+            &self.readiness.missing_speakers,
+            self.readiness.room_tone,
+            self.analysis.auto_update(),
+        ) {
+            return progress;
         }
         if project.require_alignment().is_err() {
-            return "Confirm synchronized recording starts below before Analyze.";
+            return "Confirm synchronized recording starts below before Analyze.".into();
         }
         if self.analysis.stale || self.analysis.result.is_none() {
             if !self.analysis.rejected_examples().is_empty() {
-                return "Fix the examples marked on the tracks.";
+                return "Fix the examples marked on the tracks.".into();
             }
             return if self.analysis.auto_update() && self.analysis.error.is_none() {
                 "Analysis runs automatically."
             } else {
                 "Run Analyze to apply your saved examples."
-            };
+            }
+            .into();
         }
-        "Audition Processed or Removed, then export."
+        "Audition Processed or Removed, then export.".into()
     }
 
     fn analysis_is_next_action(&self) -> bool {
@@ -10026,18 +10070,22 @@ impl CleanSlateApp {
             if status.count == 1 { "" } else { "s" }
         );
         let detail = format!("{count} · {:.1} s", status.seconds);
+        // One track has nobody else to exclude, so its example is plain speech.
+        let single = project.sources.len() == 1;
         let (label, hint, message, failed) = match status.state {
             ExampleState::Needed => (
-                if speaker.is_some() {
-                    "+ Mark a solo moment".into()
-                } else {
-                    "+ Room tone".into()
-                },
-                if speaker.is_some() {
-                    "Mark about 2 seconds where only this speaker talks.".into()
-                } else {
-                    "Mark a quiet moment where nobody talks.".into()
-                },
+                match speaker {
+                    Some(_) if single => "+ Mark speech",
+                    Some(_) => "+ Mark a solo moment",
+                    None => "+ Room tone",
+                }
+                .into(),
+                match speaker {
+                    Some(_) if single => "Mark about 2 seconds of clear speech.",
+                    Some(_) => "Mark about 2 seconds where only this speaker talks.",
+                    None => "Mark a quiet moment where nobody talks.",
+                }
+                .into(),
                 LegacyButton::MarkExample(speaker),
                 false,
             ),

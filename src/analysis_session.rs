@@ -814,6 +814,23 @@ mod tests {
         updates
     }
 
+    /// Polls until preparation, checks and automatic analysis rest; counts installed analyses.
+    fn idle(session: &mut AnalysisSession, project: &mut Project) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut installed = 0;
+        while session.is_preparing()
+            || session.is_checking()
+            || session.awaits_auto()
+            || session.is_busy()
+        {
+            installed +=
+                usize::from(session.poll(Some(&mut *project)) == Some(AnalysisUpdate::Installed));
+            assert!(Instant::now() < deadline, "{:?}", session.error);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        installed
+    }
+
     #[test]
     fn analysis_installs_then_sound_and_example_edits_drive_staleness() {
         let (root, mut project, _audio) = fixture::session();
@@ -1014,22 +1031,6 @@ mod tests {
         let mut session = AnalysisSession::preparing_with_auto_start();
         session.reset(Some(&project));
         session.prepare(&project);
-        let idle = |session: &mut AnalysisSession, project: &mut Project| {
-            let deadline = Instant::now() + Duration::from_secs(30);
-            let mut installed = 0;
-            while session.is_preparing()
-                || session.is_checking()
-                || session.awaits_auto()
-                || session.is_busy()
-            {
-                installed += usize::from(
-                    session.poll(Some(&mut *project)) == Some(AnalysisUpdate::Installed),
-                );
-                assert!(Instant::now() < deadline, "{:?}", session.error);
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            installed
-        };
         assert_eq!(idle(&mut session, &mut project), 1);
         assert!(session.is_current(&project));
 
@@ -1071,6 +1072,131 @@ mod tests {
         session.cancel();
         assert_eq!(idle(&mut session, &mut project), 0);
         assert!(session.stale);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_track_analyzes_itself_from_one_speech_and_one_room_tone_example() {
+        let (root, two_tracks, _audio) = fixture::session();
+        let mut project = Project::create(
+            root.join("one-track.cleanslate"),
+            two_tracks.source_paths()[..1].to_vec(),
+        )
+        .unwrap();
+        project.set_supplied_alignment(true).unwrap();
+        let speaker = project.sources[0].speaker_id;
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        assert_eq!(idle(&mut session, &mut project), 0);
+
+        // Room tone alone is not enough, and no doomed run is attempted.
+        project
+            .add_reference_label(
+                TimeRange::new(0, TICKS_PER_SECOND / 4).unwrap(),
+                vec![],
+                &[],
+            )
+            .unwrap();
+        session.mark_stale();
+        assert_eq!(idle(&mut session, &mut project), 0);
+        let report = session.example_report().unwrap();
+        assert!(report.room_tone && report.missing_speakers == [speaker]);
+        assert!(session.result.is_none() && session.error.is_none());
+
+        // The track's speaker talks from 0.5 to 1.5 seconds.
+        project
+            .add_reference_label(
+                TimeRange::new(TICKS_PER_SECOND / 2, TICKS_PER_SECOND * 3 / 2).unwrap(),
+                vec![speaker],
+                &[],
+            )
+            .unwrap();
+        session.mark_stale();
+        assert_eq!(idle(&mut session, &mut project), 1, "{:?}", session.error);
+        assert!(session.example_report().unwrap().ready());
+        assert!(session.is_current(&project));
+        assert!(session.current_snapshot(&project, false).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_last_example_keeps_the_stale_preview_until_it_is_restored() {
+        let (root, mut project, _audio) = fixture::session();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        assert_eq!(idle(&mut session, &mut project), 1);
+        let preview = session.preview.clone();
+        assert!(preview.is_some());
+        let speaker = project.sources[1].speaker_id;
+        let example = |project: &Project, speakers: &[crate::SpeakerId]| {
+            project
+                .reference_labels()
+                .iter()
+                .find(|label| label.active_speakers == speakers)
+                .unwrap()
+                .id
+        };
+        // Blocked: nothing ran, the last preview is shown stale and cannot be exported.
+        let blocked = |session: &mut AnalysisSession, project: &mut Project| {
+            assert_eq!(idle(session, project), 0, "an example is missing");
+            assert!(session.stale && session.error.is_none());
+            assert_eq!(session.preview, preview);
+            assert!(!session.can_render(project));
+            assert!(session.current_snapshot(project, false).is_err());
+            session.example_report().unwrap().clone()
+        };
+        let resumed = |session: &mut AnalysisSession, project: &mut Project| {
+            assert!(session.running().is_none(), "debounced");
+            assert_eq!(idle(session, project), 1, "{:?}", session.error);
+            assert!(session.is_current(project));
+            assert!(session.current_snapshot(project, false).is_ok());
+        };
+
+        // Deleting a speaker's only solo example cancels the run in flight.
+        session.request_analysis(&project);
+        let in_flight = session.running.as_ref().unwrap().cancelled.clone();
+        project
+            .remove_reference_label(example(&project, &[speaker]))
+            .unwrap();
+        session.mark_stale();
+        assert!(in_flight.load(Ordering::Relaxed));
+        assert_eq!(
+            blocked(&mut session, &mut project).missing_speakers,
+            [speaker]
+        );
+
+        // Undo restores the example and analysis resumes; redo removes it again.
+        assert!(project.undo_reference_labels().unwrap());
+        session.mark_stale();
+        resumed(&mut session, &mut project);
+        assert!(project.redo_reference_labels().unwrap());
+        session.mark_stale();
+        assert_eq!(
+            blocked(&mut session, &mut project).missing_speakers,
+            [speaker]
+        );
+        assert!(project.undo_reference_labels().unwrap());
+        session.mark_stale();
+        resumed(&mut session, &mut project);
+
+        // The only room-tone example, restored by marking it again.
+        project
+            .remove_reference_label(example(&project, &[]))
+            .unwrap();
+        session.mark_stale();
+        let report = blocked(&mut session, &mut project);
+        assert!(!report.room_tone && report.missing_speakers.is_empty());
+        project
+            .add_reference_label(
+                TimeRange::new(0, TICKS_PER_SECOND / 4).unwrap(),
+                vec![],
+                &[],
+            )
+            .unwrap();
+        session.mark_stale();
+        resumed(&mut session, &mut project);
         std::fs::remove_dir_all(root).unwrap();
     }
 

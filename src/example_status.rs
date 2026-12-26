@@ -90,6 +90,64 @@ pub(crate) fn example_status(
     }
 }
 
+/// What is marked so far, and what analysis still waits for. `None` once every speaker
+/// and room tone have an example. `missing` lists the speakers without a solo example.
+pub(crate) fn progress(
+    speakers: usize,
+    missing: &[SpeakerId],
+    room_tone: bool,
+    automatic: bool,
+) -> Option<String> {
+    if missing.is_empty() && room_tone {
+        return None;
+    }
+    // One track has nobody to tell apart, so it gets no count and no speaker number.
+    let single = speakers == 1;
+    let mut marked = match (single, missing.is_empty()) {
+        (true, true) => "Speech".to_owned(),
+        (true, false) => String::new(),
+        (false, _) => format!(
+            "{} of {speakers} speakers",
+            speakers.saturating_sub(missing.len())
+        ),
+    };
+    if room_tone {
+        marked.push_str(if marked.is_empty() {
+            "Room tone"
+        } else {
+            " + room tone"
+        });
+    }
+    if marked.is_empty() {
+        marked.push_str("Nothing");
+    }
+    let names: Vec<_> = missing
+        .iter()
+        .map(|speaker| format!("Speaker {}", speaker.0))
+        .collect();
+    let mut waiting = match names.as_slice() {
+        [] => vec![],
+        [_] if single => vec!["speech has 1 example".to_owned()],
+        [one] => vec![format!("{one} has 1 example")],
+        [first @ .., last] => vec![format!(
+            "{} and {last} have 1 example each",
+            first.join(", ")
+        )],
+    };
+    if !room_tone {
+        waiting.push("room tone is marked".to_owned());
+    }
+    Some(format!(
+        "{marked} marked — {} once {}",
+        if automatic {
+            "analysis will start automatically"
+        } else {
+            "Analyze is ready"
+        },
+        waiting.join(" and ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +212,43 @@ mod tests {
         }
         assert_eq!(state(&project, None, Some(&report)), ExampleState::Needed);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn progress_names_what_analysis_still_waits_for() {
+        let speakers = [SpeakerId(1), SpeakerId(2), SpeakerId(3)];
+        assert_eq!(progress(3, &[], true, true), None);
+        assert_eq!(
+            progress(3, &speakers[1..], true, true).unwrap(),
+            "1 of 3 speakers + room tone marked — analysis will start automatically once Speaker 2 and Speaker 3 have 1 example each"
+        );
+        assert_eq!(
+            progress(3, &speakers, false, true).unwrap(),
+            "0 of 3 speakers marked — analysis will start automatically once Speaker 1, Speaker 2 and Speaker 3 have 1 example each and room tone is marked"
+        );
+        // Deleting the last example of one speaker names that single item.
+        assert_eq!(
+            progress(3, &speakers[2..], true, true).unwrap(),
+            "2 of 3 speakers + room tone marked — analysis will start automatically once Speaker 3 has 1 example"
+        );
+        assert_eq!(
+            progress(3, &[], false, false).unwrap(),
+            "3 of 3 speakers marked — Analyze is ready once room tone is marked"
+        );
+
+        // One track: no count and no speaker number.
+        assert_eq!(progress(1, &[], true, true), None);
+        assert_eq!(
+            progress(1, &speakers[..1], false, true).unwrap(),
+            "Nothing marked — analysis will start automatically once speech has 1 example and room tone is marked"
+        );
+        assert_eq!(
+            progress(1, &speakers[..1], true, true).unwrap(),
+            "Room tone marked — analysis will start automatically once speech has 1 example"
+        );
+        assert_eq!(
+            progress(1, &[], false, true).unwrap(),
+            "Speech marked — analysis will start automatically once room tone is marked"
+        );
     }
 }
