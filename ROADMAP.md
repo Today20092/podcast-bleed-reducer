@@ -36,6 +36,10 @@ Menu redesign (60), shared action/shortcut registration (63) and the toolbar ico
 
 Check each ticket for its latest status. This list describes agreed work, not a claim that every item is finished or available in a published build.
 
+## Accepted, not started
+
+**Fewer hand-marked examples (2026-12-27).** The [automatic ownership specification](.scratch/automatic-ownership/spec.md) covers an automatic draft after import, better handling of echoey rooms and quiet overlap, and an optional voiceprint check. A larger overlap model follows only if those leave audible mistakes. There is no delivery date.
+
 ## Future possibilities
 
 These ideas need investigation and an agreed specification before implementation. They have no delivery date and are not release requirements. [Plugin discovery 67](.scratch/offline-supervised-editor/issues/67-live-clap-vst3-discovery.md) is retained as history; its Smart Gate and Podcast follow-up is paused. The [product opportunities research](docs/research/podcast-bleed-product-opportunities-2026-10-22.md) records additional proposals for discussion.
