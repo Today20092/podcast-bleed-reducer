@@ -300,3 +300,295 @@ fn explicit_quiet_overlap_reference_preserves_speech_even_below_loud_bleed() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+fn evaluate_fixture(fixture: &fixture::RoomFixture) -> String {
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &fixture.project,
+            &fixture.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &fixture.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let mut lines = vec![];
+    for interval in &fixture.truth {
+        let mid = interval.start + (interval.end - interval.start) / 2;
+        let estimates = ownership.estimates_at(mid).unwrap();
+        let states = temporal.states_at(mid).unwrap();
+        let probs: Vec<String> = estimates
+            .iter()
+            .map(|e| e.probability.map_or("none".into(), |p| format!("{p:.3}")))
+            .collect();
+        let wanted_cuts: usize = interval
+            .active
+            .iter()
+            .filter(|&&track| states[track] == rust_app::TemporalTrackState::Absent)
+            .count();
+        let bleed_leaks: usize = (0..fixture.project.sources.len())
+            .filter(|track| {
+                !interval.active.contains(track)
+                    && states[*track] == rust_app::TemporalTrackState::Owned
+            })
+            .count();
+        lines.push(format!(
+            "  {} ({}) active={:?} probs=[{}] states={:?} wanted_cuts={} bleed_leaks={}",
+            interval.label,
+            if interval.evaluation_only {
+                "eval"
+            } else {
+                "train"
+            },
+            interval.active,
+            probs.join(", "),
+            states,
+            wanted_cuts,
+            bleed_leaks
+        ));
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn room_fixtures_match_intended_delays_levels_and_echo_tails() {
+    let echo = fixture::echo_session();
+    let bleed_rms = fixture::rms_over_ms(&echo.audio[1], 700, 1800);
+    let tail_rms = fixture::rms_over_ms(&echo.audio[1], 2050, 2280);
+    let floor_rms = fixture::rms_over_ms(&echo.audio[1], 50, 400);
+    assert!(
+        bleed_rms > floor_rms * 10.0,
+        "echo bleed={bleed_rms} floor={floor_rms}"
+    );
+    assert!(
+        tail_rms > floor_rms * 3.0,
+        "echo tail={tail_rms} floor={floor_rms}"
+    );
+    assert!(
+        tail_rms < bleed_rms,
+        "echo tail={tail_rms} must decay below bleed={bleed_rms}"
+    );
+    std::fs::remove_dir_all(echo.root).unwrap();
+
+    let latency = fixture::fixed_channel_latency_session();
+    let (lag_s0, r2_s0) =
+        fixture::measure_delay_samples(&latency.audio[0], &latency.audio[1], 600, 1400, 160);
+    let (lag_s1, r2_s1) =
+        fixture::measure_delay_samples(&latency.audio[0], &latency.audio[1], 2100, 2900, 160);
+    assert_eq!(lag_s0, 104, "r2_s0={r2_s0}");
+    // Track 0 hears speaker 1 at +24 samples while track 1 hears speaker 1 at +80 samples,
+    // so track 0 receives BOTH speakers first (positive lag on both).
+    assert_eq!(lag_s1, 56, "r2_s1={r2_s1}");
+    assert!(r2_s0 > 0.9 && r2_s1 > 0.9);
+    std::fs::remove_dir_all(latency.root).unwrap();
+
+    let loud = fixture::loud_neighbor_session();
+    let bleed_on_mic1 = fixture::rms_over_ms(&loud.audio[1], 600, 1400);
+    let local_on_mic1 = fixture::rms_over_ms(&loud.audio[1], 2100, 2900);
+    assert!(
+        bleed_on_mic1 > local_on_mic1,
+        "bleed_on_mic1={bleed_on_mic1} must exceed local_on_mic1={local_on_mic1}"
+    );
+    std::fs::remove_dir_all(loud.root).unwrap();
+
+    let third = fixture::two_into_third_session();
+    assert_eq!(third.project.sources.len(), 3);
+    let (lag_02, r2_02) =
+        fixture::measure_delay_samples(&third.audio[0], &third.audio[2], 600, 1400, 160);
+    let (lag_12, r2_12) =
+        fixture::measure_delay_samples(&third.audio[1], &third.audio[2], 1900, 2700, 160);
+    assert_eq!(lag_02, 16, "r2_02={r2_02}");
+    assert_eq!(lag_12, 48, "r2_12={r2_12}");
+    let bleed_third = fixture::rms_over_ms(&third.audio[2], 4400, 5200);
+    let floor_third = fixture::rms_over_ms(&third.audio[2], 50, 400);
+    assert!(bleed_third > floor_third * 100.0);
+    std::fs::remove_dir_all(third.root).unwrap();
+
+    let moved = fixture::moved_mic_session();
+    let (lag_before, _) =
+        fixture::measure_delay_samples(&moved.audio[0], &moved.audio[1], 600, 1700, 160);
+    let (lag_after, _) =
+        fixture::measure_delay_samples(&moved.audio[0], &moved.audio[1], 4600, 5700, 160);
+    let rms_before = fixture::rms_over_ms(&moved.audio[1], 600, 1700);
+    let rms_after = fixture::rms_over_ms(&moved.audio[1], 4600, 5700);
+    assert_eq!(lag_before, 16);
+    assert_eq!(lag_after, 64);
+    assert!(
+        rms_after > rms_before * 2.5,
+        "rms_after={rms_after} rms_before={rms_before}"
+    );
+    std::fs::remove_dir_all(moved.root).unwrap();
+
+    for gain in [0.25_f32, 0.15, 0.08] {
+        let q = fixture::quiet_overlap_session(gain);
+        let solo1 = fixture::rms_over_ms(&q.audio[1], 2100, 2700);
+        let overlap1 = fixture::rms_over_ms(&q.audio[1], 3350, 3650);
+        assert!(
+            overlap1 < solo1,
+            "gain={gain} overlap1={overlap1} solo1={solo1}"
+        );
+        std::fs::remove_dir_all(q.root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "Prints baseline ownership numbers for automatic-ownership ticket 02"]
+fn print_room_fixture_baseline_report() {
+    let cases = [
+        ("echo_300ms", fixture::echo_session()),
+        (
+            "fixed_channel_latency_5ms",
+            fixture::fixed_channel_latency_session(),
+        ),
+        ("loud_neighbor_1_1x", fixture::loud_neighbor_session()),
+        ("two_into_third", fixture::two_into_third_session()),
+        ("moved_mic", fixture::moved_mic_session()),
+        ("quiet_overlap_0_25", fixture::quiet_overlap_session(0.25)),
+        ("quiet_overlap_0_15", fixture::quiet_overlap_session(0.15)),
+        ("quiet_overlap_0_08", fixture::quiet_overlap_session(0.08)),
+    ];
+    for (name, f) in cases {
+        println!("CASE {name}\n{}", evaluate_fixture(&f));
+        std::fs::remove_dir_all(f.root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "Known echo-tail bleed leak (p=1.000 on silent track 1); targeted by automatic-ownership ticket 08"]
+fn echo_tail_does_not_keep_absent_track_open() {
+    let f = fixture::echo_session();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let tail = f.truth.iter().find(|t| t.label == "echo_tail").unwrap();
+    let mid = tail.start + (tail.end - tail.start) / 2;
+    let states = temporal.states_at(mid).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert_eq!(states[1], rust_app::TemporalTrackState::Absent);
+}
+
+#[test]
+#[ignore = "Known loud-neighbor overlap cut (both tracks Absent); targeted by automatic-ownership ticket 09 and 12"]
+fn loud_neighbor_overlap_keeps_both_tracks_owned() {
+    let f = fixture::loud_neighbor_session();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let overlap = f
+        .truth
+        .iter()
+        .find(|t| t.label == "heldout_overlap")
+        .unwrap();
+    let mid = overlap.start + (overlap.end - overlap.start) / 2;
+    let states = temporal.states_at(mid).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert!(
+        states
+            .iter()
+            .all(|s| *s == rust_app::TemporalTrackState::Owned),
+        "{states:?}"
+    );
+}
+
+#[test]
+#[ignore = "Known two-into-third overlap cut (active tracks Absent); targeted by automatic-ownership ticket 09 and 12"]
+fn two_into_third_keeps_talkers_owned_and_third_absent() {
+    let f = fixture::two_into_third_session();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let eval = f
+        .truth
+        .iter()
+        .find(|t| t.label == "two_into_third")
+        .unwrap();
+    let mid = eval.start + (eval.end - eval.start) / 2;
+    let states = temporal.states_at(mid).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert_eq!(
+        states,
+        [
+            rust_app::TemporalTrackState::Owned,
+            rust_app::TemporalTrackState::Owned,
+            rust_app::TemporalTrackState::Absent
+        ]
+    );
+}
+
+#[test]
+#[ignore = "Known quiet-overlap cut at gain 0.25 and 0.15; targeted by automatic-ownership ticket 09 (0.08 covered by unlabelled_quiet_overlap_remains_a_quality_qualification_gate)"]
+fn quiet_overlap_at_0_25_and_0_15_keeps_quiet_speaker_owned() {
+    for gain in [0.25_f32, 0.15] {
+        let f = fixture::quiet_overlap_session(gain);
+        let ownership = SessionOwnershipCache::default()
+            .analyze_acoustic(
+                &f.project,
+                &f.audio,
+                OwnershipTrainingSettings::default(),
+                None,
+            )
+            .unwrap();
+        let temporal = rust_app::TemporalOwnershipCache::default()
+            .optimize(
+                &f.project,
+                &ownership,
+                rust_app::TemporalSettings::default(),
+                None,
+            )
+            .unwrap();
+        let eval = f.truth.iter().find(|t| t.label == "quiet_overlap").unwrap();
+        let mid = eval.start + (eval.end - eval.start) / 2;
+        let states = temporal.states_at(mid).unwrap();
+        std::fs::remove_dir_all(f.root).unwrap();
+        assert_eq!(
+            states[1],
+            rust_app::TemporalTrackState::Owned,
+            "gain={gain} states={states:?}"
+        );
+    }
+}
