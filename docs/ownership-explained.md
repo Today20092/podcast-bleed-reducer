@@ -151,6 +151,8 @@ Missing or invalid analysis evidence keeps full volume. See the [gain-envelope c
 
 Display, Processed audition and export use the same final gain curve. Removed audition plays what processing takes away.
 
+When track level matching is on, each track also gets one constant gain, so everyone is about equally loud while they talk. It is measured only where that person speaks. See [track level matching](effective-envelopes.md#track-level-matching).
+
 ## What should you do when the result is wrong?
 
 Add labels when the tool needs better examples. Analysis updates by itself after label changes unless Auto-update is off.

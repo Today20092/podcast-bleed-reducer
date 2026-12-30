@@ -527,7 +527,7 @@ impl Project {
 
     pub(crate) fn sound_identity(&self) -> io::Result<String> {
         let data = serde_json::to_vec(&(
-            crate::effective_envelope::EFFECTIVE_ENVELOPE_RECIPE,
+            crate::effective_envelope::sound_recipe(self.parameters.level_match),
             &self.sources,
             self.supplied_alignment,
             &self.references,

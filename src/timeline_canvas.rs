@@ -348,7 +348,9 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
                         let Some(gains) = envelope.gain_bounds_time(peak.start, peak.end) else {
                             continue;
                         };
-                        let (min, max) = processed_peak((peak.min, peak.max), gains);
+                        let level = envelope.level();
+                        let (min, max) =
+                            processed_peak((peak.min * level, peak.max * level), gains);
                         let x = self.viewport.x_for_sample(peak.start, width);
                         builder.move_to(Point::new(x, center - max * scale));
                         builder.line_to(Point::new(x, center - min * scale));

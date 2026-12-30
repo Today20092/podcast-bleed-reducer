@@ -413,10 +413,12 @@ pub enum AuditionMode {
     Removed,
 }
 
-fn audition_sample(source: f32, gain: f32, mode: AuditionMode, monitor: f32) -> f32 {
+/// `gain` is the curve and `level` the constant track gain. Removed is what the curve takes away,
+/// at the recorded level.
+fn audition_sample(source: f32, gain: f32, level: f32, mode: AuditionMode, monitor: f32) -> f32 {
     let sample = match mode {
         AuditionMode::Original => source,
-        AuditionMode::Processed => source * gain,
+        AuditionMode::Processed => source * gain * level,
         AuditionMode::Removed => source * (1.0 - gain),
     };
     sample * monitor
@@ -936,9 +938,10 @@ impl AuditionSource {
                 continue;
             }
             let mut gains = [1.0; CONTROL_BLOCK];
+            let level = self.envelopes.get(track).map_or(1.0, GainEnvelope::level);
             if self.mode != AuditionMode::Original
                 && let Some(envelope) = self.envelopes.get(track)
-                && let Err(error) = envelope.apply(
+                && let Err(error) = envelope.apply_curve(
                     self.sample_rate.get(),
                     self.position as u64,
                     &mut gains[..count],
@@ -949,7 +952,7 @@ impl AuditionSource {
                 return;
             }
             for ((mixed, &sample), gain) in mixed.iter_mut().zip(&samples[offset..]).zip(gains) {
-                *mixed += audition_sample(sample, gain, self.mode, self.monitor);
+                *mixed += audition_sample(sample, gain, level, self.mode, self.monitor);
             }
         }
         self.mixed_start = self.position;
@@ -1827,11 +1830,11 @@ mod tests {
         let gain = 0.25;
         let monitor = 0.5;
         assert_eq!(
-            audition_sample(source, gain, AuditionMode::Original, monitor),
+            audition_sample(source, gain, 1.0, AuditionMode::Original, monitor),
             0.4
         );
-        let processed = audition_sample(source, gain, AuditionMode::Processed, monitor);
-        let removed = audition_sample(source, gain, AuditionMode::Removed, monitor);
+        let processed = audition_sample(source, gain, 1.0, AuditionMode::Processed, monitor);
+        let removed = audition_sample(source, gain, 1.0, AuditionMode::Removed, monitor);
         assert_eq!(processed, 0.1);
         assert_eq!(removed, 0.3);
         assert_eq!(processed + removed, 0.4);
@@ -1975,7 +1978,7 @@ mod tests {
                 let position = controls.position.load(Ordering::Relaxed);
                 controls.set_solo(solo);
                 assert_eq!(controls.position.load(Ordering::Relaxed), position);
-                let expected = audition_sample(sum, 0.25, mode, 0.5);
+                let expected = audition_sample(sum, 0.25, 1.0, mode, 0.5);
                 for frame in block * CONTROL_BLOCK..(block + 1) * CONTROL_BLOCK {
                     assert!((next_at(&mut playback, frame).unwrap() - expected).abs() < 1e-6);
                 }
@@ -2089,7 +2092,13 @@ mod tests {
                     .iter()
                     .zip(&envelopes)
                     .map(|(samples, envelope)| {
-                        audition_sample(samples[position], envelope.gain_at(position), mode, 0.5)
+                        audition_sample(
+                            samples[position],
+                            envelope.gain_at(position),
+                            1.0,
+                            mode,
+                            0.5,
+                        )
                     })
                     .sum::<f32>();
                 assert_eq!(next_at(&mut source, position), Some(expected));
@@ -2100,7 +2109,13 @@ mod tests {
                     .iter()
                     .zip(&envelopes)
                     .map(|(samples, envelope)| {
-                        audition_sample(samples[position], envelope.gain_at(position), mode, 0.5)
+                        audition_sample(
+                            samples[position],
+                            envelope.gain_at(position),
+                            1.0,
+                            mode,
+                            0.5,
+                        )
                     })
                     .sum::<f32>();
                 assert_eq!(next_at(&mut source, position), Some(expected));

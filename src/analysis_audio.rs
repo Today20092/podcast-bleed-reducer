@@ -1,5 +1,8 @@
 //! Bounded native decoding into verified, disk-backed analysis-only copies.
-use crate::{RenderBlocker, SourceMetadata, storage::check_cancelled};
+use crate::{
+    LoudnessProfile, RenderBlocker, SourceMetadata, speech_level::LoudnessMeter,
+    storage::check_cancelled,
+};
 use rubato::{
     Fft, FixedSync, Resampler, WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
 };
@@ -9,7 +12,10 @@ use std::{
     io::{BufWriter, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 pub const ANALYSIS_SAMPLE_RATE: u32 = 16_000;
@@ -17,6 +23,7 @@ pub const AUDIO_DECODER_RECIPE: &str =
     "bwavfile-2.0.1-pcm-f32/symphonia-0.6.1-mono-f64-to-f32-timing-v3";
 pub const ANALYSIS_RESAMPLER_RECIPE: &str =
     "rubato-5.1.0-fft-fixed-in-checked-rational-pow2-max4096-sub2-delay-ceil-tail-v2";
+const LOUDNESS_FILE: &str = "loudness.bin";
 static STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -39,6 +46,8 @@ pub struct PreparedAnalysisAudio {
     pub identity: AnalysisAudioIdentity,
     path: PathBuf,
     audio_sha256: String,
+    /// Native-rate loudness of the source, measured for the 16 kHz analysis copy only.
+    pub(crate) loudness: Option<Arc<LoudnessProfile>>,
 }
 impl PreparedAnalysisAudio {
     pub fn path(&self) -> &Path {
@@ -188,12 +197,13 @@ pub(crate) fn prepare_source_at_rate_in(
 /// unchanged stamp after decoding means the decoded audio has that fingerprint.
 pub(crate) fn prepare_fingerprinted_source_in(
     source: &crate::AudioSource,
-    (fingerprint, source_stamp): (&str, &crate::SourceStamp),
+    identity: (&str, &crate::SourceStamp),
     cache: &Path,
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
     decoded_frames: &mut dyn FnMut(u32, u64),
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
+    let (fingerprint, source_stamp) = identity;
     if output_rate == 0 {
         return Err(RenderBlocker("playback rate must be nonzero".into()));
     }
@@ -210,7 +220,14 @@ pub(crate) fn prepare_fingerprinted_source_in(
         .as_bytes(),
     );
     let destination = cache.join(key);
-    if let Some(audio) = read_cached(&destination, fingerprint, output_rate, cancelled)? {
+    if let Some(mut audio) = read_cached(&destination, fingerprint, output_rate, cancelled)? {
+        if output_rate == ANALYSIS_SAMPLE_RATE && audio.loudness.is_none() {
+            // Copies made before level matching have no profile. Decode once more, then keep it.
+            let profile = measure_source(source, identity, cancelled, decoded_frames)?;
+            let _ =
+                crate::storage::atomic_save(&destination.join(LOUDNESS_FILE), &profile.to_bytes());
+            audio.loudness = Some(Arc::new(profile));
+        }
         return Ok(audio);
     }
     check_cancelled(cancelled)?;
@@ -224,7 +241,13 @@ pub(crate) fn prepare_fingerprinted_source_in(
     fs::create_dir(&staging.0)?;
     let mut writer = Some(BufWriter::new(File::create(staging.0.join("audio.f32"))?));
     let mut converter = None;
+    let mut meter = None;
     let decoded = crate::audio_io::decode_source_chunks(source, cancelled, |rate, packet| {
+        if output_rate == ANALYSIS_SAMPLE_RATE {
+            meter
+                .get_or_insert_with(|| LoudnessMeter::new(rate))
+                .feed(packet)?;
+        }
         if converter.is_none() {
             converter = Some(StreamResampler::new(
                 rate,
@@ -244,6 +267,13 @@ pub(crate) fn prepare_fingerprinted_source_in(
         return Err(RenderBlocker(
             "decoded source count changed during analysis preparation".into(),
         ));
+    }
+    let loudness = meter
+        .map(|meter: LoudnessMeter| meter.finish(fingerprint, decoded.metadata.grid))
+        .transpose()?
+        .map(Arc::new);
+    if let Some(profile) = &loudness {
+        fs::write(staging.0.join(LOUDNESS_FILE), profile.to_bytes())?;
     }
     let identity = AnalysisAudioIdentity {
         source_fingerprint: fingerprint.into(),
@@ -290,7 +320,35 @@ pub(crate) fn prepare_fingerprinted_source_in(
         let invalid = cache.join(format!(".invalid-{}-{stamp}-{nonce}", std::process::id()));
         fs::rename(&destination, invalid)?;
     }
-    publish_staging(&staging.0, &destination, manifest, cancelled)
+    let audio = publish_staging(&staging.0, &destination, manifest, cancelled)?;
+    Ok(PreparedAnalysisAudio { loudness, ..audio })
+}
+
+/// Loudness of a source whose analysis copy already exists.
+fn measure_source(
+    source: &crate::AudioSource,
+    (fingerprint, stamp): (&str, &crate::SourceStamp),
+    cancelled: Option<&AtomicBool>,
+    decoded_frames: &mut dyn FnMut(u32, u64),
+) -> Result<LoudnessProfile, RenderBlocker> {
+    let mut meter = None;
+    let mut frames = 0;
+    let decoded = crate::audio_io::decode_source_chunks(source, cancelled, |rate, packet| {
+        meter
+            .get_or_insert_with(|| LoudnessMeter::new(rate))
+            .feed(packet)?;
+        frames += packet.len() as u64;
+        decoded_frames(rate, frames);
+        Ok(())
+    })?;
+    if crate::SourceStamp::read_source(source)? != *stamp {
+        return Err(RenderBlocker(
+            "source changed during loudness measurement".into(),
+        ));
+    }
+    meter
+        .ok_or_else(|| RenderBlocker("source contains no audio".into()))?
+        .finish(fingerprint, decoded.metadata.grid)
 }
 
 /// The staged samples were hashed as they were written and synced, so they are not read back.
@@ -315,6 +373,7 @@ fn publish_staging(
         identity: manifest.identity,
         path: destination.join("audio.f32"),
         audio_sha256: manifest.audio_sha256,
+        loudness: None,
     })
 }
 
@@ -379,10 +438,16 @@ fn read_cached(
         return Ok(None);
     }
     check_cancelled(cancelled)?;
+    let loudness = (output_rate == ANALYSIS_SAMPLE_RATE)
+        .then(|| fs::read(directory.join(LOUDNESS_FILE)).ok())
+        .flatten()
+        .and_then(|bytes| LoudnessProfile::from_bytes(&bytes, source, id.source.grid))
+        .map(Arc::new);
     Ok(Some(PreparedAnalysisAudio {
         identity: manifest.identity,
         path,
         audio_sha256: manifest.audio_sha256,
+        loudness,
     }))
 }
 

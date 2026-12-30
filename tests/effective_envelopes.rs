@@ -246,6 +246,7 @@ fn live_gap_setting_persists_and_human_absence_remains_authoritative() {
             &current,
             rust_app::project_fade_settings(&project).unwrap(),
             None,
+            None,
         )
         .unwrap();
     let middle = OWNERSHIP_FRAME_TICKS * 42;
@@ -261,6 +262,7 @@ fn live_gap_setting_persists_and_human_absence_remains_authoritative() {
             &project,
             &current,
             rust_app::project_fade_settings(&project).unwrap(),
+            None,
             None,
         )
         .unwrap();
@@ -324,6 +326,7 @@ fn live_gap_setting_persists_and_human_absence_remains_authoritative() {
             &truth,
             rust_app::project_fade_settings(&project).unwrap(),
             None,
+            None,
         )
         .unwrap();
     let unheld = cache
@@ -334,6 +337,7 @@ fn live_gap_setting_persists_and_human_absence_remains_authoritative() {
                 minimum_gap: rust_app::TICKS_PER_SECOND / 100,
                 ..rust_app::project_fade_settings(&project).unwrap()
             },
+            None,
             None,
         )
         .unwrap();
@@ -430,12 +434,12 @@ fn automatic_envelopes_have_exact_bounds_and_evaluate_the_same_after_reload() {
         minimum_gap: 0,
     };
     let effective = rust_app::EffectiveEnvelopeCache::default()
-        .update(&project, &current, settings, None)
+        .update(&project, &current, settings, None, None)
         .unwrap();
     let envelope = &effective.envelopes[0];
     let reopened = rust_app::Project::open(project.path()).unwrap();
     let restored = rust_app::EffectiveEnvelopeCache::default()
-        .update(&reopened, &current, settings, None)
+        .update(&reopened, &current, settings, None, None)
         .unwrap();
     assert_eq!(restored.cache_key, effective.cache_key);
     let mut cursor = rust_app::GainCursor::default();
@@ -509,7 +513,9 @@ fn cancelled_jobs_do_not_install_and_changed_sources_require_explicit_rebind() {
         minimum_gap: 0,
     };
     let mut cache = rust_app::EffectiveEnvelopeCache::default();
-    let accepted = cache.update(&project, &current, settings, None).unwrap();
+    let accepted = cache
+        .update(&project, &current, settings, None, None)
+        .unwrap();
     assert!(
         cache
             .update(
@@ -519,6 +525,7 @@ fn cancelled_jobs_do_not_install_and_changed_sources_require_explicit_rebind() {
                     attenuation: 0.125,
                     ..settings
                 },
+                None,
                 Some(&AtomicBool::new(true))
             )
             .is_err()
@@ -534,22 +541,34 @@ fn cancelled_jobs_do_not_install_and_changed_sources_require_explicit_rebind() {
             .unwrap();
     writer.write_frames(&vec![100_i16; 153600]).unwrap();
     writer.end().unwrap();
-    assert!(cache.update(&project, &current, settings, None).is_err());
+    assert!(
+        cache
+            .update(&project, &current, settings, None, None)
+            .is_err()
+    );
     assert!(Arc::ptr_eq(cache.last_completed().unwrap(), &accepted));
     let mut reopened = rust_app::Project::open(project.path()).unwrap();
     reopened.relink(0, path).unwrap();
     assert_eq!(reopened.pending_source_reviews(), &[track]);
-    assert!(cache.update(&reopened, &current, settings, None).is_err());
+    assert!(
+        cache
+            .update(&reopened, &current, settings, None, None)
+            .is_err()
+    );
     reopened.review_and_rebind_source(track).unwrap();
     reopened.set_supplied_alignment(true).unwrap();
     assert!(
-        cache.update(&reopened, &current, settings, None).is_err(),
+        cache
+            .update(&reopened, &current, settings, None, None)
+            .is_err(),
         "reviewed sources cannot authorize old automatic analysis on changed audio"
     );
     let fresh = TemporalOwnershipCache::default()
         .optimize_project_evidence(&reopened, &grid, TemporalSettings::default(), None)
         .unwrap();
-    let rebuilt = cache.update(&reopened, &fresh, settings, None).unwrap();
+    let rebuilt = cache
+        .update(&reopened, &fresh, settings, None, None)
+        .unwrap();
     assert!(rebuilt.analysis_current);
     std::fs::remove_dir_all(root).unwrap();
 }

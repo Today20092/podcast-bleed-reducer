@@ -37,6 +37,7 @@ nalgebra = { version = "=0.35.0", default-features = false, features = ["std"] }
 cleanslate-ownership-model = { path = "crates/ownership-model" }
 rubato = "=5.1.0"
 symphonia = { version = "=0.6.1", default-features = false, features = ["aiff", "wav", "pcm", "flac", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis"] }
+ebur128 = "=0.1.11"
 
 [build-dependencies]
 winresource = "0.1"

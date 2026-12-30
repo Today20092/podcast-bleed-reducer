@@ -9,7 +9,22 @@ use std::sync::atomic::AtomicBool;
 pub const EFFECTIVE_ENVELOPE_RECIPE: &str =
     "finite-smootherstep5-zero-fades-mute-live-bounded-gap-source-time-halfopen-v6";
 
+/// The recipe that identifies a sound, with or without level matching.
+pub(crate) fn sound_recipe(level_match: bool) -> std::borrow::Cow<'static, str> {
+    if level_match {
+        format!(
+            "{EFFECTIVE_ENVELOPE_RECIPE}/{}",
+            crate::speech_level::LEVEL_MATCH_RECIPE
+        )
+        .into()
+    } else {
+        EFFECTIVE_ENVELOPE_RECIPE.into()
+    }
+}
+
 /// Linear attenuation on this envelope's source-frame grid, with project-time queries.
+/// Every gain query answers from this curve, between zero and unity. The constant track
+/// [`Self::level`] is separate and is part of the processed sound.
 /// The current effective-envelope path evaluates the automatic gain curve;
 /// legacy point envelopes retain their sample-grid interpolation behavior.
 /// See the [effective-envelope contract](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/effective-envelopes.md).
@@ -19,6 +34,8 @@ pub struct GainEnvelope {
     pub(crate) sample_count: usize,
     pub(crate) sample_rate: u32,
     pub(crate) points: Vec<GainPoint>,
+    /// Linear track gain from level matching; unity without it.
+    pub(crate) level: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +79,7 @@ impl GainEnvelope {
             sample_rate: grid.sample_rate,
             points: vec![],
             effective: Some(effective),
+            level: 1.0,
         })
     }
     /// Construct constant linear gain on a grid of `sample_count` frames at `sample_rate` Hz.
@@ -87,7 +105,13 @@ impl GainEnvelope {
                 alpha: 0.0,
                 target: gain,
             }],
+            level: 1.0,
         })
+    }
+    /// Constant linear gain of the whole track from level matching, on top of the curve.
+    /// It can exceed unity.
+    pub fn level(&self) -> f32 {
+        self.level
     }
     /// Frames per second for sample-index queries, independent of the analysis grid.
     pub fn sample_rate(&self) -> u32 {
@@ -146,9 +170,25 @@ impl GainEnvelope {
         .ok()?;
         self.gain_bounds(start, end)
     }
+    /// Turn consecutive source frames into processed sound: the curve, then the track level.
+    pub(crate) fn apply(
+        &self,
+        sample_rate: u32,
+        frame: u64,
+        samples: &mut [f32],
+        cursor: &mut GainCursor,
+    ) -> Result<(), RenderBlocker> {
+        self.apply_curve(sample_rate, frame, samples, cursor)?;
+        if self.level != 1.0 {
+            for sample in samples {
+                *sample *= self.level;
+            }
+        }
+        Ok(())
+    }
     /// Multiply consecutive frames of a source at `sample_rate` Hz by [`Self::gain_at_time`],
     /// the first being source frame `frame`. Constant spans need one lookup, not one per frame.
-    pub(crate) fn apply(
+    pub(crate) fn apply_curve(
         &self,
         sample_rate: u32,
         mut frame: u64,
@@ -246,6 +286,7 @@ impl GainEnvelope {
                 alpha: 0.0,
                 target: gain,
             }],
+            level: 1.0,
         }
     }
 
@@ -270,14 +311,17 @@ impl GainEnvelope {
             .map_or(1.0, |point| point.gain_at(sample))
     }
 
-    /// Whether both are the same prepared curve, without walking it. Tracks an edit leaves
-    /// alone keep their curve; one rebuilt with equal values counts as different.
+    /// Whether both are the same prepared curve at the same level, without walking it. Tracks an
+    /// edit leaves alone keep their curve; one rebuilt with equal values counts as different.
     pub fn shares_curve(&self, other: &Self) -> bool {
-        match (&self.effective, &other.effective) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.source_grid() == other.source_grid(),
-            (None, None) => self == other,
-            _ => false,
-        }
+        self.level == other.level
+            && match (&self.effective, &other.effective) {
+                (Some(a), Some(b)) => {
+                    Arc::ptr_eq(a, b) && self.source_grid() == other.source_grid()
+                }
+                (None, None) => self == other,
+                _ => false,
+            }
     }
 
     /// Number of source frames; valid in-source sample indices are `0..sample_count`.
@@ -350,6 +394,7 @@ mod envelope_tests {
     #[test]
     fn sequential_gain_matches_random_access_across_seeks() {
         let envelope = GainEnvelope {
+            level: 1.0,
             effective: None,
             sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
             sample_count: 6000,
@@ -386,6 +431,7 @@ mod envelope_tests {
     #[test]
     fn bounded_gain_queries_refuse_legacy_retargets_before_evaluating() {
         let envelope = GainEnvelope {
+            level: 1.0,
             sample_count: 40,
             sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
             effective: None,
@@ -524,6 +570,7 @@ mod span_tests {
     #[test]
     fn empty_envelopes_are_unity_everywhere() {
         let legacy = GainEnvelope {
+            level: 1.0,
             effective: None,
             sample_count: 0,
             sample_rate: 48_000,
@@ -554,6 +601,7 @@ mod span_tests {
     #[test]
     fn legacy_points_apply_on_their_own_grid() {
         let envelope = GainEnvelope {
+            level: 1.0,
             effective: None,
             sample_count: 900,
             sample_rate: 16_000,
@@ -1065,6 +1113,8 @@ pub struct EffectiveEnvelopes {
     pub analysis_current: bool,
     pub envelopes: Arc<[crate::GainEnvelope]>,
     pub automatic: Vec<Arc<AutomaticEnvelope>>,
+    /// What level matching measured and applied, per track; empty while it is off.
+    pub levels: Vec<crate::TrackLevel>,
     /// Tracks whose complete effective preparation was retained from the preceding result.
     pub reused_tracks: usize,
 }
@@ -1086,11 +1136,14 @@ impl EffectiveEnvelopeCache {
     pub fn automatic_builds(&self) -> u64 {
         self.automatic_builds
     }
+    /// `loudness` holds a profile of every source to match track levels, or `None` to leave them.
+    /// [`crate::EditorAnalysisResult::evaluate`] chooses it from the project's setting.
     pub fn update(
         &mut self,
         project: &crate::Project,
         ownership: &TemporalOwnership,
         settings: GainFadeSettings,
+        loudness: Option<&[Arc<crate::LoudnessProfile>]>,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<EffectiveEnvelopes>, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
@@ -1106,7 +1159,7 @@ impl EffectiveEnvelopeCache {
         let analysis_current = ownership.analysis_matches(project);
         let key = crate::storage::sha256_hex(
             serde_json::to_vec(&(
-                EFFECTIVE_ENVELOPE_RECIPE,
+                sound_recipe(loudness.is_some()),
                 &ownership.cache_key,
                 analysis_current,
                 settings,
@@ -1154,6 +1207,28 @@ impl EffectiveEnvelopeCache {
                 .collect::<Result<Vec<_>, _>>()?
         };
         let new_automatic = reused_automatic.is_none();
+        let levels = loudness
+            .map(|profiles| {
+                let tracks = project
+                    .sources
+                    .iter()
+                    .zip(&automatic)
+                    .map(|(source, automatic)| {
+                        let profile = profiles
+                            .iter()
+                            .find(|profile| profile.fingerprint == source.fingerprint)
+                            .ok_or_else(|| {
+                                RenderBlocker(
+                                    "Track loudness is not measured yet; Analyze again.".into(),
+                                )
+                            })?;
+                        Ok((source.track_id, &**profile, &**automatic))
+                    })
+                    .collect::<Result<Vec<_>, RenderBlocker>>()?;
+                crate::speech_level::match_levels(ownership, tracks)
+            })
+            .transpose()?
+            .unwrap_or_default();
         let mut envelopes = vec![];
         let mut effective_tracks = vec![];
         let mut reused_tracks = 0;
@@ -1165,10 +1240,12 @@ impl EffectiveEnvelopeCache {
             if previous.is_some_and(|old| Arc::ptr_eq(old, &effective)) {
                 reused_tracks += 1;
             }
-            envelopes.push(crate::GainEnvelope::from_effective(
-                source.metadata.grid,
-                effective.clone(),
-            )?);
+            let mut envelope =
+                crate::GainEnvelope::from_effective(source.metadata.grid, effective.clone())?;
+            if let Some(gain) = levels.get(index).and_then(|level| level.gain_db) {
+                envelope.level = 10.0_f32.powf(gain / 20.0);
+            }
+            envelopes.push(envelope);
             effective_tracks.push(effective);
         }
         project
@@ -1180,6 +1257,7 @@ impl EffectiveEnvelopeCache {
             analysis_current,
             envelopes: envelopes.into(),
             automatic,
+            levels,
             reused_tracks,
         });
         if new_automatic {

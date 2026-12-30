@@ -125,10 +125,10 @@ pub fn prepare_render(
     let output = AtomicOutput::new(destination)?;
     // Recompose from the accepted immutable temporal result and current saved
     // constraints. No extractor, classifier, or retained fade generator runs.
-    let effective = crate::EffectiveEnvelopeCache::default().update(
+    let effective = analysis.evaluate(
         project,
-        &analysis.temporal,
-        crate::project_fade_settings(project)?,
+        project.parameters(),
+        &mut Default::default(),
         cancelled,
     )?;
     if effective.cache_key != snapshot.effective_identity {
@@ -198,7 +198,7 @@ pub fn prepare_render(
         };
         regions.push(serde_json::json!({"start":region.start,"end":region.end,"decision":decision,"owners":owners,"affected_track":null,"applied_attenuation_db":0,"evidence_reasons":[],"review_warning":null}));
     }
-    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"supervised_warnings":analysis.temporal.review_warnings()})) .map_err(|e|RenderBlocker(e.to_string()))?;
+    let report = serde_json::to_string_pretty(&serde_json::json!({"version":1,"snapshot":snapshot,"input":{"track_grids":project.sources.iter().map(|s|s.metadata).collect::<Vec<_>>()},"output":{"stems":files.iter().map(|f|&f.name).collect::<Vec<_>>(),"files":files},"regions":regions,"track_levels":effective.levels,"supervised_warnings":analysis.temporal.review_warnings()})) .map_err(|e|RenderBlocker(e.to_string()))?;
     output.write_report(&report)?;
     crate::storage::check_cancelled(cancelled)?;
     progress.store(95, Ordering::Relaxed);

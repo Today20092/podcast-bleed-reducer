@@ -253,10 +253,10 @@ pub fn measure_editor_result(
             "Completed analysis does not match the frozen evaluation recipe.".into(),
         ));
     }
-    let effective = crate::EffectiveEnvelopeCache::default().update(
+    let effective = analysis.evaluate(
         project,
-        &analysis.temporal,
-        crate::editor_workflow::project_fade_settings(project)?,
+        project.parameters(),
+        &mut Default::default(),
         Some(cancel),
     )?;
     if !effective.analysis_current {

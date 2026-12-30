@@ -743,11 +743,7 @@ impl AnalysisSession {
             return false;
         };
         let parameters = self.draft.unwrap_or(project.parameters());
-        let result = crate::editor_workflow::fade_settings(parameters).and_then(|settings| {
-            self.cache
-                .update(project, &analysis.temporal, settings, None)
-        });
-        match result {
+        match analysis.evaluate(project, parameters, &mut self.cache, None) {
             Ok(effective) => {
                 self.stale = !effective.analysis_current;
                 self.preview = Some(analysis.preview(project, &effective));
@@ -933,6 +929,20 @@ mod tests {
         );
         assert_ne!(session.envelopes(), before);
         assert!(session.is_current(&project));
+
+        // The level switch takes the same path; the worker is not needed again.
+        for on in [false, true] {
+            parameters.level_match = on;
+            project.set_parameters(parameters).unwrap();
+            session.update_parameters(&project);
+            assert_eq!(
+                settle(&mut session, &mut project),
+                [AnalysisUpdate::Rebuilt]
+            );
+            let levels = &session.effective.as_ref().unwrap().levels;
+            assert_eq!(levels.len(), if on { 2 } else { 0 });
+            assert!(session.current_snapshot(&project, false).is_ok());
+        }
 
         project
             .add_reference_label(

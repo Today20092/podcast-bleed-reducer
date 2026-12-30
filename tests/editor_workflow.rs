@@ -357,13 +357,8 @@ fn supervised_review_correction_batch_analysis_and_save_share_one_pipeline() {
     );
     let current = next.install(&mut project, &mut cache, None).unwrap();
     let stats = worker.stats();
-    let edited = cache
-        .update(
-            &project,
-            &next.temporal,
-            rust_app::project_fade_settings(&project).unwrap(),
-            None,
-        )
+    let edited = next
+        .evaluate(&project, project.parameters(), &mut cache, None)
         .unwrap();
     let preview = next.preview(&project, &edited);
     for mode in [

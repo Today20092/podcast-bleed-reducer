@@ -328,6 +328,7 @@ pub(crate) fn gain_envelope(
 ) -> GainEnvelope {
     if sample_count == 0 {
         return GainEnvelope {
+            level: 1.0,
             effective: None,
             sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
             sample_count,
@@ -430,6 +431,7 @@ pub(crate) fn gain_envelope(
         }
     }
     GainEnvelope {
+        level: 1.0,
         effective: None,
         sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
         sample_count,
@@ -659,6 +661,7 @@ mod preview_tests {
         close_samples: f32,
     ) -> GainEnvelope {
         let mut envelope = GainEnvelope {
+            level: 1.0,
             effective: None,
             sample_rate: crate::timebase::DETECTOR_SAMPLE_RATE,
             sample_count,

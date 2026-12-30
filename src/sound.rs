@@ -16,6 +16,10 @@ pub struct AutomixParameters {
     pub open_ms: f32,
     pub close_ms: f32,
     pub minimum_gap_ms: f32,
+    /// Bring every track to the same speech loudness. Written only when on, so a project saved
+    /// before this setting keeps its sound and its identity.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub level_match: bool,
 }
 
 impl AutomixParameters {
@@ -74,6 +78,8 @@ impl<'de> Deserialize<'de> for AutomixParameters {
             transition_ms: Option<f32>,
             #[serde(default = "default_minimum_gap")]
             minimum_gap_ms: f32,
+            #[serde(default)]
+            level_match: bool,
         }
         let stored = Stored::deserialize(deserializer)?;
         Ok(Self {
@@ -85,6 +91,7 @@ impl<'de> Deserialize<'de> for AutomixParameters {
             open_ms: stored.open_ms.or(stored.transition_ms).unwrap_or(50.0),
             close_ms: stored.close_ms.or(stored.transition_ms).unwrap_or(500.0),
             minimum_gap_ms: stored.minimum_gap_ms,
+            level_match: stored.level_match,
         })
     }
 }
@@ -100,6 +107,7 @@ impl Default for AutomixParameters {
             open_ms: 50.0,
             close_ms: 500.0,
             minimum_gap_ms: default_minimum_gap(),
+            level_match: true,
         }
     }
 }
@@ -431,6 +439,19 @@ mod tests {
         assert_eq!(parameters.open_ms, 75.0);
         assert_eq!(parameters.close_ms, 75.0);
         assert_eq!(parameters.minimum_gap_ms, 768.0);
+        assert!(!parameters.level_match, "older sound stays as it was");
+        assert!(
+            !serde_json::to_string(&parameters)
+                .unwrap()
+                .contains("level_match")
+        );
+        let new = AutomixParameters::default();
+        assert!(new.level_match);
+        assert_eq!(
+            serde_json::from_str::<AutomixParameters>(&serde_json::to_string(&new).unwrap())
+                .unwrap(),
+            new
+        );
     }
 
     #[test]
