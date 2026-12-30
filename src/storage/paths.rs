@@ -38,9 +38,55 @@ pub(crate) fn is_local_project(path: &Path) -> bool {
         .is_some_and(|(root, path)| path.starts_with(root))
 }
 
+fn plain_display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\")
+        .filter(|p| p.as_bytes().get(1) == Some(&b':'))
+        .unwrap_or(&text)
+        .to_owned()
+}
+
+fn broken_link_ancestor(directory: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    for ancestor in directory.ancestors() {
+        let Ok(meta) = fs::symlink_metadata(ancestor) else {
+            continue;
+        };
+        if fs::metadata(ancestor).is_ok() {
+            continue;
+        }
+        let target = fs::read_link(ancestor).ok();
+        if target.is_some() || meta.file_type().is_symlink() {
+            return Some((ancestor.to_path_buf(), target));
+        }
+    }
+    None
+}
+
+pub(crate) fn create_storage_dir(operation: &'static str, directory: &Path) -> io::Result<()> {
+    match fs::create_dir_all(directory) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if let Some((link, target)) = broken_link_ancestor(directory) {
+                let message = match target {
+                    Some(target) => format!(
+                        "Could not {operation}: '{}' points to '{}', which is unavailable. Reconnect that drive or fix the link, then retry.",
+                        link.display(),
+                        plain_display_path(&target)
+                    ),
+                    None => format!(
+                        "Could not {operation}: '{}' is a broken link whose target is unavailable. Reconnect its drive or fix the link, then retry.",
+                        link.display()
+                    ),
+                };
+                return Err(io::Error::new(io::ErrorKind::NotFound, message));
+            }
+            Err(super::context(operation, directory, error))
+        }
+    }
+}
+
 fn new_project_in(root: &Path) -> io::Result<PathBuf> {
-    fs::create_dir_all(root)
-        .map_err(|e| super::context("create local project storage", root, e))?;
+    create_storage_dir("create local project storage", root)?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let nonce = std::time::SystemTime::now()
@@ -63,8 +109,7 @@ pub(crate) fn working_directory(project: &Path) -> io::Result<PathBuf> {
     let project = fs::canonicalize(project)?;
     let identity = super::sha256_hex(project.as_os_str().as_encoded_bytes());
     let directory = root()?.join("Work").join(identity);
-    fs::create_dir_all(&directory)
-        .map_err(|e| super::context("create local working storage", &directory, e))?;
+    create_storage_dir("create local working storage", &directory)?;
     Ok(directory)
 }
 
@@ -169,6 +214,46 @@ mod tests {
         fs::remove_dir_all(external).unwrap();
         fs::remove_dir_all(localized).unwrap();
         fs::remove_dir_all(rehomed).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dangling_link_reports_unavailable_target_instead_of_already_exists() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let target = root.join("missing-drive-folder");
+        let link = root.join("linked-work");
+        fs::create_dir(&target).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+        }
+        fs::remove_dir(&target).unwrap();
+
+        let err =
+            create_storage_dir("create local working storage", &link.join("child")).unwrap_err();
+        let message = err.to_string();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound, "{message}");
+        assert!(message.contains(&link.display().to_string()), "{message}");
+        assert!(message.contains("points to"), "{message}");
+        assert!(message.contains(&plain_display_path(&target)), "{message}");
+        assert!(message.contains("unavailable"), "{message}");
+        assert!(!message.contains("already exists"), "{message}");
+        assert!(!message.contains("183"), "{message}");
+
+        #[cfg(windows)]
+        fs::remove_dir(&link).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&link).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

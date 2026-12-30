@@ -348,6 +348,8 @@ impl AnalysisSession {
         });
         self.requested = false;
         self.draft = None;
+        self.error = None;
+        self.timings = None;
         self.rejected_examples.clear();
         self.clear_results();
         self.cache = EffectiveEnvelopeCache::default();
@@ -366,6 +368,8 @@ impl AnalysisSession {
         self.source_generation += 1;
         self.suspend();
         self.clear_results();
+        self.error = None;
+        self.timings = None;
         self.forget_examples();
         self.stale = true;
     }
@@ -391,6 +395,7 @@ impl AnalysisSession {
     /// this generation cannot install.
     pub(crate) fn mark_stale(&mut self) {
         self.stale = true;
+        self.error = None;
         self.requested = false;
         self.generation = self.generation.wrapping_add(1);
         self.due = None;
@@ -546,10 +551,7 @@ impl AnalysisSession {
                 if !prepare_only && worker.examples_rejected() {
                     e.to_string()
                 } else {
-                    format!(
-                        "Analysis failed (working folder '{}'): {e}",
-                        cache_directory.display()
-                    )
+                    format!("{e} (working folder '{}')", cache_directory.display())
                 }
             });
             let _ = sender.send((completed, worker));
@@ -877,6 +879,29 @@ mod tests {
         session.sources_added();
         assert!(session.stale && session.preview.is_none() && session.envelopes().is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reset_sources_added_and_mark_stale_clear_stale_errors() {
+        let mut session = AnalysisSession {
+            error: Some("stale failure".into()),
+            timings: Some([("Total", 1.0); 6]),
+            ..Default::default()
+        };
+        session.mark_stale();
+        assert!(session.error.is_none());
+        assert!(session.timings.is_some());
+
+        session.error = Some("stale failure".into());
+        session.sources_added();
+        assert!(session.error.is_none());
+        assert!(session.timings.is_none());
+
+        session.error = Some("stale failure".into());
+        session.timings = Some([("Total", 2.0); 6]);
+        session.reset(None);
+        assert!(session.error.is_none());
+        assert!(session.timings.is_none());
     }
 
     #[test]

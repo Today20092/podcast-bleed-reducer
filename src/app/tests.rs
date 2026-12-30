@@ -4494,3 +4494,149 @@ fn main_screens_render_to_png() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn busy_import_holds_preparation_auto_analysis_and_labeling() {
+    use super::{CleanSlateApp, Message};
+    let (root, project, _audio) = export_fixture::session();
+    let extra = root.join("extra-speaker.wav");
+    std::fs::copy(&project.sources[0].path, &extra).unwrap();
+    let mut app = CleanSlateApp {
+        preview_parameters: project.parameters(),
+        project: Some(project),
+        analysis: crate::analysis_session::AnalysisSession::preparing_with_auto_start(),
+        ..Default::default()
+    };
+    let inspection = app.imports.stall_inspection();
+    assert!(app.imports.is_busy());
+    assert_eq!(
+        app.next_action(),
+        "Wait for tracks to finish loading before labeling or analyzing."
+    );
+    app.refresh_readiness();
+    assert!(!app.analysis.is_preparing());
+    app.poll_analysis();
+    assert!(!app.analysis.is_busy() && app.analysis.running().is_none());
+
+    let _ = app.update(Message::MarkExample(None));
+    assert!(app.messages[0].contains("Wait for track import to finish"));
+
+    let _ = app.update(Message::OpenReferenceMenu(0, iced::Point::ORIGIN));
+    assert!(app.reference_menu.is_none());
+    assert!(app.messages[0].contains("Wait for track import to finish"));
+
+    let _ = app.update(Message::OpenTimelineMenu(0, 0, iced::Point::ORIGIN));
+    assert!(app.reference_menu.is_none());
+    assert!(app.messages[0].contains("Wait for track import to finish"));
+
+    let _ = app.update(Message::SaveReference(false));
+    assert!(
+        app.calibration_error
+            .as_deref()
+            .unwrap()
+            .contains("Wait for track import to finish")
+    );
+
+    let _ = app.update(Message::SuppliedAlignment(false));
+    assert!(app.project.as_ref().unwrap().supplied_alignment());
+    assert!(app.messages[0].contains("Wait for track import to finish"));
+
+    let _ = app.update(Message::AnalyzeReferences);
+    assert!(app.analysis.running().is_none());
+    assert!(app.messages[0].contains("Wait for track import to finish"));
+
+    drop(inspection);
+    app.poll_sources();
+    app.messages = vec!["Wait for track import to finish before running Analyze.".into()];
+    reserve(&mut app, vec![crate::AudioSource::mono(extra)]);
+    finish_import(&mut app);
+    assert!(
+        !app.messages
+            .iter()
+            .any(|m| m.starts_with("Wait for track import to finish"))
+    );
+    assert_eq!(app.project.as_ref().unwrap().sources.len(), 3);
+    app.analysis.stop_preparation();
+    app.stop_audition();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn storage_analysis_error_guides_user_to_fix_before_retrying() {
+    let (root, project, _audio) = export_fixture::session();
+    let mut app = super::CleanSlateApp {
+        preview_parameters: project.parameters(),
+        project: Some(project),
+        ..Default::default()
+    };
+    app.refresh_readiness();
+    app.analysis.error =
+        Some("Analysis failed (working folder 'C:\\work'): unavailable target drive".into());
+    assert!(app.analysis.rejected_examples().is_empty());
+    assert_eq!(
+        app.next_action(),
+        "Fix the issue above, then run Analyze to retry."
+    );
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn beta_error_and_pending_import_screens_render_without_clipping() {
+    use super::{CleanSlateApp, Message};
+    let folder = std::env::var_os("CLEANSLATE_SCREENSHOTS")
+        .filter(|folder| !folder.is_empty())
+        .map(std::path::PathBuf::from);
+    let capture = |name: &str, app: &CleanSlateApp| {
+        let mut simulator: iced_test::Simulator<'_, Message> = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1400.0, 900.0),
+            app.view(),
+        );
+        let snapshot = simulator.snapshot(&app.theme()).unwrap();
+        if let Some(folder) = &folder {
+            std::fs::create_dir_all(folder).unwrap();
+            for renderer in ["tiny-skia", "wgpu"] {
+                let _ = std::fs::remove_file(folder.join(format!("{name}-{renderer}.png")));
+            }
+            assert!(snapshot.matches_image(folder.join(name)).unwrap());
+        }
+    };
+
+    let (root, mut app) = analyzed_app();
+    app.analysis.stale = true;
+    app.refresh_readiness();
+    app.analysis.error = Some(
+        "Could not create local working storage: 'C:\\Users\\Example\\AppData\\Local\\CleanSlate\\Work' points to 'D:\\ExternalDrive\\CleanSlate\\Work', which is unavailable. Reconnect that drive or fix the link, then retry. (working folder 'C:\\Users\\Example\\AppData\\Local\\CleanSlate\\Work\\0123456789abcdef0123456789abcdef\\analysis-cache')".into(),
+    );
+    app.messages = vec![
+        "Import blocked: Could not create local working storage: 'C:\\Users\\Example\\AppData\\Local\\CleanSlate\\Work' points to 'D:\\ExternalDrive\\CleanSlate\\Work', which is unavailable. Reconnect that drive or fix the link, then retry.".into(),
+    ];
+    capture("beta-storage-error", &app);
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+
+    let import_root = crate::audio_io::multichannel_tests::root();
+    let inputs = ["speaker-1.wav", "speaker-2.wav", "speaker-3.wav"].map(|name| {
+        let path = import_root.join(name);
+        write_wav(&path, &[0.15; 4800]);
+        crate::AudioSource::mono(path)
+    });
+    let mut app = CleanSlateApp::default();
+    reserve(&mut app, inputs.to_vec());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.imports.jobs()[0].ready.is_none() {
+        app.poll_sources();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "first track did not validate"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(app.project.is_none());
+    capture("beta-pending-import", &app);
+    app.cancel_pending_imports();
+    drop(app);
+    std::fs::remove_dir_all(import_root).unwrap();
+}
