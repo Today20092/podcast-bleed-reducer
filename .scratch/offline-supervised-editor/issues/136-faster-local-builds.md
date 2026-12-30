@@ -33,6 +33,13 @@ Build with the PC's real capacity (16 cores, 40 GB RAM) and beside the other pro
 | 10 jobs | 62 s | 2.0 GB |
 | 16 jobs (chosen) | 52 s | 2.0 GB |
 
+- [x] The full test build has its own limit. It links 39 test programs, and each link takes over 1 GB:
+
+| `test --all-targets` | Peak memory | Lowest free memory | Result |
+| --- | --- | --- | --- |
+| 16 jobs | 21.6 GB | 6 MB | two links failed; the PC was out of memory |
+| 4 jobs (chosen) | 5.8 GB | 7.8 GB | 283 s, 478 passed |
+
 - [x] Tests cover overlap refused, overlap allowed, waiting, and that a foreign process survives.
 - [x] `test-resource-guard`, `test-resource-guard-completion`, `test-overnight-runner`, `test-local-build`, `test-check` and `test-ci` pass.
 - [ ] `scripts/check.ps1 -Local` passes.

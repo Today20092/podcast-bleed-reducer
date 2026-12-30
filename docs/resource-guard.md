@@ -27,7 +27,9 @@ Cargo target and incremental compilation are unchanged.
 
 The number of Cargo jobs belongs to the PC, not to this repository: set
 `build.jobs` in `~/.cargo/config.toml`, so all projects share the processor.
-The scripts pass no `-j`. The former `-j1` also held the compiler's code
+The scripts pass no `-j`, except `-j 4` where `check.ps1 -Local` links many test
+programs: each link takes over 1 GB, and 16 at once used 21 GB on 2026-12-30 and
+left the PC 6 MB of free memory. The former `-j1` also held the compiler's code
 generation to one core.
 
 ## Execution behavior
