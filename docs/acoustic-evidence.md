@@ -129,3 +129,16 @@ These ideal fixtures establish mechanics and a limited useful candidate. Two tap
 Primary solver references: [Nalgebra decompositions](https://github.com/dimforge/nalgebra/blob/main/_autodocs/api-reference/03-linear-algebra-decompositions.md), [error handling](https://github.com/dimforge/nalgebra/blob/main/_autodocs/errors.md), [pinned package](https://crates.io/crates/nalgebra/0.35.0).
 
 </details>
+
+## Automatic examples
+
+`example_suggestions.rs` looks for moments where one person talks. It prefers no example to a wrong one. A solo span:
+
+- has clear speech on its track, at least 6 dB above every other track, for 2 to 4 seconds;
+- ends where another track has audible speech that is louder, or shares less than 15% of its power with the talker;
+- keeps the talker's usual arrival delays to each microphone that hears them, in at least half of its 256 ms blocks. A usual delay returns in a quarter of that talker's blocks. A strong reflection can give one voice two;
+- leaves no more than 6 dB of unexplained sound above the talker's cleanest span, which finds a quiet second voice.
+
+Delays are compared with each other, never by sign, because a wireless link can shift a whole channel. When two people's delays overlap, neither gets an example where the other's microphone hears them. A microphone that hears only the room proves nothing and blocks nothing. An echoey room, or constant overlap, gives no example.
+
+Limit: when a second person talks quietly through *every* solo of a speaker, no cleaner span exists to compare with.

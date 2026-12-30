@@ -1,7 +1,6 @@
 //! Candidate starting examples, read from the label-independent evidence. No widgets.
 //! A suggestion is only a range to listen to: it becomes an example when the owner accepts it.
 use crate::{OWNERSHIP_FRAME_TICKS, TimeRange, acoustics::SpeechBandFacts};
-use std::collections::BTreeMap;
 
 /// Speech detection at or below this on every track counts as nobody talking.
 const QUIET_SPEECH: f32 = 0.1;
@@ -26,6 +25,8 @@ const UNRELATED: f32 = 0.15;
 const CORRELATION_REACH: usize = 4;
 /// Arrival delays this close count as the same place, in 8 kHz samples (0.5 ms).
 const SAME_DELAY: i16 = 4;
+/// A delay is usual for a talker when at least one in this many blocks has it.
+const USUAL_SHARE: usize = 4;
 /// Sound the talker does not explain may rise this much over that talker's cleanest span,
 /// in dB. More is a second, quieter voice.
 const RESIDUAL_RISE: f32 = 6.0;
@@ -166,33 +167,33 @@ impl Evidence<'_> {
                 )
             })
             .collect();
-        let delays: BTreeMap<(usize, usize), i16> = (0..tracks)
-            .flat_map(|track| self.others(track).map(move |other| (track, other)))
-            .filter_map(|(track, other)| {
-                let delay = self.usual_delay(track, other, &solos[track])?;
-                Some(((track, other), delay))
+        let usual: Vec<Vec<Vec<i16>>> = (0..tracks)
+            .map(|track| {
+                (0..tracks)
+                    .map(|other| match other == track {
+                        true => vec![],
+                        false => self.usual_delays(track, other, &solos[track]),
+                    })
+                    .collect()
             })
             .collect();
         // Two people whose sound arrives alike cannot be told apart by it.
-        let tells_apart = |track, other| {
-            let delay = *delays.get(&(track, other))?;
-            let theirs = delays.get(&(other, track)).map(|delay| -delay);
-            theirs
-                .is_none_or(|theirs| !same_delay(delay, theirs))
-                .then_some(delay)
+        let alike = |track: usize, other: usize| {
+            let theirs = &usual[other][track];
+            usual[track][other]
+                .iter()
+                .any(|delay| theirs.iter().any(|theirs| same_delay(*delay, -theirs)))
         };
         for (track, spans) in solos.iter_mut().enumerate() {
             spans.retain(|span| {
                 self.others(track).all(|other| {
                     let heard = self.heard_delays(track, other, span);
-                    heard.is_empty()
-                        || tells_apart(track, other).is_some_and(|usual| {
-                            let agreeing = heard
-                                .iter()
-                                .flatten()
-                                .filter(|delay| same_delay(**delay, usual));
-                            agreeing.count() * 2 >= heard.len()
-                        })
+                    let usual = &usual[track][other];
+                    let agreeing = heard
+                        .iter()
+                        .flatten()
+                        .filter(|delay| usual.iter().any(|usual| same_delay(**delay, *usual)));
+                    heard.is_empty() || !alike(track, other) && agreeing.count() * 2 >= heard.len()
                 })
             });
             for other in self.others(track) {
@@ -249,24 +250,26 @@ impl Evidence<'_> {
             .collect()
     }
 
-    /// The delay most blocks agree on while `track` talks alone. One block proves nothing.
-    fn usual_delay(&self, track: usize, other: usize, spans: &[Span]) -> Option<i16> {
-        let mut delays: Vec<i16> = spans
+    /// The delays that keep coming back while `track` talks alone. A strong reflection can
+    /// win over the direct sound, so one voice may have two. One block proves nothing.
+    fn usual_delays(&self, track: usize, other: usize, spans: &[Span]) -> Vec<i16> {
+        let delays: Vec<i16> = spans
             .iter()
             .flat_map(|span| self.heard_delays(track, other, span))
             .flatten()
             .collect();
-        delays.sort_unstable();
-        let middle = delays.get(delays.len() / 2).copied()?;
-        let near = |center: i16| {
-            let agreeing = delays.iter().filter(|delay| same_delay(**delay, center));
+        let near = |center: &i16| {
+            let agreeing = delays.iter().filter(|delay| same_delay(**delay, *center));
             agreeing.count()
         };
-        delays
+        let mut usual: Vec<i16> = delays
             .iter()
             .copied()
-            .max_by_key(|&center| (near(center), -(center - middle).abs()))
-            .filter(|&center| near(center) >= 2)
+            .filter(|center| near(center) >= (delays.len() / USUAL_SHARE).max(2))
+            .collect();
+        usual.sort_unstable();
+        usual.dedup();
+        usual
     }
 
     /// How far below `track` the sound on `other` sits that `track` does not explain, in dB.
@@ -436,6 +439,18 @@ mod tests {
         }
         let unrelated = find(&speech, &levels, &heard(None));
         assert_eq!(unrelated.solos, [vec![frames(0, 100)], vec![]]);
+    }
+
+    #[test]
+    fn a_reflection_gives_one_voice_two_delays_and_a_stranger_ends_a_solo() {
+        let speech = [row(&[(160, 0.95)]), row(&[(160, 0.9)])];
+        let levels = [row(&[(160, -20.0)]), row(&[(160, -35.0)])];
+        let reflected = find(&speech, &levels, &[(80, Some(25)), (80, Some(15))]);
+        assert_eq!(reflected.solos, [vec![frames(17, 142)], vec![]]);
+        // Most of this run is one voice, but its end has speech the talker does not explain.
+        let joined = find(&speech, &levels, &[(96, Some(25)), (64, None)]);
+        assert_eq!(joined.solos[0].len(), 1);
+        assert!(joined.solos[0][0].end <= frames(0, 100).end, "{joined:?}");
     }
 
     #[test]
