@@ -1012,17 +1012,17 @@ impl CleanSlateApp {
         let drafts = self.analysis.draft_examples();
         let automatic = match drafts.len() {
             0 => String::new(),
-            drafts => format!(" + {drafts} automatic"),
+            drafts => format!(" + {drafts} auto"),
         };
         let mut controls = column![
             row![
                 hinted(
                     button(text(format!("{arrow}  Examples  ·  {count}{automatic}")).size(15))
+                        .width(Fill)
                         .style(quiet_button)
                         .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
                     "Drag the ends to resize an example. Right-click to change speakers or delete."
                 ),
-                Space::new().width(Fill),
                 self.shortcut_control(
                     Command::UndoLabels,
                     inspector_icon(ToolbarIcon::Undo).on_press(LegacyButton::UndoReferences)

@@ -32,7 +32,7 @@ The owner imports, hears a draft, checks it and confirms it, instead of approvin
 
 ### Result, 2026-12-30
 
-- Window check on a copy of a real 10-minute, 3-track session without examples, commit `bc4ad3cd`: maximized and at 980×940, dark. The draft heading, "Confirm 10 automatic examples", the dashed outlines and the export note all show, and nothing is cut off. That check found the list heading saying "Examples · 0"; it now says "0 + 10 automatic".
+- Window check on a copy of a real 10-minute, 3-track session without examples, commit `bc4ad3cd`: maximized and at 980×940, dark. The draft heading, "Confirm 10 automatic examples", the dashed outlines and the export note all show, and nothing is cut off. That check found the list heading saying "Examples · 0"; it now says "0 + 10 auto".
 - Both themes at the compact 960×900 are drawn by `a_draft_is_confirmed_corrected_or_dismissed_and_never_exported`, which also finds the words on screen.
 - Keyboard: "Confirm automatic examples" is a registered command that takes a shortcut in Settings. It has no default key.
 - Still open: the owner's own run from import to a confirmed result, with the number of actions before and after.
