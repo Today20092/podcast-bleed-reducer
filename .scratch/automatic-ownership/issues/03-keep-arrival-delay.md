@@ -1,6 +1,6 @@
 # Keep the arrival delay between microphones
 
-Status: claimed
+Status: done
 Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: task
@@ -23,7 +23,7 @@ Record which microphone heard a sound first, and by how much. `prepare_blocks` i
 - [x] Tests cover both track orders, both directions, zero delay, the fixed-latency fixture, silence and an out-of-range delay.
 - [x] `explained`, the levels and the legacy joint detector's output are identical to the build before this change.
 - [x] The ticket records delay error on each fixture, analysis time before and after, and memory per hour for eight tracks.
-- [ ] `scripts/check.ps1 -Local` passes.
+- [x] `scripts/check.ps1 -Local` passes.
 
 ## Comments
 
@@ -58,6 +58,10 @@ Record which microphone heard a sound first, and by how much. `prepare_blocks` i
   - Delta: `+22.440 ms` total (`~3.7 ms` per fixture for `step=1` refinement of top-4 lags + block power checks).
 - **8-track, 1-hour memory:** `28 pairs × ceil(3600 / 0.256) blocks × size_of::<Option<i16>>()` = `28 × 14063 × 4` = `1,575,056` bytes (`~1.50 MiB`).
 - **Tests & Oracle:** `acoustics::speech_band::tests` (`3 passed, 0 failed, 1 ignored`, `4.80 s`, receipt `20261230-052400-6bfb2bbb71bf4db58c6dd0019e5b653e.json`), including `arrival_delay_oracle_laws_reach_and_calibration` (`SplitMix64(0x5EED_0003)`, 220 randomized cases vs brute-force `step=1` reference model, reach assertions across all edge/polarity/silence/partial cases, and 4 calibration mutation checks).
+
+### Full check
+
+Checked together with 04 at `7627c186`: every command of `scripts/check.ps1 -Local` passed. `test --all-targets`: 478 passed, 0 failed, 27 ignored in 39 suites, receipt `20261230-150252-a0a3a8b5fea3455087a24527242afe54.json`.
 
 ## References
 

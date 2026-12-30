@@ -1,6 +1,6 @@
 # Choose better automatic examples
 
-Status: claimed
+Status: done
 Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: feature
@@ -26,7 +26,7 @@ Automatic examples clean enough to analyze without a person checking each one fi
 - [x] A session with constant overlap yields no solo.
 - [x] Single-track sessions behave as before.
 - [x] If 01 is done, the ticket records how many automatic spans on real recordings are correct. If not, it says the thresholds are untuned on real recordings.
-- [ ] `scripts/check.ps1 -Local` passes.
+- [x] `scripts/check.ps1 -Local` passes.
 
 ## Comments
 
@@ -37,6 +37,10 @@ Automatic examples clean enough to analyze without a person checking each one fi
 - Switching off each rule (level floor, unrelated speech, usual delay, distinct delays, unexplained sound) fails at least one test.
 - One track: same spans as before, plus later ones after the best.
 - 01 is not done. The thresholds were tuned on **one** real 10-minute, 3-track recording with 18 owner labels, so they are not proven on other rooms. There the picker returns 1, 4 and 4 solos and room tone in 41 ms. One span overlaps an owner label, and it names the right speaker. No span overlaps a label of another speaker. The other eight lie where the owner labeled nothing, so they are unchecked until someone listens.
+
+### Full check
+
+Checked at `7627c186`: every command of `scripts/check.ps1 -Local` passed. `test --all-targets`: 478 passed, 0 failed, 27 ignored in 39 suites, receipt `20261230-150252-a0a3a8b5fea3455087a24527242afe54.json`.
 
 ## References
 
