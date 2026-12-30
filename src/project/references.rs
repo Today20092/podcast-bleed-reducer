@@ -51,6 +51,12 @@ impl Project {
         Ok(copy)
     }
 
+    /// Saves automatic examples as the owner's, in one undo step.
+    pub(crate) fn confirm_draft_examples(&mut self, drafts: &[DraftExample]) -> io::Result<()> {
+        let labels = self.with_draft_examples(drafts)?.references;
+        self.replace_reference_labels(labels)
+    }
+
     pub fn replace_reference_labels(&mut self, labels: Vec<ReferenceLabel>) -> io::Result<()> {
         let current = self.current_tracks();
         if labels.iter().any(|l| !all_current(&current, &l.sources)) {

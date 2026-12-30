@@ -355,6 +355,21 @@ impl AnalysisSession {
         }
     }
 
+    /// The automatic examples behind the current draft; none unless one is shown.
+    pub(crate) fn draft_examples(&self) -> &[DraftExample] {
+        match &self.result {
+            Some(result) if !self.stale => &result.drafts,
+            _ => &[],
+        }
+    }
+
+    /// The owner dismissed an automatic example. A draft made with it is out of date.
+    pub(crate) fn suggestions_changed(&mut self) {
+        if self.is_draft() || self.running.as_ref().is_some_and(|run| run.draft) {
+            self.mark_stale();
+        }
+    }
+
     /// The preview was made with automatic examples.
     pub(crate) fn is_draft(&self) -> bool {
         self.result.as_ref().is_some_and(|result| result.is_draft())
@@ -687,15 +702,15 @@ impl AnalysisSession {
                 return None;
             }
         };
-        if run.draft {
-            self.result = Some(analysis);
-            return self.rebuild(project).then_some(AnalysisUpdate::Drafted);
-        }
-        let effective = match analysis.install(project, &mut self.cache, None) {
-            Ok(effective) => effective,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return None;
+        let effective = if run.draft {
+            None
+        } else {
+            match analysis.install(project, &mut self.cache, None) {
+                Ok(effective) => Some(effective),
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return None;
+                }
             }
         };
         let timings = &analysis.timings;
@@ -710,6 +725,10 @@ impl AnalysisSession {
                 (timings.temporal_ms + timings.overview_ms) / 1000.0,
             ),
         ]);
+        let Some(effective) = effective else {
+            self.result = Some(analysis);
+            return self.rebuild(project).then_some(AnalysisUpdate::Drafted);
+        };
         self.preview = Some(analysis.preview(project, &effective));
         self.effective = Some(effective);
         self.result = Some(analysis);

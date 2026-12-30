@@ -143,6 +143,25 @@ impl ExampleSuggestions {
 }
 
 impl ExampleSuggestions {
+    fn solos_of(&mut self, project: &Project, speaker: SpeakerId) -> Option<&mut Vec<TimeRange>> {
+        let mut sources = project.sources.iter();
+        let track = sources.position(|source| source.speaker_id == speaker)?;
+        self.solos.get_mut(track)
+    }
+
+    /// Stops offering `example`. Returns whether it was offered.
+    pub(crate) fn dismiss(&mut self, project: &Project, example: DraftExample) -> bool {
+        let Some(speaker) = example.speaker else {
+            return self.room_tone.take_if(|r| *r == example.range).is_some();
+        };
+        let Some(solos) = self.solos_of(project, speaker) else {
+            return false;
+        };
+        let before = solos.len();
+        solos.retain(|range| *range != example.range);
+        solos.len() < before
+    }
+
     /// Automatic examples for exactly what `missing` names. `None` when nothing is missing or
     /// something has no safe example. The owner's examples always win over an automatic one.
     pub(crate) fn drafts(
