@@ -1,4 +1,5 @@
 ---
+import Icon from '@/components/ui/Icon.astro';
 import { buildLanes, COLUMNS, SECONDS } from '@/lib/demo-lanes';
 import type { Download, Release } from '@/lib/releases';
 import { site } from '@/data/site';
@@ -25,7 +26,12 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
     <h1 id="hero-title">Turn down microphone bleed.</h1>
-    <p class="lede">Free, offline app for multitrack podcasts. Windows, macOS and Linux.</p>
+    <div class="lede">
+      <p>Free, offline app for multitrack podcasts. Windows, macOS and Linux.</p>
+      <p class="star">
+        Open source. <a href={site.repoUrl}><Icon name="star" />Star on GitHub</a>
+      </p>
+    </div>
   </div>
 
   <div class="wrap console" data-mode="original">
@@ -93,6 +99,12 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           Watch the 7-minute demo
         </a>
       </div>
+    </div>
+    <div class="thanks" role="status">
+      <p class="star" data-star-thanks hidden>
+        Your download has started. If CleanSlate helps you,
+        <a href={site.repoUrl}><Icon name="star" />star it on GitHub</a>
+      </p>
     </div>
   </div>
 </section>
@@ -235,6 +247,34 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     margin: 0;
     font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
     color: var(--muted-foreground);
+  }
+  .lede p {
+    margin: 0;
+  }
+  .star:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.4rem;
+    font-size: 1rem;
+  }
+  .star a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.75rem;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .star :global(.icon) {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+  .thanks p {
+    justify-content: flex-end;
+    margin: 0;
+    padding: 0 1rem 0.75rem;
+    background: var(--surface-raised);
   }
   .console {
     margin-top: clamp(2rem, 4vw, 2.75rem);

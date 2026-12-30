@@ -65,6 +65,13 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
       }
     </ul>
 
+    <div class="thanks" role="status">
+      <p data-star-thanks hidden>
+        Your download has started. CleanSlate is free and open source. If it helps you,{' '}
+        <a href={site.repoUrl}><Icon name="star" />star it on GitHub</a>
+      </p>
+    </div>
+
     <p class="notes">
       Mac: Apple silicon only; 1.0.0 is the last Intel release. After 1.0.0, Windows and Linux need an AVX2 processor
       (about 2015 or newer). Windows builds are unsigned; Mac builds are not notarized.{' '}
@@ -85,6 +92,14 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
     row?.querySelector<HTMLElement>('.yours')!.removeAttribute('hidden');
     row?.querySelector('.button')!.classList.add('primary');
   }
+
+  // Ask for a star once a package starts downloading, here or from the hero. Checksums don't count.
+  // Only in the section that was clicked, so a screen reader hears it once.
+  document.addEventListener('click', (event) => {
+    const section = (event.target as Element).closest('a.button[href*="/releases/download/"]')?.closest('section');
+    if (!section) return;
+    for (const line of section.querySelectorAll<HTMLElement>('[data-star-thanks]')) line.hidden = false;
+  });
 </script>
 
 <style>
@@ -181,6 +196,24 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
     width: 1.25rem;
     height: 1.25rem;
     color: var(--accent);
+  }
+  .thanks p:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.4rem;
+    margin: 2rem 0 0;
+  }
+  .thanks a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.75rem;
+    font-weight: 600;
+  }
+  .thanks :global(.icon) {
+    width: 1.1rem;
+    height: 1.1rem;
   }
   .notes {
     margin: 2.5rem 0 0;
