@@ -94,9 +94,11 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
   }
 
   // Ask for a star once a package starts downloading, here or from the hero. Checksums don't count.
+  // Only in the section that was clicked, so a screen reader hears it once.
   document.addEventListener('click', (event) => {
-    if (!(event.target as Element).closest('a.button[href*="/releases/download/"]')) return;
-    for (const line of document.querySelectorAll<HTMLElement>('[data-star-thanks]')) line.hidden = false;
+    const section = (event.target as Element).closest('a.button[href*="/releases/download/"]')?.closest('section');
+    if (!section) return;
+    for (const line of section.querySelectorAll<HTMLElement>('[data-star-thanks]')) line.hidden = false;
   });
 </script>
 
