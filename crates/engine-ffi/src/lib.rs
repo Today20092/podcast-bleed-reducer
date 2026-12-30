@@ -63,9 +63,11 @@ pub extern "C" fn cs_tick() -> i32 {
     })
 }
 
-/// Numbers: 0 tracks, 1 duration, 2 position, 3 playing, 4 attenuation in dB, 5 marks,
+/// Numbers: 0 tracks, 1 duration, 2 position, 3 playing, 4 silencing, 5 examples,
 /// 6 the track still to mark by hand (-1 none, -2 a moment when nobody talks), 7 export percent,
-/// 8 whether an earlier recording can be continued.
+/// 8 whether an earlier recording can be continued, 9 to 12 the sound settings (attenuation in dB;
+/// fade up, fade down and ignored gap in ms), 13 soloed tracks as bits, 14 whether a sound change
+/// can be undone, 15 whether an example change can.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_number(what: i32) -> f64 {
     with(0.0, |engine| match what {
@@ -73,8 +75,8 @@ pub extern "C" fn cs_number(what: i32) -> f64 {
         1 => engine.duration(),
         2 => engine.position(),
         3 => f64::from(u8::from(engine.is_playing())),
-        4 => f64::from(engine.attenuation()),
-        5 => engine.marks() as f64,
+        4 => f64::from(u8::from(engine.is_silencing())),
+        5 => engine.examples().len() as f64,
         6 => match engine.missing() {
             Some(Missing::Track(track)) => track as f64,
             Some(Missing::Quiet) => -2.0,
@@ -82,6 +84,13 @@ pub extern "C" fn cs_number(what: i32) -> f64 {
         },
         7 => f64::from(engine.export_progress()),
         8 => f64::from(u8::from(engine.can_continue())),
+        9..=12 => f64::from(engine.sound(what as usize - 9)),
+        13 => {
+            let soloed = (0..32).filter(|&track| engine.is_soloed(track));
+            f64::from(soloed.fold(0u32, |bits, track| bits | 1 << track))
+        }
+        14 => f64::from(u8::from(engine.can_undo_sound())),
+        15 => f64::from(u8::from(engine.can_undo())),
         _ => 0.0,
     })
 }
@@ -124,17 +133,19 @@ pub unsafe extern "C" fn cs_gains(t: i32, start: f64, end: f64, out: *mut f32, n
     })
 }
 
-/// 0 stop, 1 play, 2 seek (seconds), 3 hear cleaned (0 or 1), 4 attenuation (dB), 5 accept, 6 undo,
+/// 0 stop, 1 play, 2 seek (seconds), 3 hear (0 original, 1 cleaned, 2 removed), 4 save the turned
+/// sound settings, 5 accept, 6 undo an example change,
 /// 7 choose tracks, 8 choose a project, 9 continue the last one, 10 export, 11 show the export,
-/// 12 start over.
+/// 12 start over, 13 to 16 turn a sound setting (see `cs_number`), 17 silencing on or off,
+/// 18 reset the sound, 19 undo a sound change, 20 solo a track on or off, 21 remove an example (id).
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_do(what: i32, value: f64) {
     with((), |engine| match what {
         0 => engine.play(false),
         1 => engine.play(true),
         2 => engine.seek(value),
-        3 => engine.hear_cleaned(value != 0.0),
-        4 => engine.set_attenuation(value as f32),
+        3 => engine.hear(value as u8),
+        4 => engine.settle_sound(),
         5 => engine.accept_draft(),
         6 => engine.undo(),
         7 => engine.choose_tracks(),
@@ -143,16 +154,53 @@ pub extern "C" fn cs_do(what: i32, value: f64) {
         10 => engine.export(),
         11 => engine.show_export(),
         12 => engine.start_over(),
+        13..=16 => engine.turn_sound(what as usize - 13, value as f32),
+        17 => engine.toggle_silencing(),
+        18 => engine.reset_sound(),
+        19 => engine.undo_sound(),
+        20 => engine.toggle_solo(value as usize),
+        21 => engine.remove_example(value as i64),
         _ => {}
     });
 }
 
-/// `tracks` has one bit for each person talking; 0 is nobody.
+/// Write an example as id, start, end, people talking (bits) and origin (`Origin` as a number).
+/// Returns 0 when there is no such example.
+///
+/// # Safety
+/// See [`output`].
 #[unsafe(no_mangle)]
-pub extern "C" fn cs_say(start: f64, end: f64, tracks: u32) -> i32 {
+pub unsafe extern "C" fn cs_example(index: i32, out: *mut f64, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let out = unsafe { output(out, len) };
+    with(0, |engine| {
+        let examples = engine.examples();
+        let (Some(example), [id, start, end, talking, origin]) =
+            (examples.get(index as usize), out)
+        else {
+            return 0;
+        };
+        *id = example.id as f64;
+        *start = example.start;
+        *end = example.end;
+        *talking = f64::from(example.talking);
+        *origin = f64::from(example.origin as u8);
+        1
+    })
+}
+
+/// `tracks` has one bit for each person talking; 0 is nobody. `changed` is the id of the example
+/// this corrects, or 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_say(start: f64, end: f64, tracks: u32, changed: f64) -> i32 {
     with(0, |engine| {
         let talking: Vec<usize> = (0..32).filter(|bit| tracks >> bit & 1 == 1).collect();
-        i32::from(engine.say_who_talks(start, end, &talking))
+        i32::from(engine.say_who_talks(
+            start,
+            end,
+            &talking,
+            (changed != 0.0).then_some(changed as i64),
+        ))
     })
 }
 

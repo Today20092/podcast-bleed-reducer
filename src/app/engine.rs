@@ -1,10 +1,14 @@
 //! The app without its window, for the Blood interface. Every action goes through the same
 //! messages as the buttons, so validation, undo and analysis stay in one place.
 use super::{
-    AUDIO_EXTENSIONS, CleanSlateApp, DialogAnswer, Message, PlaybackScroll, SourceRequest,
-    TimelineEvent, available_export_path, dialog_start_directory, startup,
+    AUDIO_EXTENSIONS, CleanSlateApp, DialogAnswer, Message, PlaybackScroll, SoundParameter,
+    SourceRequest, SuggestionAction, TimelineEvent, available_export_path, dialog_start_directory,
+    startup,
 };
-use crate::{SpeakerId, TICKS_PER_SECOND, shortcuts::Command, timeline::TimelineViewport};
+use crate::{
+    SpeakerId, TICKS_PER_SECOND, example_suggestions::DraftExample, shortcuts::Command,
+    timeline::TimelineViewport,
+};
 use iced::window::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -34,6 +38,38 @@ pub enum Missing {
     /// A moment when nobody talks.
     Quiet,
 }
+
+/// Where an example came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Origin {
+    /// Marked or confirmed by the owner.
+    Owner = 0,
+    /// Found by the app and not confirmed.
+    Automatic = 1,
+    /// Marked by the owner, but the analysis cannot use it.
+    Rejected = 2,
+}
+
+/// A part of the recording the analysis learns from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Example {
+    /// Names the example until the next change: its label, or below zero for an automatic one.
+    pub id: i64,
+    pub start: f64,
+    pub end: f64,
+    /// One bit for each track whose person talks; 0 is nobody.
+    pub talking: u32,
+    pub origin: Origin,
+}
+
+/// The sound settings the owner can turn, in the order the interface numbers them.
+const SOUND: [SoundParameter; 4] = [
+    SoundParameter::Attenuation,
+    SoundParameter::Open,
+    SoundParameter::Close,
+    SoundParameter::Gap,
+];
 
 pub struct Engine(CleanSlateApp, Option<mpsc::Receiver<Option<DialogAnswer>>>);
 
@@ -313,23 +349,119 @@ impl Engine {
         self.send(Message::Timeline(TimelineEvent::Seek(ticks(seconds))));
     }
 
-    /// Hear the cleaned sound, or the recording as it was.
-    pub fn hear_cleaned(&mut self, cleaned: bool) {
-        self.send(if cleaned {
-            Message::Processed
-        } else {
-            Message::Original
+    /// Hear the recording as it was (0), the cleaned sound (1) or only what was removed (2).
+    pub fn hear(&mut self, what: u8) {
+        self.send(match what {
+            0 => Message::Original,
+            1 => Message::Processed,
+            _ => Message::Removed,
         });
     }
 
-    pub fn attenuation(&self) -> f32 {
-        self.0.preview_parameters.attenuation_db
+    /// Hear only this track, or stop doing so. Several tracks can be soloed together.
+    pub fn toggle_solo(&mut self, track: usize) {
+        self.send(Message::SoloTrack(track));
     }
 
-    pub fn set_attenuation(&mut self, db: f32) {
+    pub fn is_soloed(&self, track: usize) -> bool {
+        self.0.audition.is_soloed(track)
+    }
+
+    /// Attenuation in dB, then in ms: fade to full volume, fade to reduced volume, ignored gap.
+    pub fn sound(&self, setting: usize) -> f32 {
+        let setting = SOUND.get(setting);
+        setting.map_or(0.0, |setting| setting.value(self.0.preview_parameters))
+    }
+
+    /// Turn a sound setting. The result follows at once; [`Self::settle_sound`] saves it.
+    pub fn turn_sound(&mut self, setting: usize, value: f32) {
+        if let Some(&setting) = SOUND.get(setting) {
+            self.send(Message::DragSound(setting, value));
+        }
+    }
+
+    /// Save the turned settings as one undo step.
+    pub fn settle_sound(&mut self) {
         self.0.export.outcome = None;
-        self.send(Message::Attenuation(db));
         self.send(Message::RefreshPreview);
+    }
+
+    /// Whether turned-down moments are silent instead of quieter.
+    pub fn is_silencing(&self) -> bool {
+        self.0.preview_parameters.mute
+    }
+
+    pub fn toggle_silencing(&mut self) {
+        self.send(Message::Mute);
+        self.settle_sound();
+    }
+
+    /// Return every sound setting to its normal value.
+    pub fn reset_sound(&mut self) {
+        for setting in SOUND {
+            self.send(Message::ResetSound(setting));
+        }
+        self.settle_sound();
+    }
+
+    pub fn can_undo_sound(&self) -> bool {
+        let project = self.0.project.as_ref();
+        project.is_some_and(|project| project.can_undo_sound())
+    }
+
+    pub fn undo_sound(&mut self) {
+        self.0.export.outcome = None;
+        self.send(Message::InvokeAction(Command::UndoSound));
+    }
+
+    /// What the analysis learns from: the owner's examples, then the automatic ones.
+    pub fn examples(&self) -> Vec<Example> {
+        let Some(project) = &self.0.project else {
+            return vec![];
+        };
+        let bits = |speakers: &[SpeakerId]| {
+            let sources = project.sources.iter().take(32).enumerate();
+            sources
+                .filter(|(_, source)| speakers.contains(&source.speaker_id))
+                .fold(0, |bits, (track, _)| bits | 1 << track)
+        };
+        let seconds = |time| time as f64 / TICKS_PER_SECOND as f64;
+        let rejected = self.0.analysis.rejected_examples();
+        let owned = project.reference_labels().iter().map(|label| Example {
+            id: label.id as i64,
+            start: seconds(label.range.start),
+            end: seconds(label.range.end),
+            talking: bits(&label.active_speakers),
+            origin: if rejected.contains(&label.id) {
+                Origin::Rejected
+            } else {
+                Origin::Owner
+            },
+        });
+        let drafts = self.0.analysis.draft_examples().iter();
+        let automatic = drafts.zip(1..).map(|(draft, number)| Example {
+            id: -number,
+            start: seconds(draft.range.start),
+            end: seconds(draft.range.end),
+            talking: bits(draft.speaker.as_slice()),
+            origin: Origin::Automatic,
+        });
+        owned.chain(automatic).collect()
+    }
+
+    fn automatic_example(&self, id: i64) -> Option<DraftExample> {
+        let index = usize::try_from(id.checked_neg()?.checked_sub(1)?).ok()?;
+        self.0.analysis.draft_examples().get(index).copied()
+    }
+
+    /// Stop learning from an example. The app looks for another in place of an automatic one.
+    pub fn remove_example(&mut self, id: i64) {
+        self.0.export.outcome = None;
+        if let Some(example) = self.automatic_example(id) {
+            self.send(Message::Suggestion(example, SuggestionAction::Dismiss));
+        } else if let Ok(id) = u64::try_from(id) {
+            self.send(Message::RemoveReference(id));
+        }
     }
 
     /// Accept what the draft was made from.
@@ -340,8 +472,15 @@ impl Engine {
         }
     }
 
-    /// Say who talks between two times; nobody is room tone. Replaces what was said there before.
-    pub fn say_who_talks(&mut self, start: f64, end: f64, tracks: &[usize]) -> bool {
+    /// Say who talks between two times; nobody is room tone. Replaces what was said there before,
+    /// and `changed` if this corrects an example.
+    pub fn say_who_talks(
+        &mut self,
+        start: f64,
+        end: f64,
+        tracks: &[usize],
+        changed: Option<i64>,
+    ) -> bool {
         let Some(project) = &self.0.project else {
             return false;
         };
@@ -353,10 +492,22 @@ impl Engine {
         if speakers.len() != tracks.len() {
             return false;
         }
+        let automatic = changed.and_then(|id| self.automatic_example(id));
         // A mark by hand replaces that person's unconfirmed automatic examples; keep them all.
         self.accept_draft();
         self.0.export.outcome = None;
-        self.0.selected_example = None;
+        self.0.selected_example = match automatic {
+            // Confirming it just gave it a label.
+            Some(example) => self.0.project.as_ref().and_then(|project| {
+                let mut labels = project.reference_labels().iter();
+                let label = labels.find(|label| {
+                    label.range == example.range
+                        && label.active_speakers == example.speaker.as_slice()
+                });
+                label.map(|label| label.id)
+            }),
+            None => changed.and_then(|id| u64::try_from(id).ok()),
+        };
         self.0.reference_speakers = speakers;
         self.0.capture_calibration_range(ticks(start), ticks(end));
         self.send(Message::SaveReference(true));
@@ -368,9 +519,9 @@ impl Engine {
         self.send(Message::UndoReferences);
     }
 
-    pub fn marks(&self) -> usize {
+    pub fn can_undo(&self) -> bool {
         let project = self.0.project.as_ref();
-        project.map_or(0, |project| project.reference_labels().len())
+        project.is_some_and(|project| project.can_undo_reference_labels())
     }
 }
 
@@ -454,17 +605,42 @@ mod tests {
         engine.answered(DialogAnswer::Import(paths.clone()));
         // Four seconds hold no clear automatic example, so the owner is asked for each voice.
         assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
-        assert_eq!((engine.tracks(), engine.marks()), (2, 0));
+        assert_eq!((engine.tracks(), engine.examples().len()), (2, 0));
         assert_eq!(engine.missing(), Some(Missing::Track(0)));
-        assert!(engine.say_who_talks(0.5, 1.5, &[0]));
+        assert!(engine.say_who_talks(0.5, 1.5, &[0], None));
         rest(&mut engine);
         assert_eq!(engine.missing(), Some(Missing::Track(1)));
-        assert!(engine.say_who_talks(2.0, 2.75, &[1]));
+        assert!(engine.say_who_talks(2.0, 2.75, &[1], None));
         rest(&mut engine);
         assert_eq!(engine.missing(), Some(Missing::Quiet));
-        assert!(engine.say_who_talks(0.0, 0.25, &[]));
+        assert!(engine.say_who_talks(0.0, 0.25, &[], None));
         assert_eq!(rest(&mut engine), Stage::Ready, "{}", engine.status());
         assert_eq!(engine.missing(), None);
+
+        // An example can be corrected in place, and the sound turned with one undo step.
+        let example = engine.examples()[1];
+        assert_eq!((example.talking, example.origin), (0b10, Origin::Owner));
+        assert!(engine.say_who_talks(2.0, 2.7, &[1], Some(example.id)));
+        assert_eq!(engine.examples().len(), 3);
+        assert_eq!(engine.examples()[1].end, 2.7);
+        assert_eq!(rest(&mut engine), Stage::Ready, "{}", engine.status());
+        let quietest = |engine: &Engine| {
+            let mut gains = [1.0; 200];
+            assert!(engine.gains(1, 0.0, 4.0, &mut gains));
+            gains.iter().copied().fold(1.0, f32::min)
+        };
+        let before = (engine.sound(0), quietest(&engine));
+        for db in [-10.0, -8.0, -6.0] {
+            engine.turn_sound(0, db);
+        }
+        engine.settle_sound();
+        rest(&mut engine);
+        assert_eq!(engine.sound(0), -6.0);
+        assert!(quietest(&engine) > before.1);
+        engine.undo_sound();
+        rest(&mut engine);
+        assert_eq!((engine.sound(0), quietest(&engine)), before);
+        assert!(!engine.can_undo_sound());
 
         let folder = root.join("out");
         engine.answered(DialogAnswer::ExportDestination(folder.clone()));
@@ -477,7 +653,15 @@ mod tests {
         }
 
         // Another change makes the exported files old.
+        let quiet = engine.examples()[2];
+        assert_eq!(quiet.talking, 0);
+        engine.remove_example(quiet.id);
+        assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
         engine.undo();
+        assert_eq!(rest(&mut engine), Stage::Ready, "{}", engine.status());
+        while engine.can_undo() {
+            engine.undo();
+        }
         assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
         assert!(engine.close());
         std::fs::remove_dir_all(root).unwrap();
@@ -489,7 +673,7 @@ mod tests {
         engine.answered(DialogAnswer::Import(vec!["notes.txt".into()]));
         assert_eq!(engine.stage(), Stage::Empty);
         assert!(!engine.status().is_empty());
-        assert!(!engine.say_who_talks(0.0, 1.0, &[0]));
+        assert!(!engine.say_who_talks(0.0, 1.0, &[0], None));
         engine.start_over();
         assert!(engine.status().is_empty());
     }

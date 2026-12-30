@@ -9,7 +9,8 @@ extern service Engine {
     fn levels(track: i32, start: f64, end: f64, mut out: [f32]) -> i32 = "cs_levels"
     fn gains(track: i32, start: f64, end: f64, mut out: [f32]) -> i32 = "cs_gains"
     fn act(what: i32, value: f64) = "cs_do"
-    fn say(start: f64, end: f64, tracks: u32) -> i32 = "cs_say"
+    fn example(index: i32, mut out: [f64]) -> i32 = "cs_example"
+    fn say(start: f64, end: f64, tracks: u32, changed: f64) -> i32 = "cs_say"
     fn close() -> i32 = "cs_close"
 }
 

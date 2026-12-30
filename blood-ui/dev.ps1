@@ -42,7 +42,7 @@ function Build-App {
 if ($Project) { $Project = (Resolve-Path -LiteralPath $Project).Path }
 if ($Engine -or -not (Test-Path "$library/cleanslate_engine.lib")) {
     $settings = & "$root/scripts/local-build-settings.ps1"
-    & "$root/scripts/resource-guard.ps1" -FilePath cargo -WorkingDirectory $root `
+    & "$root/scripts/resource-guard.ps1" -FilePath cargo -WorkingDirectory $root -WaitSeconds 1800 `
         -ArgumentList (@('build', '-p', 'cleanslate-engine') + $settings.CargoArguments)
     Copy-Item "$($settings.TargetDir)/debug/cleanslate_engine.dll.lib" "$library/cleanslate_engine.lib"
     Copy-Item "$($settings.TargetDir)/debug/cleanslate_engine.dll" $library

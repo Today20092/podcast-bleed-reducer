@@ -139,6 +139,10 @@ impl Project {
         )
     }
 
+    pub fn can_undo_reference_labels(&self) -> bool {
+        self.reference_history.next(false).is_some()
+    }
+
     pub fn undo_reference_labels(&mut self) -> io::Result<bool> {
         self.restore_reference_history(false)
     }

@@ -2,6 +2,11 @@
 
 The CleanSlate 2.0 interface, written in [Blood](https://blood-lang.org/) over the existing Rust engine.
 It has four steps: Import, Clean up, Listen, Export. Projects save themselves, so there is no Save button.
+It is a desktop app: design for a wide window (1440 x 860 at first), never for a phone.
+
+On Listen, red is turned down, the yellow line is the volume, and the bars above a waveform are the
+examples the analysis learns from (pale: found by the app; orange: not usable). A click on a bar opens
+it for correction. The Sound panel holds the same settings as the Iced inspector.
 
 ```text
 blood-ui/main.blood          the screens: change this
