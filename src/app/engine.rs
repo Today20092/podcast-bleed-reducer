@@ -82,6 +82,9 @@ impl Engine {
     }
 
     fn send(&mut self, message: Message) {
+        // An open Iced dialog ignores every command, and this window shows none of them.
+        self.0.app_dialog = None;
+        self.0.import_dialog &= self.0.imports.is_busy();
         // Tasks only open the Iced window's own dialogs, which no message sent here does.
         let _ = self.0.update(message);
     }
@@ -615,7 +618,12 @@ mod tests {
         let (root, project, _) = fixture::session();
         let paths = project.source_paths();
         let originals: Vec<_> = paths.iter().map(|p| std::fs::read(p).unwrap()).collect();
-        let mut engine = Engine::open(None);
+        // A first launch opens the Iced window's purchase message, which this window never shows.
+        let app = CleanSlateApp {
+            app_dialog: Some(super::super::AppDialog::Support),
+            ..CleanSlateApp::default()
+        };
+        let mut engine = Engine(app, None);
         // Unit tests leave automatic analysis off unless they ask for it.
         engine.0.analysis = crate::analysis_session::AnalysisSession::preparing_with_auto_start();
         assert_eq!(engine.stage(), Stage::Empty);
