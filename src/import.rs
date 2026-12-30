@@ -29,6 +29,7 @@ pub(crate) struct Job {
     pub stage_percent: Option<u8>,
     pub error: Option<String>,
     pub accepted: bool,
+    pub ready: Option<Vec<SourceIdentity>>,
     pub track_ids: Vec<crate::TrackId>,
     pub cancelled: Arc<AtomicBool>,
     pub events: Option<mpsc::Receiver<Event>>,
@@ -60,6 +61,7 @@ impl Job {
             stage_percent: None,
             error: Some(error),
             accepted: false,
+            ready: None,
             track_ids: vec![],
             cancelled: Arc::new(AtomicBool::new(false)),
             events: None,
@@ -79,6 +81,7 @@ impl Job {
             stage_percent: None,
             error: None,
             accepted: false,
+            ready: None,
             track_ids: vec![],
             cancelled: Arc::new(AtomicBool::new(false)),
             events: None,
@@ -106,6 +109,7 @@ impl Job {
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.events = None;
         self.error = None;
+        self.ready = None;
         self.stage_percent = None;
         self.status = "Queued · rechecking source metadata".into();
     }

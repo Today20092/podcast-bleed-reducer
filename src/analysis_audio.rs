@@ -214,7 +214,7 @@ pub(crate) fn prepare_fingerprinted_source_in(
         return Ok(audio);
     }
     check_cancelled(cancelled)?;
-    fs::create_dir_all(cache)?;
+    crate::storage::create_storage_dir("create analysis audio cache", cache)?;
     let nonce = STAGING_ID.fetch_add(1, Ordering::Relaxed);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

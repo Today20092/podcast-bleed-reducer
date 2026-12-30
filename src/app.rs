@@ -1326,6 +1326,8 @@ impl CleanSlateApp {
 
     fn sources_accepted(&mut self, waveforms: Vec<WaveformCache>) {
         let Some(project) = &self.project else { return };
+        self.messages
+            .retain(|m| !m.starts_with("Wait for track import to finish"));
         self.waveforms.extend(waveforms);
         self.analysis.sources_added();
         if self
@@ -1342,6 +1344,7 @@ impl CleanSlateApp {
     fn cancel_pending_imports(&mut self) {
         self.imports.cancel_queue();
         self.import_dialog = false;
+        self.messages.clear();
     }
 
     fn begin_source_loading(&mut self, request: SourceRequest) {
@@ -1489,7 +1492,7 @@ impl CleanSlateApp {
     }
 
     fn export_unblocked(&self) -> bool {
-        self.imports.loading().is_none()
+        !self.imports.is_busy()
             && !self.export.is_busy()
             && self
                 .project
@@ -1524,7 +1527,7 @@ impl CleanSlateApp {
             original_playback: crate::original_envelopes(project).is_ok(),
         };
         // A source load may replace these sources; preparation resumes once it settles.
-        if self.imports.loading().is_none() {
+        if !self.imports.is_busy() {
             self.analysis.prepare(project);
         }
         self.analysis.check_examples(project);
@@ -1607,7 +1610,7 @@ impl CleanSlateApp {
         }
     }
     fn export_ready(&self) -> bool {
-        self.imports.loading().is_none()
+        !self.imports.is_busy()
             && self.project.as_ref().is_some_and(|project| {
                 self.analysis.is_current(project)
                     && project.parameters() == self.preview_parameters
@@ -2001,9 +2004,7 @@ impl CleanSlateApp {
 
     fn poll_analysis(&mut self) {
         self.analysis.hold_auto(
-            self.example_draft.is_some()
-                || self.imports.loading().is_some()
-                || self.export.is_busy(),
+            self.example_draft.is_some() || self.imports.is_busy() || self.export.is_busy(),
         );
         let update = self.analysis.poll(self.project.as_mut());
         self.apply_analysis(update);
@@ -2136,6 +2137,9 @@ impl CleanSlateApp {
     }
     fn save_reference(&mut self, replace_conflicts: bool) {
         let result = (|| {
+            if self.imports.is_busy() {
+                return Err("Wait for track import to finish before labeling examples.".into());
+            }
             let (start, end) = self.calibration_range()?;
             let replacing = if replace_conflicts {
                 self.reference_conflicts()
@@ -3341,7 +3345,10 @@ impl CleanSlateApp {
                 }
             }
             Message::CancelPendingImports => self.cancel_pending_imports(),
-            Message::RemoveImport(id) => self.imports.remove(id),
+            Message::RemoveImport(id) => {
+                self.imports.remove(id);
+                self.poll_sources();
+            }
             Message::RetryImport(id) => self.imports.retry(id),
             Message::EditTrackName(index) => {
                 if let Some(source) = self.project.as_ref().and_then(|p| p.sources.get(index)) {
@@ -3377,6 +3384,11 @@ impl CleanSlateApp {
             }
             Message::AutoUpdate(on) => self.analysis.set_auto_update(on),
             Message::MarkExample(speaker) => {
+                if self.imports.is_busy() {
+                    self.messages =
+                        vec!["Wait for track import to finish before labeling examples.".into()];
+                    return Task::none();
+                }
                 // One track has nobody else to exclude.
                 let single = self
                     .project
@@ -3541,6 +3553,11 @@ impl CleanSlateApp {
             }
             Message::OpenReferenceMenu(track, point) => {
                 self.close_reference_menu();
+                if self.imports.is_busy() {
+                    self.messages =
+                        vec!["Wait for track import to finish before labeling examples.".into()];
+                    return Task::none();
+                }
                 self.selected_example = None;
                 self.example_draft = None;
                 self.reference_menu = None;
@@ -3562,6 +3579,11 @@ impl CleanSlateApp {
             }
             Message::OpenTimelineMenu(track, time, point) => {
                 self.close_reference_menu();
+                if self.imports.is_busy() {
+                    self.messages =
+                        vec!["Wait for track import to finish before labeling examples.".into()];
+                    return Task::none();
+                }
                 if let Some(id) = self.project.as_ref().and_then(|project| {
                     project
                         .reference_labels()
@@ -3686,6 +3708,12 @@ impl CleanSlateApp {
             }
             Message::Validate => self.validate(),
             Message::SuppliedAlignment(declared) => {
+                if self.imports.is_busy() {
+                    self.messages = vec![
+                        "Wait for track import to finish before confirming track alignment.".into(),
+                    ];
+                    return Task::none();
+                }
                 if let Some(project) = &mut self.project {
                     if let Err(error) = project.set_supplied_alignment(declared) {
                         self.messages = vec![error.to_string()];
@@ -3903,6 +3931,11 @@ impl CleanSlateApp {
                 }
             }
             Message::AnalyzeReferences => {
+                if self.imports.is_busy() {
+                    self.messages =
+                        vec!["Wait for track import to finish before running Analyze.".into()];
+                    return Task::none();
+                }
                 self.analysis_details_open = false;
                 if let Some(project) = &self.project {
                     let update = self.analysis.request_analysis(project);
