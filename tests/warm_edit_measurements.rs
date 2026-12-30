@@ -91,6 +91,7 @@ fn measure_source_bound_warm_edits() {
             .unwrap();
         let mut settings = GainFadeSettings {
             attenuation: 0.25,
+            lead: 0,
             fade_in: OWNERSHIP_FRAME_TICKS * 2,
             fade_out: OWNERSHIP_FRAME_TICKS * 2,
             minimum_gap: 0,

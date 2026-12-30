@@ -691,10 +691,16 @@ mod zoom_tests {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GainFadeSettings {
     pub attenuation: f32,
+    /// How long before speech the opening fade has finished.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lead: u64,
     pub fade_in: u64,
     pub fade_out: u64,
     #[serde(default = "default_minimum_gap")]
     pub minimum_gap: u64,
+}
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 fn default_minimum_gap() -> u64 {
     crate::TICKS_PER_SECOND * 768 / 1000
@@ -703,6 +709,7 @@ impl Default for GainFadeSettings {
     fn default() -> Self {
         Self {
             attenuation: 0.1,
+            lead: crate::TICKS_PER_SECOND * 30 / 1000,
             fade_in: crate::TICKS_PER_SECOND / 20,
             fade_out: crate::TICKS_PER_SECOND / 2,
             minimum_gap: default_minimum_gap(),
@@ -849,15 +856,19 @@ impl AutomaticEnvelope {
     ) -> Result<Self, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
         let duration = grid.duration()?;
+        let invalid =
+            || RenderBlocker("Invalid finite envelope settings or source duration.".into());
+        let transition = settings
+            .fade_in
+            .checked_add(settings.fade_out)
+            .and_then(|fades| fades.checked_add(settings.lead))
+            .ok_or_else(invalid)?;
         if !settings.attenuation.is_finite()
             || !(0.0..=1.0).contains(&settings.attenuation)
-            || settings.fade_in.checked_add(settings.fade_out).is_none()
             || duration == 0
             || duration > ownership.duration
         {
-            return Err(RenderBlocker(
-                "Invalid finite envelope settings or source duration.".into(),
-            ));
+            return Err(invalid());
         }
         let track = ownership
             .tracks
@@ -931,24 +942,26 @@ impl AutomaticEnvelope {
                     cursor = end;
                     continue;
                 }
-                // Fit fades inside absence instead of preserving the entire short gap.
-                let close = if gap < settings.fade_in + settings.fade_out {
-                    ((u128::from(gap) * u128::from(settings.fade_out)
-                        / u128::from(settings.fade_in + settings.fade_out))
-                        as u64)
-                        .min(gap)
-                } else {
-                    settings.fade_out
+                // Fit fades and lead inside absence instead of preserving the entire short gap.
+                let fit = |time: u64| {
+                    if gap < transition {
+                        (u128::from(gap) * u128::from(time) / u128::from(transition)) as u64
+                    } else {
+                        time
+                    }
                 };
-                let open = settings.fade_in.min(gap - close);
+                let close = fit(settings.fade_out);
+                let full = start - fit(settings.lead);
+                let open = settings.fade_in.min(full - cursor - close);
                 append(cursor, cursor + close, 1.0, settings.attenuation);
                 append(
                     cursor + close,
-                    start - open,
+                    full - open,
                     settings.attenuation,
                     settings.attenuation,
                 );
-                append(start - open, start, settings.attenuation, 1.0);
+                append(full - open, full, settings.attenuation, 1.0);
+                append(full, start, 1.0, 1.0);
             }
             append(start, end, 1.0, 1.0);
             cursor = end;

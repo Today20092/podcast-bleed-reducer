@@ -419,6 +419,7 @@ pub(crate) fn fade_settings(
     };
     Ok(crate::GainFadeSettings {
         attenuation: parameters.attenuation_gain(),
+        lead: duration(parameters.lead_ms)?,
         fade_in: duration(parameters.open_ms)?,
         fade_out: duration(parameters.close_ms)?,
         minimum_gap: duration(parameters.minimum_gap_ms)?,

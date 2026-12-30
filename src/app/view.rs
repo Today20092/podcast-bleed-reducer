@@ -2294,6 +2294,7 @@ impl CleanSlateApp {
             .spacing(4)
             .align_y(iced::Center),
             attenuation,
+            self.timing_control(SoundParameter::Lead, "Full before speech"),
             self.timing_control(SoundParameter::Open, "Fade to full"),
             self.timing_control(SoundParameter::Close, "Fade down"),
             self.timing_control(SoundParameter::Gap, "Ignore gaps <"),

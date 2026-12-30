@@ -65,9 +65,10 @@ pub extern "C" fn cs_tick() -> i32 {
 
 /// Numbers: 0 tracks, 1 duration, 2 position, 3 playing, 4 silencing, 5 examples,
 /// 6 the track still to mark by hand (-1 none, -2 a moment when nobody talks), 7 export percent,
-/// 8 whether an earlier recording can be continued, 9 to 12 the sound settings (attenuation in dB;
-/// fade up, fade down and ignored gap in ms), 13 soloed tracks as bits, 14 whether a sound change
-/// can be undone, 15 whether an example change can.
+/// 8 whether an earlier recording can be continued, 9 to 13 the sound settings (attenuation in dB;
+/// full volume before speech, fade up, fade down and ignored gap in ms), 14 soloed tracks as bits,
+/// 15 whether a sound change can be undone, 16 whether an example change can, 17 whether tracks are
+/// matched in loudness, 100 and up how many dB matching changes each track.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_number(what: i32) -> f64 {
     with(0.0, |engine| match what {
@@ -84,13 +85,15 @@ pub extern "C" fn cs_number(what: i32) -> f64 {
         },
         7 => f64::from(engine.export_progress()),
         8 => f64::from(u8::from(engine.can_continue())),
-        9..=12 => f64::from(engine.sound(what as usize - 9)),
-        13 => {
+        9..=13 => f64::from(engine.sound(what as usize - 9)),
+        14 => {
             let soloed = (0..32).filter(|&track| engine.is_soloed(track));
             f64::from(soloed.fold(0u32, |bits, track| bits | 1 << track))
         }
-        14 => f64::from(u8::from(engine.can_undo_sound())),
-        15 => f64::from(u8::from(engine.can_undo())),
+        15 => f64::from(u8::from(engine.can_undo_sound())),
+        16 => f64::from(u8::from(engine.can_undo())),
+        17 => f64::from(u8::from(engine.is_matching_levels())),
+        100.. => f64::from(engine.level_change(what as usize - 100)),
         _ => 0.0,
     })
 }
@@ -136,8 +139,9 @@ pub unsafe extern "C" fn cs_gains(t: i32, start: f64, end: f64, out: *mut f32, n
 /// 0 stop, 1 play, 2 seek (seconds), 3 hear (0 original, 1 cleaned, 2 removed), 4 save the turned
 /// sound settings, 5 accept, 6 undo an example change,
 /// 7 choose tracks, 8 choose a project, 9 continue the last one, 10 export, 11 show the export,
-/// 12 start over, 13 to 16 turn a sound setting (see `cs_number`), 17 silencing on or off,
-/// 18 reset the sound, 19 undo a sound change, 20 solo a track on or off, 21 remove an example (id).
+/// 12 start over, 13 to 17 turn a sound setting (see `cs_number`), 18 silencing on or off,
+/// 19 reset the sound, 20 undo a sound change, 21 solo a track on or off, 22 remove an example (id),
+/// 23 match the loudness of the tracks or not.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_do(what: i32, value: f64) {
     with((), |engine| match what {
@@ -154,12 +158,13 @@ pub extern "C" fn cs_do(what: i32, value: f64) {
         10 => engine.export(),
         11 => engine.show_export(),
         12 => engine.start_over(),
-        13..=16 => engine.turn_sound(what as usize - 13, value as f32),
-        17 => engine.toggle_silencing(),
-        18 => engine.reset_sound(),
-        19 => engine.undo_sound(),
-        20 => engine.toggle_solo(value as usize),
-        21 => engine.remove_example(value as i64),
+        13..=17 => engine.turn_sound(what as usize - 13, value as f32),
+        18 => engine.toggle_silencing(),
+        19 => engine.reset_sound(),
+        20 => engine.undo_sound(),
+        21 => engine.toggle_solo(value as usize),
+        22 => engine.remove_example(value as i64),
+        23 => engine.toggle_level_match(),
         _ => {}
     });
 }

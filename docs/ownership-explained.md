@@ -135,6 +135,7 @@ Consecutive decisions form sections to preserve or attenuate. The gain controls 
 | --- | --- |
 | Attenuation | Sets how much quieter an attenuated section becomes |
 | Ignore gaps shorter than | Keeps brief pauses between preserved sections from becoming attenuation gaps |
+| Full volume before speech | Ends the opening fade this long before speech starts |
 | Open and close fades | Set the maximum duration of S-shaped gain transitions |
 
 The gap control ranges from 10 to 5000 ms, with a default of 768 ms. A gap exactly as long as the selected value can still be attenuated. The control does not erase an explicit room-tone label.

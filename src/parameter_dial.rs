@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DialKind {
     Attenuation,
+    Lead,
     Open,
     Close,
     Gap,
@@ -21,6 +22,7 @@ impl DialKind {
     fn range(self) -> (f32, f32) {
         match self {
             Self::Attenuation => (-30.0, -3.0),
+            Self::Lead => (0.0, 500.0),
             Self::Open => (1.0, 1000.0),
             Self::Close => (1.0, 2000.0),
             Self::Gap => (10.0, 5000.0),
@@ -39,7 +41,7 @@ impl DialKind {
     fn wheel_step(self) -> f32 {
         match self {
             Self::Attenuation => 1.0,
-            Self::Open => 10.0,
+            Self::Lead | Self::Open => 10.0,
             Self::Close => 20.0,
             Self::Gap => 50.0,
         }

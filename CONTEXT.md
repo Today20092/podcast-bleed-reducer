@@ -168,6 +168,10 @@ _Avoid_: Asymptotic Open time, speech onset detector
 The maximum duration of the S-shaped reduction toward attenuated gain outside preserved speech. It shortens to fit the available non-speaking gap.
 _Avoid_: Asymptotic Close time, silence classifier
 
+**Lead**:
+How long before preserved speech the opening fade has already reached unity. The interface calls it "Full volume before speech". It shortens with the fades to fit the available non-speaking gap.
+_Avoid_: Look-ahead, pre-roll, speech padding
+
 **S-shaped fade**:
 An automatic gain transition with an explicit start, end and exact target. Gain changes gently at both ends and fastest in the middle.
 _Avoid_: Exponential-shaped fade, one-pole time constant

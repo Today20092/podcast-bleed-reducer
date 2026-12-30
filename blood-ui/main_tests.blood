@@ -61,7 +61,7 @@ test "dragging near an edge keeps the other edge" {
 
 test "a slider lands on whole steps inside its range" {
     assert turned(setting(0), 0.0) == 3.0 && turned(setting(0), 1.0) == 30.0
-    assert turned(setting(1), 0.503) == 500.0
+    assert turned(setting(2), 0.503) == 500.0
 }
 
 test "an example sits on the track of who talks" {
@@ -79,4 +79,26 @@ test "waveforms stay under the drawing limit" {
 test "turning the wheel back undoes the zoom" {
     assert wheel_zoom(50.0) == 1.25 && wheel_zoom(-50.0) == 0.8
     assert wheel_zoom(-9000.0) == 0.5
+}
+
+test "quiet bleed is tall enough to see it turned down" {
+    assert tall(0.5, 0.5) == 1.0 && tall(0.0, 0.5) == 0.0 && tall(0.2, 0.0) == 1.0
+    // One percent of full level fills a tenth; turned down to a quarter, half of that.
+    assert std.f32.abs(tall(0.01, 1.0) - 0.1) < 0.001
+    assert std.f32.abs(tall(0.01 * 0.25, 1.0) - 0.05) < 0.001
+}
+
+test "examples are checked in the order they are heard" {
+    let late = Example { id: -1.0, start: 9.0, end: 11.0, talking: 0, origin: 1 }
+    let early = Example { id: 4.0, start: 2.0, end: 3.0, talking: 1, origin: 0 }
+    let order = in_time([late, early])
+    assert order[0].id == 4.0 && place(order, -1.0) == 1 && place(order, 0.0) == 2
+    let s = State { examples: [late, early], spot: .Some(Spot { start: 9.0, end: 11.0 }), nobody: true }
+    assert unchanged(s, late) && !unchanged(s, early)
+    s.nobody = false
+    s.talking = 1
+    assert !unchanged(s, late)
+    assert belief(s, late) == "The app thinks nobody is talking."
+    assert raise(3.24) == "+3.2 dB" && raise(-0.96) == "−1.0 dB"
+    assert learned(s) == "The app picked 1 moment by itself to learn the voices."
 }

@@ -240,7 +240,14 @@ fn timed_public_job_cancellation_retains_previous_completed_analysis() {
         &progress,
         55,
         std::time::Duration::from_millis(1),
-        |cancel| worker.analyze_acoustic_evidence(&project, &audio, &progress, cancel),
+        |cancel| {
+            // This short recording can finish before a timed request, so wait for the request.
+            progress.store(55, std::sync::atomic::Ordering::Relaxed);
+            while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            worker.analyze_acoustic_evidence(&project, &audio, &progress, cancel)
+        },
     )
     .unwrap();
     assert!(result.is_err());

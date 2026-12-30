@@ -495,6 +495,7 @@ pub struct CleanSlateApp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SoundParameter {
     Attenuation,
+    Lead,
     Open,
     Close,
     Gap,
@@ -504,6 +505,7 @@ impl SoundParameter {
     fn control_id(self) -> &'static str {
         match self {
             Self::Attenuation => "sound-attenuation",
+            Self::Lead => "sound-lead",
             Self::Open => "sound-open",
             Self::Close => "sound-close",
             Self::Gap => "sound-gap",
@@ -513,6 +515,7 @@ impl SoundParameter {
     fn value(self, p: AutomixParameters) -> f32 {
         match self {
             Self::Attenuation => p.attenuation_db,
+            Self::Lead => p.lead_ms,
             Self::Open => p.open_ms,
             Self::Close => p.close_ms,
             Self::Gap => p.minimum_gap_ms,
@@ -524,6 +527,7 @@ impl SoundParameter {
                 p.attenuation_db = value;
                 p.mute = false;
             }
+            Self::Lead => p.lead_ms = value,
             Self::Open => p.open_ms = value,
             Self::Close => p.close_ms = value,
             Self::Gap => p.minimum_gap_ms = value,
@@ -734,6 +738,7 @@ enum Message {
     SoundMenu(SoundParameter),
     ResetSound(SoundParameter),
     Mute,
+    LeadTime(f32),
     OpenTime(f32),
     CloseTime(f32),
     MinimumGap(f32),
@@ -1217,6 +1222,7 @@ impl CleanSlateApp {
         use crate::parameter_dial::{DialKind, ParameterDial};
         let (kind, on_change): (DialKind, fn(f32) -> Message) = match parameter {
             SoundParameter::Attenuation => (DialKind::Attenuation, Message::Attenuation),
+            SoundParameter::Lead => (DialKind::Lead, Message::LeadTime),
             SoundParameter::Open => (DialKind::Open, Message::OpenTime),
             SoundParameter::Close => (DialKind::Close, Message::CloseTime),
             SoundParameter::Gap => (DialKind::Gap, Message::MinimumGap),
@@ -1232,6 +1238,7 @@ impl CleanSlateApp {
                 SoundParameter::Attenuation => {
                     |value| Message::DragSound(SoundParameter::Attenuation, value)
                 }
+                SoundParameter::Lead => |value| Message::DragSound(SoundParameter::Lead, value),
                 SoundParameter::Open => |value| Message::DragSound(SoundParameter::Open, value),
                 SoundParameter::Close => |value| Message::DragSound(SoundParameter::Close, value),
                 SoundParameter::Gap => |value| Message::DragSound(SoundParameter::Gap, value),
@@ -3341,6 +3348,7 @@ impl CleanSlateApp {
                 | Message::Cancel
                 | Message::CancelAnalysis
                 | Message::Attenuation(_)
+                | Message::LeadTime(_)
                 | Message::OpenTime(_)
                 | Message::CloseTime(_)
                 | Message::MinimumGap(_)
@@ -3882,6 +3890,7 @@ impl CleanSlateApp {
             Message::Attenuation(value) => {
                 SoundParameter::Attenuation.set(&mut self.preview_parameters, value)
             }
+            Message::LeadTime(value) => self.preview_parameters.lead_ms = value,
             Message::OpenTime(value) => self.preview_parameters.open_ms = value,
             Message::CloseTime(value) => self.preview_parameters.close_ms = value,
             Message::MinimumGap(value) => self.preview_parameters.minimum_gap_ms = value,

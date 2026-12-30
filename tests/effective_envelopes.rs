@@ -17,6 +17,7 @@ fn zero_fades_and_gap_mute_absence_without_touching_speech() {
         grid,
         GainFadeSettings {
             attenuation: 0.0,
+            lead: 0,
             fade_in: 0,
             fade_out: 0,
             minimum_gap: 0,
@@ -114,6 +115,7 @@ fn finite_fades_fit_short_absent_gaps_and_preserve_speech_endpoints() {
     let result = ownership();
     let settings = GainFadeSettings {
         attenuation: 0.25,
+        lead: 0,
         fade_in: OWNERSHIP_FRAME_TICKS * 4,
         fade_out: OWNERSHIP_FRAME_TICKS * 4,
         minimum_gap: 0,
@@ -145,6 +147,7 @@ fn long_requested_fades_do_not_erase_known_absence() {
     let result = ownership();
     let settings = GainFadeSettings {
         attenuation: 0.1,
+        lead: 0,
         fade_in: OWNERSHIP_FRAME_TICKS * 10,
         fade_out: OWNERSHIP_FRAME_TICKS * 35,
         minimum_gap: 0,
@@ -162,6 +165,37 @@ fn long_requested_fades_do_not_erase_known_absence() {
     for frame in (20..40).chain(44..50) {
         assert_eq!(envelope.gain_at_time(OWNERSHIP_FRAME_TICKS * frame), 1.0);
     }
+}
+
+#[test]
+fn full_volume_is_reached_the_chosen_time_before_speech() {
+    let result = ownership();
+    let settings = GainFadeSettings {
+        attenuation: 0.25,
+        lead: OWNERSHIP_FRAME_TICKS * 3,
+        fade_in: OWNERSHIP_FRAME_TICKS * 4,
+        fade_out: OWNERSHIP_FRAME_TICKS * 4,
+        minimum_gap: 0,
+    };
+    let grid = SourceTimebase::new(48000, 153600).unwrap();
+    let envelope =
+        AutomaticEnvelope::from_ownership(&result, TrackId(1), grid, settings, None).unwrap();
+    // Speech starts at frame 20: the fade runs from 13 to 17 and full volume holds from there.
+    let frame = |frame: u64| envelope.gain_at_time(OWNERSHIP_FRAME_TICKS * frame);
+    assert_eq!((frame(4), frame(13)), (0.25, 0.25));
+    assert!(frame(15) > 0.25 && frame(15) < 1.0);
+    for full in 17..40 {
+        assert_eq!(frame(full), 1.0);
+    }
+    // The gap from 40 to 44 is shorter than both fades and the lead, so all three shrink alike.
+    assert_eq!((frame(40), frame(44)), (1.0, 1.0));
+    let gap = OWNERSHIP_FRAME_TICKS * 4;
+    let full = OWNERSHIP_FRAME_TICKS * 44 - gap * 3 / 11;
+    assert_eq!(envelope.gain_at_time(full + 1), 1.0);
+    assert_eq!(
+        envelope.gain_at_time(OWNERSHIP_FRAME_TICKS * 40 + gap * 4 / 11),
+        0.25
+    );
 }
 
 fn project() -> (std::path::PathBuf, rust_app::Project) {
@@ -361,6 +395,7 @@ fn source_grid_rounding_preserves_every_boundary_sample_including_arbitrary_rate
     let ownership = ownership_with_offset(1);
     let settings = GainFadeSettings {
         attenuation: 0.125,
+        lead: 0,
         fade_in: OWNERSHIP_FRAME_TICKS * 4,
         fade_out: OWNERSHIP_FRAME_TICKS * 4,
         minimum_gap: 0,
@@ -396,6 +431,7 @@ fn source_grid_rounding_preserves_every_boundary_sample_including_arbitrary_rate
             TrackId(1),
             SourceTimebase::new(48000, 153600).unwrap(),
             GainFadeSettings {
+                lead: 0,
                 fade_in: 0,
                 ..settings
             },
@@ -429,6 +465,7 @@ fn automatic_envelopes_have_exact_bounds_and_evaluate_the_same_after_reload() {
         .unwrap();
     let settings = GainFadeSettings {
         attenuation: 0.125,
+        lead: 0,
         fade_in: OWNERSHIP_FRAME_TICKS,
         fade_out: OWNERSHIP_FRAME_TICKS,
         minimum_gap: 0,
@@ -508,6 +545,7 @@ fn cancelled_jobs_do_not_install_and_changed_sources_require_explicit_rebind() {
         .unwrap();
     let settings = GainFadeSettings {
         attenuation: 0.25,
+        lead: 0,
         fade_in: OWNERSHIP_FRAME_TICKS * 4,
         fade_out: OWNERSHIP_FRAME_TICKS * 4,
         minimum_gap: 0,

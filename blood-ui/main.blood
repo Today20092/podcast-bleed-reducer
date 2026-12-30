@@ -31,6 +31,8 @@ pub struct Track {
     pub name: str
     pub levels: Vec<f32>
     pub gains: Vec<f32>
+    /// How many dB the whole track is raised to match the others.
+    pub raised: f64 = 0.0
 }
 
 /// A part the analysis learns from. `origin`: 0 the owner's, 1 found by the app, 2 not usable.
@@ -62,6 +64,8 @@ pub struct State {
     /// The sound settings as `setting` numbers them.
     pub sound: Vec<f64> = []
     pub silent: bool = false
+    /// Every track is brought to the same loudness.
+    pub matched: bool = false
     pub can_undo_sound: bool = false
     pub can_undo: bool = false
     pub examples: Vec<Example> = []
@@ -77,6 +81,10 @@ pub struct State {
     pub editing: f64 = 0.0
     /// What was shown before a spot was chosen, to return to.
     back: Option<Spot> = .None
+    /// What was heard before an example was opened, to return to.
+    heard_before: Option<u32> = .None
+    /// The loudest moment of the recording; it fills the height of a waveform.
+    pub loudest: f32 = 0.0
     /// The part the waveforms show.
     pub view: Spot = Spot { start: 0.0, end: 0.0 }
     /// Who talks in the spot, one bit for each track. `nobody` is a choice too.
@@ -101,6 +109,7 @@ pub enum Msg {
     Solo { track: u64 }
     Turn { what: u64, to: f64, done: bool }
     Silence
+    MatchLoudness
     ResetSound
     UndoSound
     Zoom { by: f64, at: f64 }
@@ -111,8 +120,10 @@ pub enum Msg {
     Select { start: f64, end: f64, done: bool }
     Talks { track: u64 }
     Nobody
-    /// Open an example to correct it.
+    /// Open an example to hear and correct it.
     Edit { example: Example }
+    /// Go through the examples one by one.
+    Check
     SaveFix
     Remove
     CancelFix
@@ -266,7 +277,7 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
         v.col("left", ui.Box { w: .Fixed { pt: left }, gap: 14.0 }) { mut v =>
             v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
                 v.col("words", ui.Box { gap: 4.0 }) { mut v =>
-                    title(mut v, if s.stage == .NeedsHelp { "Show us who is talking" } else if s.spot.is_some() { "Fix this spot" } else { "Does this sound right?" })
+                    title(mut v, if s.stage == .NeedsHelp { "Show us who is talking" } else if s.editing != 0.0 { "Is this example right?" } else if s.spot.is_some() { "Fix this spot" } else { "Does this sound right?" })
                     quiet(mut v, "help", guidance(s))
                 }
                 v.row("zoom", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
@@ -378,6 +389,12 @@ fn overview(s: State, mut v: ui.View<Msg>, width: f32) {
         let x = across(whole, s.view.start) * width
         let w = std.num.max(across(whole, s.view.end) * width - x, 12.0)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, w, 10.0), fill: color(LINE), radius: 5.0 })
+        // Every example, so none is hard to find.
+        for e in s.examples {
+            let at = across(whole, e.start) * width
+            let long = std.num.max(across(whole, e.end) * width - at, 4.0)
+            block(mut v, at, 2.0, long, 6.0, if e.id == s.editing { color(INK) } else { color(kind(e)) })
+        }
         let duration = s.duration
         v.on_drag { e => .Some(.ShowFrom { start: e.ratio_x().to_f64() * duration - length / 2.0 }) }
     }
@@ -391,8 +408,9 @@ pub struct Setting { pub label: str, pub unit: str, pub high: f64, pub low: f64,
 pub fn setting(what: u64) -> Setting {
     match what {
         0 => Setting { label: "Attenuation", unit: "dB", low: 3.0, high: 30.0, step: 1.0 }
-        1 => Setting { label: "Fade to full volume", unit: "ms", low: 0.0, high: 1000.0, step: 10.0 }
-        2 => Setting { label: "Fade to reduced volume", unit: "ms", low: 0.0, high: 2000.0, step: 20.0 }
+        1 => Setting { label: "Full volume before speech", unit: "ms", low: 0.0, high: 500.0, step: 10.0 }
+        2 => Setting { label: "Fade to full volume", unit: "ms", low: 0.0, high: 1000.0, step: 10.0 }
+        3 => Setting { label: "Fade to reduced volume", unit: "ms", low: 0.0, high: 2000.0, step: 20.0 }
         _ => Setting { label: "Ignore gaps shorter than", unit: "ms", low: 0.0, high: 5000.0, step: 50.0 }
     }
 }
@@ -411,12 +429,34 @@ fn sound_panel(s: State, mut v: ui.View<Msg>) {
     v.row("mute", ui.Box {}) { mut v =>
         small_button(mut v, "silent", if s.silent { "✓ Mute turned-down parts" } else { "Mute turned-down parts" }, "Mute turned-down parts", s.silent, .Silence)
     }
+    v.row("match", ui.Box {}) { mut v =>
+        small_button(mut v, "loudness", if s.matched { "✓ Same loudness for everyone" } else { "Same loudness for everyone" }, "Bring every track to the same loudness", s.matched, .MatchLoudness)
+    }
     v.row("whole", ui.Box { gap: 6.0 }) { mut v =>
         small_button(mut v, "reset", "Reset", "Reset the sound settings", false, .ResetSound)
         if s.can_undo_sound { small_button(mut v, "undo", "Undo", "Undo the last sound change", false, .UndoSound) }
     }
     v.space()
+    if s.examples.len() > 0 {
+        v.col("learned", ui.Box { gap: 10.0 }) { mut v =>
+            quiet(mut v, "from", learned(s))
+            plain_button(mut v, "check", "Check the examples", .Check)
+        }
+    }
     if s.stage == .Draft || s.stage == .Ready { main_button(mut v, "good", "Sounds good", .Accept) }
+}
+
+/// Where the voices were learned from, and who chose it.
+pub fn learned(s: State) -> str {
+    let found: u64 = 0
+    for e in s.examples { if e.origin == 1 { found += 1 } }
+    if found == 1 {
+        "The app picked 1 moment by itself to learn the voices."
+    } else if found > 0 {
+        "The app picked $found moments by itself to learn the voices."
+    } else {
+        "The app learned the voices from ${s.examples.len()} moments."
+    }
 }
 
 fn slider(mut v: ui.View<Msg>, what: u64, value: f64, width: f32) {
@@ -476,11 +516,21 @@ fn ask_for(s: State) -> str {
 }
 
 fn picker(s: State, spot: Spot, mut v: ui.View<Msg>) {
+    let order = in_time(s.examples)
+    let at = place(order, s.editing)
+    if at < order.len() {
+        v.row("steps", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if at > 0 { small_button(mut v, "back", "‹ Back", "The example before", false, .Edit { example: order[at - 1] }) }
+            quiet(mut v, "place", "${at + 1} of ${order.len()}")
+            v.space()
+            if at + 1 < order.len() { small_button(mut v, "next", "Next ›", "The next example", false, .Edit { example: order[at + 1] }) }
+        }
+    }
     v.col("ask", ui.Box { gap: 4.0 }) { mut v =>
         words(mut v, "who", "Who is talking here?", 18.0, ui.FACE_SEMIBOLD, INK)
         quiet(mut v, "range", "${clock(spot.start)} to ${clock(spot.end)}. Choose everyone you hear.")
         for e in s.examples {
-            if e.id == s.editing && e.origin == 1 { quiet(mut v, "found", "The app found this example itself.") }
+            if e.id == s.editing && e.origin == 1 { quiet(mut v, "found", belief(s, e)) }
             if e.id == s.editing && e.origin == 2 { quiet(mut v, "rejected", "The analysis cannot use this example. Correct it or remove it.") }
         }
     }
@@ -490,11 +540,44 @@ fn picker(s: State, spot: Spot, mut v: ui.View<Msg>) {
         }
         choice(mut v, "nobody", "Nobody", s.nobody, .Nobody)
     }
-    if s.nobody || s.talking != 0 { main_button(mut v, "save", "Save", .SaveFix) }
+    let same = at < order.len() && unchanged(s, order[at])
+    if same && order[at].origin != 2 {
+        main_button(mut v, "right", "That is right", if at + 1 < order.len() { .Edit { example: order[at + 1] } } else { .CancelFix })
+    } else if !same && (s.nobody || s.talking != 0) {
+        main_button(mut v, "save", "Save", .SaveFix)
+    }
     v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
-        plain_button(mut v, "cancel", "Cancel", .CancelFix)
+        plain_button(mut v, "cancel", if same { "Close" } else { "Cancel" }, .CancelFix)
         if s.editing != 0.0 { plain_button(mut v, "remove", "Do not use", .Remove) }
     }
+}
+
+/// What the app decided about an example it found.
+pub fn belief(s: State, e: Example) -> str {
+    for i in 0..s.tracks.len() {
+        if talks(e.talking, i) { return "The app thinks only ${short(s.tracks[i].name)} is talking." }
+    }
+    "The app thinks nobody is talking."
+}
+
+/// The examples in the order they are heard.
+pub fn in_time(examples: [Example]) -> Vec<Example> {
+    let order: Vec<Example> = []
+    for e in examples { order.push(e) }
+    order.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    order
+}
+
+/// Which of `order` has this id, or its length.
+pub fn place(order: [Example], id: f64) -> u64 {
+    for i in 0..order.len() { if order[i].id == id { return i } }
+    order.len()
+}
+
+/// Whether the spot still says what the example says.
+pub fn unchanged(s: State, e: Example) -> bool {
+    let .Some(spot) = s.spot else { return false }
+    spot.start == e.start && spot.end == e.end && s.talking == e.talking && s.nobody == (e.talking == 0)
 }
 
 /// A name that fits the panel.
@@ -582,6 +665,7 @@ fn lane_list(s: State, mut v: ui.View<Msg>, width: f32, height: f32, active: boo
                         small_button(mut v, "solo", if on { "✓ Solo" } else { "Solo" }, "Hear only ${s.tracks[i].name}", on, .Solo { track: i })
                     }
                     words(mut v, "name", s.tracks[i].name, 14.0, ui.FACE_MEDIUM, INK)
+                    if std.f64.abs(s.tracks[i].raised) >= 0.05 { quiet(mut v, "raised", raise(s.tracks[i].raised)) }
                 }
                 lane(mut v, i, s, width, height, active)
                 // Where the page itself scrolls, zooming needs Ctrl.
@@ -590,6 +674,12 @@ fn lane_list(s: State, mut v: ui.View<Msg>, width: f32, height: f32, active: boo
             }
         }
     }
+}
+
+/// The constant change that matches a track to the others, to one decimal.
+pub fn raise(db: f64) -> str {
+    let tenths = std.f64.round(std.f64.abs(db) * 10.0).to_u64()
+    "${if db < 0.0 { "−" } else { "+" }}${tenths / 10}.${tenths % 10} dB"
 }
 
 fn wheel(e: ui.InputEvent, view: Spot, scrolls: bool) -> ui.Reply<Msg> {
@@ -637,12 +727,13 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
             block(mut v, x, 0.0, 3.0, height, color(ACT))
             block(mut v, x + w - 3.0, 0.0, 3.0, height, color(ACT))
         }
+        let lift = std.f64.pow(10.0, t.raised / 20.0).to_f32()
         for c in 0..t.levels.len() {
             // Pale: as recorded. Bright: what is left after cleaning.
-            let h = std.num.max(t.levels[c] * (room - 6.0), 1.0)
+            let h = std.num.max(tall(t.levels[c], s.loudest) * (room - 6.0), 1.0)
             let x = c.to_f32() * step
-            if t.gains[c] < 0.995 { block(mut v, x, STRIP + (room - h) / 2.0, step * 0.7, h, ui.Color.from_rgb(SOUND, 0.40)) }
-            let left = std.num.max(h * t.gains[c], 1.0)
+            if t.gains[c] < 0.995 { block(mut v, x, STRIP + (room - h) / 2.0, step * 0.7, h, ui.Color.from_rgb(SOUND, 0.20)) }
+            let left = std.num.max(tall(t.levels[c] * t.gains[c] * lift, s.loudest) * (room - 6.0), 1.0)
             block(mut v, x, STRIP + (room - left) / 2.0, step * 0.7, left, color(SOUND))
         }
         if active && has_result(s) {
@@ -663,8 +754,8 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
         for e in s.examples {
             if shows(e, track) && e.end > view.start && e.start < view.end {
                 let x = across(view, e.start) * width
-                let w = std.num.max(across(view, e.end) * width - x, 4.0)
-                let edge = if e.origin == 2 { REJECTED } else if e.talking == 0 { QUIET } else { LEARN }
+                let w = std.num.max(across(view, e.end) * width - x, 8.0)
+                let edge = kind(e)
                 let _ = v.paint_rect(ui.PaintRect {
                     at: ui.Rect.new(x, 2.0, w, STRIP - 4.0)
                     fill: ui.Color.from_rgb(edge, if e.origin == 0 { 1.0 } else { 0.25 })
@@ -682,6 +773,12 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
     }
 }
 
+/// How much of the lane a level fills. The square root lifts quiet bleed to a height where turning
+/// it down shows.
+pub fn tall(level: f32, loudest: f32) -> f32 {
+    std.f32.sqrt(ui.clamp01(level / std.num.max(loudest, 0.001)))
+}
+
 /// Columns drawn for each waveform.
 /// shortcut: Blood 0.0.25 draws at most 4096 rectangles in a window on Windows and drops the rest.
 /// Each track takes about two for each column and 200 more. Draw finer once that limit is raised.
@@ -695,6 +792,8 @@ fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
 
 /// How far down the volume line runs: at the top nothing changes, at the bottom it is silent.
 fn volume_y(gain: f32, room: f32) -> f32 { 2.0 + (1.0 - gain) * (room - 6.0) }
+
+fn kind(e: Example) -> u32 { if e.origin == 2 { REJECTED } else if e.talking == 0 { QUIET } else { LEARN } }
 
 /// An example sits on the track of the person who talks. When nobody talks it is on every track.
 fn shows(e: Example, track: u64) -> bool { e.talking == 0 || talks(e.talking, track) }
@@ -780,12 +879,13 @@ fn refresh(mut s: State) needs { Engine } {
     s.playing = Engine.number(3) > 0.0
     s.missing = Engine.number(6).to_i32()
     s.percent = Engine.number(7).to_u64()
-    s.solo = Engine.number(13).to_u32()
+    s.solo = Engine.number(14).to_u32()
     s.silent = Engine.number(4) > 0.0
-    s.can_undo_sound = Engine.number(14) > 0.0
-    s.can_undo = Engine.number(15) > 0.0
+    s.matched = Engine.number(17) > 0.0
+    s.can_undo_sound = Engine.number(15) > 0.0
+    s.can_undo = Engine.number(16) > 0.0
     // Attenuation is shown as an amount.
-    s.sound = [-Engine.number(9), Engine.number(10), Engine.number(11), Engine.number(12)]
+    s.sound = [-Engine.number(9), Engine.number(10), Engine.number(11), Engine.number(12), Engine.number(13)]
     if s.spot is .Some(spot) && s.playing && s.position >= spot.end {
         Engine.act(0, 0.0)
         Engine.act(2, spot.start)
@@ -801,6 +901,7 @@ fn refresh(mut s: State) needs { Engine } {
     let duration = Engine.number(1)
     if duration != s.duration {
         s.duration = duration
+        s.loudest = 0.0
         show(mut s, Spot { start: 0.0, end: duration })
     } else if inside(was, s.view) && !inside(s.position, s.view) && s.position < duration {
         // Turn the page when playback or a jump leaves it.
@@ -818,19 +919,53 @@ fn refresh(mut s: State) needs { Engine } {
             let gains = Vec.filled<f32>(columns(count), 1.0)
             let _ = Engine.levels(i.to_i32(), s.view.start, s.view.end, mut levels)
             let _ = Engine.gains(i.to_i32(), s.view.start, s.view.end, mut gains)
-            tracks.push(Track { name: engine_text(i.to_i32()), levels, gains })
+            for level in levels { s.loudest = std.num.max(s.loudest, level) }
+            tracks.push(Track { name: engine_text(i.to_i32()), levels, gains, raised: Engine.number(100 + i.to_i32()) })
         }
         s.tracks = tracks
-        let examples: Vec<Example> = []
-        for i in 0..Engine.number(5).to_u64() {
-            let e = Vec.filled<f64>(5, 0.0)
-            if Engine.example(i.to_i32(), mut e) == 1 {
-                examples.push(Example { id: e[0], start: e[1], end: e[2], talking: e[3].to_u32(), origin: e[4].to_u32() })
-            }
-        }
-        s.examples = examples
+        read_examples(mut s)
     }
     s.ticks += 1
+}
+
+fn read_examples(mut s: State) needs { Engine } {
+    let examples: Vec<Example> = []
+    for i in 0..Engine.number(5).to_u64() {
+        let e = Vec.filled<f64>(5, 0.0)
+        if Engine.example(i.to_i32(), mut e) == 1 {
+            examples.push(Example { id: e[0], start: e[1], end: e[2], talking: e[3].to_u32(), origin: e[4].to_u32() })
+        }
+    }
+    s.examples = examples
+}
+
+/// Show an example up close and play it as it was recorded: cleaning may have silenced it.
+fn open_example(mut s: State, example: Example) needs { Engine } {
+    select(mut s, Spot { start: example.start, end: example.end }, true)
+    s.editing = example.id
+    s.talking = example.talking
+    s.nobody = example.talking == 0
+    if s.heard_before.is_none() { s.heard_before = .Some(s.hearing) }
+    s.hearing = 0
+    Engine.act(0, 0.0)
+    Engine.act(3, 0.0)
+    Engine.act(2, example.start)
+    Engine.act(1, 0.0)
+}
+
+/// After a change to the example that started at `start`, open the one after it.
+fn go_on(mut s: State, start: f64) needs { Engine } {
+    let checking = s.editing != 0.0
+    read_examples(mut s)
+    if checking {
+        for e in in_time(s.examples) {
+            if e.start > start {
+                open_example(mut s, e)
+                return
+            }
+        }
+    }
+    leave_spot(mut s)
 }
 
 fn show(mut s: State, view: Spot) {
@@ -847,14 +982,21 @@ fn select(mut s: State, spot: Spot, done: bool) {
     }
     s.spot = .Some(spot)
     s.notice = ""
-    let whole = s.view.end - s.view.start >= s.duration
-    if done && (whole || spot.start < s.view.start || spot.end > s.view.end) {
-        s.back = .Some(s.view)
+    let length = s.view.end - s.view.start
+    let far = length >= s.duration || length > ZOOM * 4.0
+    if done && (far || spot.start < s.view.start || spot.end > s.view.end) {
+        if s.back.is_none() { s.back = .Some(s.view) }
         show(mut s, around(spot, s.duration))
     }
 }
 
-fn leave_spot(mut s: State) {
+fn leave_spot(mut s: State) needs { Engine } {
+    if s.heard_before is .Some(what) {
+        Engine.act(0, 0.0)
+        Engine.act(3, what.to_f64())
+        s.hearing = what
+    }
+    s.heard_before = .None
     s.spot = .None
     s.editing = 0.0
     s.notice = ""
@@ -889,7 +1031,7 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
             s.hearing = what
             Engine.act(3, what.to_f64())
         }
-        .Solo { track } => Engine.act(20, track.to_f64())
+        .Solo { track } => Engine.act(21, track.to_f64())
         .Turn { what, to, done } => {
             Engine.act(13 + what.to_i32(), if what == 0 { -to } else { to })
             if done { Engine.act(4, 0.0) }
@@ -897,15 +1039,19 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
             s.reread = 10
         }
         .Silence => {
-            Engine.act(17, 0.0)
-            s.reread = 10
-        }
-        .ResetSound => {
             Engine.act(18, 0.0)
             s.reread = 10
         }
-        .UndoSound => {
+        .MatchLoudness => {
+            Engine.act(23, 0.0)
+            s.reread = 10
+        }
+        .ResetSound => {
             Engine.act(19, 0.0)
+            s.reread = 10
+        }
+        .UndoSound => {
+            Engine.act(20, 0.0)
             s.reread = 10
         }
         .Zoom { by, at } => {
@@ -936,21 +1082,29 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         .SaveFix => {
             let .Some(spot) = s.spot else { return }
             if Engine.say(spot.start, spot.end, s.talking, s.editing) == 1 {
-                leave_spot(mut s)
+                go_on(mut s, spot.start)
             } else {
                 s.notice = engine_text(-1)
             }
         }
         .Edit { example } => {
-            select(mut s, Spot { start: example.start, end: example.end }, true)
-            s.editing = example.id
-            s.talking = example.talking
-            s.nobody = example.talking == 0
-            Engine.act(2, example.start)
+            open_example(mut s, example)
+        }
+        .Check => {
+            // Begin with what the app chose itself.
+            let order = in_time(s.examples)
+            for e in order {
+                if e.origin == 1 {
+                    open_example(mut s, e)
+                    return
+                }
+            }
+            if order.len() > 0 { open_example(mut s, order[0]) }
         }
         .Remove => {
-            Engine.act(21, s.editing)
-            leave_spot(mut s)
+            let .Some(spot) = s.spot else { return }
+            Engine.act(22, s.editing)
+            go_on(mut s, spot.start)
         }
         .CancelFix => leave_spot(mut s)
         .Undo => {
@@ -982,7 +1136,7 @@ pub fn sample(screen: str) -> State {
             levels.push(if talking { 0.25 + wave } else { 0.04 + wave / 6.0 })
             gains.push(if talking { 1.0 } else { 0.2 })
         }
-        tracks.push(Track { name: names[person].clone(), levels, gains })
+        tracks.push(Track { name: names[person].clone(), levels, gains, raised: if person == 1 { 3.2 } else { -1.4 } })
     }
     let examples: Vec<Example> = [
         Example { id: 1.0, start: 20.0, end: 48.0, talking: 1, origin: 0 },
@@ -991,7 +1145,7 @@ pub fn sample(screen: str) -> State {
         Example { id: 4.0, start: 170.0, end: 190.0, talking: 1, origin: 2 },
         Example { id: -1.0, start: 380.0, end: 410.0, talking: 2, origin: 1 },
     ]
-    let s = State { examples, sound: [18.0, 50.0, 500.0, 1000.0], can_undo: true, can_undo_sound: true, tracks, duration: 600.0, position: 145.0, view: Spot { start: 0.0, end: 600.0 }, stage: .Draft, heard: true }
+    let s = State { examples, loudest: 1.2, matched: true, sound: [18.0, 30.0, 50.0, 500.0, 1000.0], can_undo: true, can_undo_sound: true, tracks, duration: 600.0, position: 145.0, view: Spot { start: 0.0, end: 600.0 }, stage: .Draft, heard: true }
     match screen {
         "import" => { s = State { can_continue: true } }
         "clean" => {
@@ -1003,7 +1157,15 @@ pub fn sample(screen: str) -> State {
             s.spot = .Some(spot)
             s.view = around(spot, 600.0)
             s.talking = 1
-            s.editing = 1.0
+        }
+        "check" => {
+            let e = s.examples[4]
+            let spot = Spot { start: e.start, end: e.end }
+            s.spot = .Some(spot)
+            s.view = around(spot, 600.0)
+            s.talking = e.talking
+            s.editing = e.id
+            s.hearing = 0
         }
         "help" => {
             s.stage = .NeedsHelp

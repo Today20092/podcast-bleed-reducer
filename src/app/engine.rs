@@ -64,8 +64,9 @@ pub struct Example {
 }
 
 /// The sound settings the owner can turn, in the order the interface numbers them.
-const SOUND: [SoundParameter; 4] = [
+const SOUND: [SoundParameter; 5] = [
     SoundParameter::Attenuation,
+    SoundParameter::Lead,
     SoundParameter::Open,
     SoundParameter::Close,
     SoundParameter::Gap,
@@ -367,7 +368,7 @@ impl Engine {
         self.0.audition.is_soloed(track)
     }
 
-    /// Attenuation in dB, then in ms: fade to full volume, fade to reduced volume, ignored gap.
+    /// Attenuation in dB, then in ms: full volume before speech, fade to full volume, fade to reduced volume, ignored gap.
     pub fn sound(&self, setting: usize) -> f32 {
         let setting = SOUND.get(setting);
         setting.map_or(0.0, |setting| setting.value(self.0.preview_parameters))
@@ -407,6 +408,23 @@ impl Engine {
     pub fn can_undo_sound(&self) -> bool {
         let project = self.0.project.as_ref();
         project.is_some_and(|project| project.can_undo_sound())
+    }
+
+    /// Whether every track is brought to the same speech loudness.
+    pub fn is_matching_levels(&self) -> bool {
+        self.0.preview_parameters.level_match
+    }
+
+    pub fn toggle_level_match(&mut self) {
+        self.0.preview_parameters.level_match ^= true;
+        self.settle_sound();
+    }
+
+    /// How many dB a track is raised or lowered to match the others; 0 when it is left alone.
+    pub fn level_change(&self, track: usize) -> f32 {
+        let result = self.0.analysis.effective.as_ref();
+        let level = result.and_then(|result| result.levels.get(track));
+        level.and_then(|level| level.gain_db).unwrap_or(0.0)
     }
 
     pub fn undo_sound(&mut self) {
@@ -641,6 +659,34 @@ mod tests {
         rest(&mut engine);
         assert_eq!((engine.sound(0), quietest(&engine)), before);
         assert!(!engine.can_undo_sound());
+
+        // New recordings start with every voice at the same loudness.
+        assert!(engine.is_matching_levels());
+        engine.toggle_level_match();
+        rest(&mut engine);
+        assert!(!engine.is_matching_levels());
+        engine.toggle_level_match();
+        rest(&mut engine);
+        assert!(engine.is_matching_levels());
+
+        // Full volume can come earlier than the voice.
+        let opened = |engine: &Engine| {
+            let mut gains = [1.0; 400];
+            assert!(engine.gains(1, 0.0, 4.0, &mut gains));
+            gains.iter().position(|&gain| gain == 1.0).unwrap()
+        };
+        engine.turn_sound(1, 0.0);
+        engine.settle_sound();
+        rest(&mut engine);
+        let with_the_voice = opened(&engine);
+        engine.turn_sound(1, 200.0);
+        engine.settle_sound();
+        rest(&mut engine);
+        let earlier = with_the_voice - opened(&engine);
+        assert!((19..=21).contains(&earlier), "{earlier} steps of 10 ms");
+        engine.reset_sound();
+        rest(&mut engine);
+        assert_eq!(engine.sound(1), 30.0);
 
         let folder = root.join("out");
         engine.answered(DialogAnswer::ExportDestination(folder.clone()));

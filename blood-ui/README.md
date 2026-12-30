@@ -6,7 +6,9 @@ It is a desktop app: design for a wide window (1440 x 860 at first), never for a
 
 On Listen, red is turned down, the yellow line is the volume, and the bars above a waveform are the
 examples the analysis learns from (pale: found by the app; orange: not usable). A click on a bar opens
-it for correction. The Sound panel holds the same settings as the Iced inspector.
+and plays it for correction, and **Check the examples** goes through all of them. Pale bars behind a
+waveform are the recording, bright ones what is left. Heights use a square root, so quiet bleed stays
+visible. The Sound panel holds the settings of the Iced inspector and the loudness match.
 
 ```text
 blood-ui/main.blood          the screens: change this

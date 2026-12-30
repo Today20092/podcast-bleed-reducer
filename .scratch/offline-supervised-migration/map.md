@@ -1,5 +1,7 @@
 # Plan the offline supervised CleanSlate migration
 
+2026-12-30 OWNER REQUEST, full volume before speech: the opening fade can end a chosen time before speech starts (`lead_ms`, 0 to 500 ms on the slider). New projects use the owner's example of 30 ms; projects and presets saved before the setting keep 0 and their sound. The Blood interface also steps through the examples the app found, and draws waveforms on a square-root scale so quiet bleed visibly shrinks when it is turned down.
+
 2026-12-30 OWNER DECISIONS, 2.0 interface: release 2.0.0 ships with the [Blood interface](../../blood-ui/README.md) in four steps (Import, Clean up, Listen, Export), as simple as possible. The Rust engine stays. The Iced window stays in the source until the Blood app is packaged. The new interface, the finished automatic ownership work and one new feature, matching the speech loudness of the tracks with one constant gain for each track, reach `main` in a single pull request from `feat/cleanslate-2`.
 
 2026-12-30 OWNER REQUEST, track level matching ([137](../offline-supervised-editor/issues/137-track-level-matching.md)): one constant gain per track brings everyone to the same speech loudness, in Processed audition and in export. Gain is therefore no longer attenuation only (ADR-0006 amendment). No limiter, compressor or per-phrase leveling. The new app gets the switch.
