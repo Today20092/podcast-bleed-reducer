@@ -46,3 +46,4 @@ Reproduced with two disposable `%TEMP%` worktrees (`worktree-a` and `worktree-b`
 - `scripts/test-packaging.ps1`: `Packaging integrity and published-download regression checks: pass`
 - `scripts/test-release-status.ps1`: `Release status fixture checks: pass`
 - `scripts/test-action-contract.ps1`: `Action contract passed: omitted registration rejected (E0277); explicit registration accepted.`
+- `scripts/check.ps1 -Local` (commit `15634e39`): passed (all 10 script/action checks, `cargo fmt --check`, `cargo clippy --all-targets --all-features -D warnings`, headless `cargo check --lib --no-default-features`, `rust-app --all-targets` 462 passed / 0 failed / 21 ignored across 39 suites, receipt `20261230-035748-777cf321af1c472d81304f11d9a80cf5.json`, `cleanslate-ownership-model` 1 passed / 0 failed, receipt `20261230-040116-6a1c0ed66c5d4c80abf3cc49ffb7a754.json`). Verified live creation of `CACHEDIR.TAG` and `.cleanslate-worktree.json` on the shared build cache.
