@@ -15,7 +15,7 @@ if ($filtered -and $Test -notmatch '^[\w:]+$') { throw "-Test needs one test nam
 
 function Invoke-CheckCargo([string[]]$Arguments) {
     if ($Local) {
-        & "$PSScriptRoot/resource-guard.ps1" -FilePath cargo -ArgumentList $Arguments
+        & "$PSScriptRoot/resource-guard.ps1" -FilePath cargo -ArgumentList $Arguments -WaitSeconds 1800
     } else {
         & cargo @Arguments
         if ($LASTEXITCODE -ne 0) { throw "Cargo check failed: $($Arguments[0])" }
