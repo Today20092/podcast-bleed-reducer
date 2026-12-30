@@ -76,6 +76,7 @@ try {
     & "$PSScriptRoot/test-packaging.ps1"
     & "$PSScriptRoot/test-release-status.ps1"
     & "$PSScriptRoot/test-action-contract.ps1"
+    & "$PSScriptRoot/test-shared-cache-worktree.ps1"
     Invoke-CheckCargo (@('fmt', '--all', '--', '--check'))
     Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + $cargoArguments + @('--', '-D', 'warnings'))
     # Without desktop-ui the app and GUI modules do not exist, so headless code cannot name them.

@@ -71,6 +71,9 @@ try {
     $receipt.minimum_available_commit_bytes=$memory.AvailableCommit
     $receipt.competing_processes=@(Get-Process -Name cargo,rustc,rust-analyzer,link,lld-link,ida,ida64,ghidra -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
     if ($receipt.competing_processes.Count) { $receipt.reason='unowned-heavy-process'; throw 'An existing compiler/analyzer must finish before starting this task.' }
+    if ([IO.Path]::GetFileNameWithoutExtension($executable) -ieq 'cargo') {
+        & (Join-Path $PSScriptRoot 'shared-cache-worktree.ps1') -CargoExecutable $executable -ArgumentList $ArgumentList -WorkingDirectory $WorkingDirectory
+    }
     $task = [CleanSlate.Build.V2.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
     $receipt.process_id=$task.ProcessId
     while ($true) {

@@ -33,7 +33,7 @@ function Invoke-StubGuard([string[]]$Arguments) {
 
 try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check.ps1') -Destination $scripts
-    foreach ($name in @('test-local-build', 'test-ci', 'test-check', 'test-packaging', 'test-release-status', 'test-action-contract')) {
+    foreach ($name in @('test-local-build', 'test-ci', 'test-check', 'test-packaging', 'test-release-status', 'test-action-contract', 'test-shared-cache-worktree')) {
         Set-Content -LiteralPath (Join-Path $scripts "$name.ps1") -Value "`$calls.Add('$name')"
     }
     Set-Content -LiteralPath (Join-Path $scripts 'local-build-settings.ps1') -Value "[pscustomobject]@{ CargoArguments = @('--shared') }"
@@ -45,7 +45,7 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'src/bin/tool.rs') -Value 'fn session_tool() {}'
     Set-Content -LiteralPath (Join-Path $root 'src/main.rs') -Value 'fn main() {}'
 
-    $static = @('test-ci', 'test-check', 'test-packaging', 'test-release-status', 'test-action-contract')
+    $static = @('test-ci', 'test-check', 'test-packaging', 'test-release-status', 'test-action-contract', 'test-shared-cache-worktree')
     $full = @(
         'fmt --all -- --check'
         'clippy --all-targets --all-features {0} -- -D warnings'
