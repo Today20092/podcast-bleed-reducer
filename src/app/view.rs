@@ -532,7 +532,10 @@ impl CleanSlateApp {
             .imports
             .selected_channels(self.project.as_ref())
             .count();
-        let mut choices = column![].spacing(10);
+        let mut choices = column![].spacing(10).width(Fill).padding(iced::Padding {
+            right: 14.0,
+            ..iced::Padding::default()
+        });
         if !self.imports.choices.is_empty() {
             let available = crate::import_session::MAX_TRACKS
                 .saturating_sub(self.imports.reserved_track_count(self.project.as_ref()));
@@ -596,7 +599,11 @@ impl CleanSlateApp {
                 .iter()
                 .enumerate()
             {
-                choices = choices.push(text(format!("Track {}: {}", index + 1, path.display())));
+                choices = choices.push(
+                    text(format!("Track {}: {}", index + 1, path.display()))
+                        .width(Fill)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                );
                 if let Some(loading) = self.imports.loading()
                     && let Some(cache) = loading.waveforms.get(index)
                 {
@@ -619,7 +626,11 @@ impl CleanSlateApp {
             }
         }
         for message in &self.messages {
-            choices = choices.push(text(message));
+            choices = choices.push(
+                text(message)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            );
         }
         let committing = self
             .imports
@@ -707,7 +718,12 @@ impl CleanSlateApp {
                 .imports
                 .jobs()
                 .iter()
-                .filter(|job| !job.accepted && job.error.is_none() && job.events.is_none())
+                .filter(|job| {
+                    !job.accepted
+                        && job.error.is_none()
+                        && job.events.is_none()
+                        && job.ready.is_none()
+                })
                 .count();
             let stage = self
                 .imports
@@ -748,6 +764,9 @@ impl CleanSlateApp {
         let Some(project) = &self.project else {
             return "Open a project or import speaker tracks, including multichannel WAVs.".into();
         };
+        if self.imports.is_busy() {
+            return "Wait for tracks to finish loading before labeling or analyzing.".into();
+        }
         if self.analysis.running().is_some() {
             return "Analyzing. Original playback remains available.".into();
         }
@@ -767,11 +786,16 @@ impl CleanSlateApp {
         if project.require_alignment().is_err() {
             return "Confirm synchronized recording starts below before Analyze.".into();
         }
+        if !self.analysis.rejected_examples().is_empty()
+            && (self.analysis.stale || self.analysis.result.is_none())
+        {
+            return "Fix the examples marked on the tracks.".into();
+        }
+        if self.analysis.error.is_some() {
+            return "Fix the issue above, then run Analyze to retry.".into();
+        }
         if self.analysis.stale || self.analysis.result.is_none() {
-            if !self.analysis.rejected_examples().is_empty() {
-                return "Fix the examples marked on the tracks.".into();
-            }
-            return if self.analysis.auto_update() && self.analysis.error.is_none() {
+            return if self.analysis.auto_update() {
                 "Analysis runs automatically."
             } else {
                 "Run Analyze to apply your saved examples."
@@ -955,26 +979,29 @@ impl CleanSlateApp {
         } else {
             "▸"
         };
-        let analyze: Element<'_, Message> =
-            if self.analysis.result.is_some() && !self.analysis_is_next_action() {
-                hinted(
-                    inspector_icon(ToolbarIcon::Refresh).on_press(LegacyButton::AnalyzeReferences),
-                    "Re-analyze",
-                )
+        let analyze: Element<'_, Message> = if self.analysis.result.is_some()
+            && !self.analysis_is_next_action()
+        {
+            hinted(
+                inspector_icon(ToolbarIcon::Refresh).on_press_maybe(
+                    (!self.imports.is_busy()).then_some(LegacyButton::AnalyzeReferences),
+                ),
+                "Re-analyze",
+            )
+        } else {
+            button(if self.analysis.result.is_some() {
+                "Re-analyze"
             } else {
-                button(if self.analysis.result.is_some() {
-                    "Re-analyze"
-                } else {
-                    "Analyze"
-                })
-                .style(if self.analysis_is_next_action() {
-                    primary_button
-                } else {
-                    inspector_button
-                })
-                .on_press(LegacyButton::AnalyzeReferences)
-                .into()
-            };
+                "Analyze"
+            })
+            .style(if self.analysis_is_next_action() {
+                primary_button
+            } else {
+                inspector_button
+            })
+            .on_press_maybe((!self.imports.is_busy()).then_some(LegacyButton::AnalyzeReferences))
+            .into()
+        };
         let mut controls = column![
             row![
                 hinted(
@@ -1027,11 +1054,18 @@ impl CleanSlateApp {
         if let Some(notice) = project.calibration_notice()
             && (!project.pending_source_reviews().is_empty() || !self.readiness.analysis_matches)
         {
-            controls = controls.push(text(notice));
+            controls = controls.push(
+                text(notice)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            );
         }
         if let Some(error) = &self.calibration_error {
             controls = controls.push(
-                text(format!("Example not saved: {error}")).color(self.appearance.colors().error),
+                text(format!("Example not saved: {error}"))
+                    .color(self.appearance.colors().error)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
         let mut examples = column![].spacing(8);
@@ -1111,8 +1145,14 @@ impl CleanSlateApp {
             text(project.save_destination().map_or_else(
                 || "Project has not been saved to a chosen location.".into(),
                 |path| format!("Project: {}{}", path.display(), if project.has_unsaved_changes() { " · Unsaved changes" } else { " · Saved" }),
-            )).size(12),
-            text(format!("Local recovery: {}", project.path().display())).size(12),
+            ))
+            .size(12)
+            .width(Fill)
+            .wrapping(text::Wrapping::WordOrGlyph),
+            text(format!("Local recovery: {}", project.path().display()))
+                .size(12)
+                .width(Fill)
+                .wrapping(text::Wrapping::WordOrGlyph),
             button("Copy project path").style(secondary_button).on_press(LegacyButton::CopyProjectPath),
             text("Original audio is read only. Keep its card or drive connected until processing finishes.").size(12),
             button("Recheck source files")
@@ -1231,11 +1271,21 @@ impl CleanSlateApp {
         if let Some(error) = &self.export.error {
             controls = controls.push(
                 container(scrollable(
-                    text(format!("Export blocked: {error}"))
-                        .size(14)
-                        .color(self.appearance.colors().error),
+                    container(
+                        text(format!("Export blocked: {error}"))
+                            .size(14)
+                            .color(self.appearance.colors().error)
+                            .width(Fill)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                    .width(Fill)
+                    .padding(iced::Padding {
+                        right: 14.0,
+                        ..iced::Padding::default()
+                    }),
                 ))
-                .max_height(100),
+                .max_height(100)
+                .width(Fill),
             );
         }
         controls.into()
@@ -1565,7 +1615,9 @@ impl CleanSlateApp {
                     let mut actions = row![
                         text(job.sources[channel].display_name()).size(14),
                         Space::new().width(Fill),
-                        text(if job.events.is_some() {
+                        text(if job.ready.is_some() {
+                            "Ready"
+                        } else if job.events.is_some() {
                             "Preparing"
                         } else if job.error.is_some() {
                             "Failed"
@@ -1593,8 +1645,13 @@ impl CleanSlateApp {
                     );
                     let mut content = column![actions].spacing(6);
                     if let Some(error) = &job.error {
-                        content = content
-                            .push(text(error).size(14).color(self.appearance.colors().error));
+                        content = content.push(
+                            text(error)
+                                .size(14)
+                                .color(self.appearance.colors().error)
+                                .width(Fill)
+                                .wrapping(text::Wrapping::WordOrGlyph),
+                        );
                     }
                     content = content.push(
                         canvas(
@@ -1863,9 +1920,14 @@ impl CleanSlateApp {
                 ]
             } else {
                 for message in &self.messages {
-                    timeline_content = timeline_content.push(text(message).size(14));
+                    timeline_content = timeline_content.push(
+                        text(message)
+                            .size(14)
+                            .width(Fill)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    );
                 }
-                column![header, scrollable(timeline_content).height(Fill)]
+                column![header, timeline_content]
             };
             return crate::gui_controls::focus_scope(
                 container(page.spacing(12))
@@ -1963,16 +2025,26 @@ impl CleanSlateApp {
                 || !project.pending_source_reviews().is_empty()
                 || project.sources.iter().any(|source| !source.available)
         });
-        let preview_state: Element<'_, Message> = if self.analysis.running().is_some() {
+        let preview_state: Option<Element<'_, Message>> = if self.analysis.running().is_some() {
             // The bar above the tracks shows progress.
-            Space::new().into()
+            None
+        } else if self.imports.is_busy() {
+            Some(
+                inspector_heading("Importing tracks")
+                    .color(self.appearance.colors().muted)
+                    .width(Fill)
+                    .into(),
+            )
         } else if let Some(error) = &self.analysis.error {
             let mut failed = column![
                 text(format!("Preview failed: {error}"))
                     .size(14)
                     .color(self.appearance.colors().error)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph)
             ]
-            .spacing(6);
+            .spacing(6)
+            .width(Fill);
             let rejected = self.analysis.rejected_examples();
             for label in self.project.iter().flat_map(|project| {
                 project
@@ -1989,7 +2061,8 @@ impl CleanSlateApp {
                             example_time(label.range.end)
                         ))
                         .size(14)
-                        .width(Fill),
+                        .width(Fill)
+                        .wrapping(text::Wrapping::WordOrGlyph),
                         button(text("Show").size(14))
                             .style(button::text)
                             .on_press(LegacyButton::ShowExample(label.id)),
@@ -2001,52 +2074,66 @@ impl CleanSlateApp {
                     .align_y(iced::Alignment::Center),
                 );
             }
-            failed.into()
+            Some(failed.into())
         } else if setup_required {
-            inspector_heading("Sources need review")
-                .color(self.appearance.colors().warning)
-                .into()
+            Some(
+                inspector_heading("Sources need review")
+                    .color(self.appearance.colors().warning)
+                    .width(Fill)
+                    .into(),
+            )
         } else if self.analysis.stale {
-            text("Analysis needs updating")
-                .color(self.appearance.colors().warning)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..iced::Font::with_name("Segoe UI")
-                })
-                .into()
-        } else if self.analysis.preview.is_some() {
-            row![
-                container(Space::new().width(5).height(5)).style(|theme| container::Style {
-                    background: Some(colors(theme).success.into()),
-                    border: iced::Border {
-                        radius: 3.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-                text("Ready").size(14).color(self.appearance.colors().muted),
-                Space::new().width(Fill),
-                button(
-                    text(if self.analysis_details_open {
-                        "Details ▾"
-                    } else {
-                        "Details ▸"
+            Some(
+                text("Analysis needs updating")
+                    .color(self.appearance.colors().warning)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..iced::Font::with_name("Segoe UI")
                     })
-                    .size(13)
-                )
-                .style(quiet_button)
-                .on_press_maybe(
-                    self.analysis
-                        .timings
-                        .as_ref()
-                        .map(|_| LegacyButton::AnalysisDetails(!self.analysis_details_open))
-                ),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .into()
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .into(),
+            )
+        } else if self.analysis.preview.is_some() {
+            Some(
+                row![
+                    container(Space::new().width(5).height(5)).style(|theme| container::Style {
+                        background: Some(colors(theme).success.into()),
+                        border: iced::Border {
+                            radius: 3.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+                    text("Ready").size(14).color(self.appearance.colors().muted),
+                    Space::new().width(Fill),
+                    button(
+                        text(if self.analysis_details_open {
+                            "Details ▾"
+                        } else {
+                            "Details ▸"
+                        })
+                        .size(13)
+                    )
+                    .style(quiet_button)
+                    .on_press_maybe(
+                        self.analysis
+                            .timings
+                            .as_ref()
+                            .map(|_| LegacyButton::AnalysisDetails(!self.analysis_details_open))
+                    ),
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into(),
+            )
         } else {
-            text("Ready to add examples").into()
+            Some(
+                text("Ready to add examples")
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .into(),
+            )
         };
         let parameters = &self.preview_parameters;
         let mut setup = column![
@@ -2111,8 +2198,16 @@ impl CleanSlateApp {
             self.timing_control(SoundParameter::Gap, "Ignore gaps <"),
         ]
         .spacing(12);
-        let mut inspector_header = column![preview_state].spacing(6);
-        if self.analysis.preview.is_none()
+        let mut inspector_header = column![].spacing(6).width(Fill).padding(iced::Padding {
+            left: 2.0,
+            right: 14.0,
+            ..iced::Padding::default()
+        });
+        if let Some(state) = preview_state {
+            inspector_header = inspector_header.push(state);
+        }
+        if self.imports.is_busy()
+            || self.analysis.preview.is_none()
             || self.analysis.stale
             || setup_required
             || self.analysis.error.is_some()
@@ -2121,7 +2216,9 @@ impl CleanSlateApp {
             inspector_header = inspector_header.push(
                 text(self.next_action())
                     .size(14)
-                    .color(self.appearance.colors().muted),
+                    .color(self.appearance.colors().muted)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
         if self.analysis.preview.is_some()
@@ -2160,13 +2257,21 @@ impl CleanSlateApp {
         ]
         .spacing(6);
         if !self.messages.is_empty() {
-            let updates = self
-                .messages
-                .iter()
-                .rev()
-                .fold(column![].spacing(6), |updates, message| {
-                    updates.push(text(message).size(13))
-                });
+            let updates = self.messages.iter().rev().fold(
+                column![].spacing(6).width(Fill).padding(iced::Padding {
+                    left: 2.0,
+                    right: 14.0,
+                    ..iced::Padding::default()
+                }),
+                |updates, message| {
+                    updates.push(
+                        text(message)
+                            .size(13)
+                            .width(Fill)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                },
+            );
             inspector_status = inspector_status.push(
                 container(scrollable(updates).id("inspector-feedback"))
                     .max_height(if compact { 52 } else { 72 })

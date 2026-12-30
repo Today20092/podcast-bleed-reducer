@@ -322,6 +322,15 @@ impl ImportSession {
             .map_or_else(|| source.metadata(None), |(_, metadata)| Ok(*metadata))
     }
 
+    fn has_active_or_queued_jobs(&self) -> bool {
+        self.inspection.is_some()
+            || !self.pending.is_empty()
+            || self
+                .jobs
+                .iter()
+                .any(|job| !job.accepted && job.error.is_none() && job.ready.is_none())
+    }
+
     fn start_next(&mut self) {
         if self.jobs.iter().any(|job| job.events.is_some()) {
             return;
@@ -329,7 +338,7 @@ impl ImportSession {
         if let Some(job) = self
             .jobs
             .iter_mut()
-            .find(|job| !job.accepted && job.error.is_none())
+            .find(|job| !job.accepted && job.error.is_none() && job.ready.is_none())
         {
             job.start();
         }
@@ -488,40 +497,17 @@ impl ImportSession {
                 }
                 Ok(Event::Ready(identities, waveforms)) => {
                     job.stage_percent = None;
+                    job.waveforms = waveforms;
+                    job.ready = Some(identities);
+                    job.status = "Validated · waiting for remaining tracks".into();
                     updates.push(ImportUpdate::Redraw);
-                    let path = project
-                        .as_ref()
-                        .map_or_else(crate::storage::new_project, |p| Ok(p.path().to_owned()));
-                    let first = project.as_ref().map_or(0, |p| p.sources.len());
-                    match path.and_then(|path| {
-                        Project::accept_recording(project.as_ref(), path, identities, parameters)
-                    }) {
-                        Ok(mut accepted) => {
-                            accepted.save_in_background();
-                            job.track_ids = accepted.sources[first..]
-                                .iter()
-                                .map(|s| s.track_id)
-                                .collect();
-                            *project = Some(accepted);
-                            // The window draws accepted tracks from its own copy.
-                            job.waveforms = vec![];
-                            job.accepted = true;
-                            job.status = "Ready · saving waveform cache".into();
-                            updates.push(ImportUpdate::SourcesAccepted(waveforms));
-                        }
-                        Err(error) => {
-                            job.error = Some(error.to_string());
-                            updates.push(ImportUpdate::Notice(format!("Import blocked: {error}")));
-                            job.status = "Failed · Retry or Remove".into();
-                            job.cancelled.store(true, Ordering::Relaxed);
-                            job.events = None;
-                        }
-                    }
                 }
                 Ok(Event::Finished(result)) => {
                     job.events = None;
                     if job.accepted {
                         job.status = "Ready".into();
+                    } else if job.ready.is_some() {
+                        job.status = "Validated · waiting for remaining tracks".into();
                     } else {
                         let error = result
                             .err()
@@ -534,13 +520,71 @@ impl ImportSession {
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     job.events = None;
-                    if !job.accepted {
+                    if !job.accepted && job.ready.is_none() {
                         job.error = Some("Import worker stopped unexpectedly; Retry.".into());
                     }
                 }
             }
         }
         self.start_next();
+        self.accept_ready_jobs(project, parameters, updates);
+    }
+
+    fn accept_ready_jobs(
+        &mut self,
+        project: &mut Option<Project>,
+        parameters: AutomixParameters,
+        updates: &mut Vec<ImportUpdate>,
+    ) {
+        if self.has_active_or_queued_jobs() {
+            return;
+        }
+        let mut accepted_waveforms = vec![];
+        for job in &mut self.jobs {
+            if job.accepted {
+                continue;
+            }
+            let Some(identities) = job.ready.take() else {
+                continue;
+            };
+            let path = project
+                .as_ref()
+                .map_or_else(crate::storage::new_project, |p| Ok(p.path().to_owned()));
+            let first = project.as_ref().map_or(0, |p| p.sources.len());
+            match path.and_then(|path| {
+                Project::accept_recording(project.as_ref(), path, identities, parameters)
+            }) {
+                Ok(accepted) => {
+                    job.track_ids = accepted.sources[first..]
+                        .iter()
+                        .map(|s| s.track_id)
+                        .collect();
+                    *project = Some(accepted);
+                    accepted_waveforms.extend(std::mem::take(&mut job.waveforms));
+                    job.accepted = true;
+                    job.status = if job.events.is_none() {
+                        "Ready".into()
+                    } else {
+                        "Ready · saving waveform cache".into()
+                    };
+                }
+                Err(error) => {
+                    job.error = Some(error.to_string());
+                    updates.push(ImportUpdate::Notice(format!("Import blocked: {error}")));
+                    updates.push(ImportUpdate::Redraw);
+                    job.status = "Failed · Retry or Remove".into();
+                    job.cancelled.store(true, Ordering::Relaxed);
+                    job.events = None;
+                }
+            }
+        }
+        if !accepted_waveforms.is_empty() {
+            if let Some(project) = project.as_mut() {
+                project.save_in_background();
+            }
+            updates.push(ImportUpdate::Redraw);
+            updates.push(ImportUpdate::SourcesAccepted(accepted_waveforms));
+        }
     }
 
     fn poll_inspection(&mut self, project: Option<&Project>, updates: &mut Vec<ImportUpdate>) {
@@ -994,6 +1038,82 @@ mod tests {
             session.reserve(many, project.as_ref())[..],
             [ImportUpdate::Error(_)]
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn multi_file_import_waits_for_all_tracks_before_accepting_in_order() {
+        let root = root();
+        let a = root.join("track-a.wav");
+        let b = root.join("track-b.wav");
+        let c = root.join("track-c.wav");
+        write_mono(&a);
+        write_mono(&b);
+        write_mono(&c);
+        let mut session = ImportSession::default();
+        let mut project = None;
+        session.reserve(
+            vec![
+                AudioSource::mono(a.clone()),
+                AudioSource::mono(b.clone()),
+                AudioSource::mono(c.clone()),
+            ],
+            None,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut saw_waiting = false;
+        let mut accepted_counts = vec![];
+        while session.is_busy() {
+            for update in session.poll(&mut project, AutomixParameters::default()) {
+                if let ImportUpdate::SourcesAccepted(waveforms) = update {
+                    accepted_counts.push(waveforms.len());
+                }
+            }
+            if !saw_waiting && session.jobs()[0].ready.is_some() {
+                saw_waiting = true;
+                assert!(!session.jobs()[0].accepted);
+                assert!(project.is_none());
+            }
+            assert!(Instant::now() < deadline, "import did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(saw_waiting, "first job never waited for remaining tracks");
+        assert_eq!(accepted_counts, [3]);
+        assert_eq!(project.as_ref().unwrap().source_paths(), [a, b, c]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelling_remaining_job_accepts_already_ready_tracks() {
+        let root = root();
+        let a = root.join("first.wav");
+        let b = root.join("second.wav");
+        write_mono(&a);
+        write_mono(&b);
+        let mut session = ImportSession::default();
+        let mut project = None;
+        session.reserve(
+            vec![AudioSource::mono(a.clone()), AudioSource::mono(b)],
+            None,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while session.jobs()[0].ready.is_none() {
+            let _ = session.poll(&mut project, AutomixParameters::default());
+            assert!(Instant::now() < deadline, "first job did not validate");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(project.is_none());
+        let second_id = session.jobs()[1].id;
+        session.remove(second_id);
+        let updates = session.poll(&mut project, AutomixParameters::default());
+        assert!(
+            updates
+                .iter()
+                .any(|u| matches!(u, ImportUpdate::SourcesAccepted(w) if w.len() == 1))
+        );
+        assert_eq!(session.jobs().len(), 1);
+        assert!(session.jobs()[0].accepted);
+        assert_eq!(project.as_ref().unwrap().source_paths(), [a]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
