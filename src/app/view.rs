@@ -1009,10 +1009,15 @@ impl CleanSlateApp {
             .on_press_maybe((!self.imports.is_busy()).then_some(LegacyButton::AnalyzeReferences))
             .into()
         };
+        let drafts = self.analysis.draft_examples();
+        let automatic = match drafts.len() {
+            0 => String::new(),
+            drafts => format!(" + {drafts} automatic"),
+        };
         let mut controls = column![
             row![
                 hinted(
-                    button(text(format!("{arrow}  Examples  ·  {count}")).size(15))
+                    button(text(format!("{arrow}  Examples  ·  {count}{automatic}")).size(15))
                         .style(quiet_button)
                         .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
                     "Drag the ends to resize an example. Right-click to change speakers or delete."
@@ -1041,7 +1046,6 @@ impl CleanSlateApp {
             .align_y(iced::Center),
         ]
         .spacing(6);
-        let drafts = self.analysis.draft_examples();
         if !drafts.is_empty() {
             controls = controls.push(
                 self.action_control(
