@@ -3347,6 +3347,38 @@ fn a_draft_is_confirmed_corrected_or_dismissed_and_never_exported() {
     assert!(app.action_available(Command::ConfirmExamples));
     assert!(app.next_action().contains("confirm its examples"));
 
+    // The compact window says so in words, in both themes.
+    app.calibration_timing = true;
+    let folder = std::env::var_os("CLEANSLATE_SCREENSHOTS")
+        .filter(|folder| !folder.is_empty())
+        .map(std::path::PathBuf::from);
+    for (name, appearance) in [
+        ("6-draft-dark", crate::appearance::Appearance::Dark),
+        ("7-draft-light", crate::appearance::Appearance::Light),
+    ] {
+        app.appearance = appearance;
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(960.0, 900.0),
+            app.view(),
+        );
+        for words in [
+            "Draft from automatic examples",
+            "Confirm 4 automatic examples",
+            "A draft cannot be exported. Confirm its examples first.",
+        ] {
+            assert!(ui.find(words).is_ok(), "{name}: {words}");
+        }
+        let snapshot = ui.snapshot(&app.theme()).unwrap();
+        if let Some(folder) = &folder {
+            for renderer in ["tiny-skia", "wgpu"] {
+                let _ = std::fs::remove_file(folder.join(format!("{name}-{renderer}.png")));
+            }
+            assert!(snapshot.matches_image(folder.join(name)).unwrap());
+        }
+    }
+    app.calibration_timing = false;
+
     // Exporting says what to do instead.
     assert!(!app.export_available() && !app.can_prepare_export());
     app.prepare_render(None);
