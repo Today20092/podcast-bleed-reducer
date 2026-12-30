@@ -4,8 +4,15 @@ The CleanSlate 2.0 interface, written in [Blood](https://blood-lang.org/) over t
 It has four steps: Import, Clean up, Listen, Export. Projects save themselves, so there is no Save button.
 It is a desktop app: design for a wide window (1440 x 860 at first), never for a phone.
 
-On Listen, red is turned down, the yellow line is the volume, and the bars above a waveform are the
-examples the analysis learns from (pale: found by the app; orange: not usable). A click on a bar opens
+A colour says **who**: every track has one (`track_color`) with a numbered badge, used for its waveform,
+its examples and its name. Grey is nobody. The only other colours are blue (the next step), green (a
+finished step), red (turned down) and yellow (the volume). An icon says **what**: a star was found by
+the app, a person was marked by you, a warning triangle is not usable.
+
+`press` draws every button, 40 points high or 32 beside what it changes. Buttons of one group share a
+width. A setting that is on or off is a `switch_row`.
+
+The bars above a waveform are the examples the analysis learns from. A click on a bar opens
 and plays it for correction, and **Check the examples** goes through all of them. Pale bars behind a
 waveform are the recording, bright ones what is left. Heights use a square root, so quiet bleed stays
 visible. The Sound panel holds the settings of the Iced inspector and the loudness match.

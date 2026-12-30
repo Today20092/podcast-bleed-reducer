@@ -152,7 +152,19 @@ Missing or invalid analysis evidence keeps full volume. See the [gain-envelope c
 
 Display, Processed audition and export use the same final gain curve. Removed audition plays what processing takes away.
 
-When track level matching is on, each track also gets one constant gain, so everyone is about equally loud while they talk. It is measured only where that person speaks. See [track level matching](effective-envelopes.md#track-level-matching).
+### 6. Everyone gets the same loudness
+
+One microphone is often louder than another. **Same loudness for everyone** fixes that with one volume change for each whole track, as if you set each fader once and left it there.
+
+1. **Find the speech.** The analysis already knows when each person talks.
+2. **Measure only that.** CleanSlate measures how loud a person sounds over all their own speech, the way podcast platforms measure loudness. Silence, bleed and uncertain moments do not count, so a quiet guest who talks little is still measured correctly.
+3. **Pick one target for all.** Each track aims for -19 LUFS, which gives about -16 LUFS when a mono track plays on both stereo channels. Apple Podcasts asks for that level.
+4. **Keep room for peaks.** If the loudest moment of any track would come too close to distortion, the target goes down for everyone together. They stay equal, and nothing is squashed.
+5. **Turn each track up or down once.** The change is shown beside the track name, such as -5.0 dB or +1.1 dB. Playing and exporting use the same number.
+
+It does not change volume from word to word or sentence to sentence. Loud and soft moments of one person keep their difference. That makes it different from a compressor or an automatic leveler.
+
+A person with less than about three seconds of speech cannot be measured, so that track is left as it is. A track is never raised by more than 24 dB, because that would mostly raise its noise. The setting is on in new projects and off in projects saved before it existed. The exact method is in [track level matching](effective-envelopes.md#track-level-matching).
 
 ## What should you do when the result is wrong?
 
