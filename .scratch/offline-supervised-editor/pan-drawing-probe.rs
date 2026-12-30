@@ -23,6 +23,13 @@ mod timebase {
 }
 use rust_app::timeline;
 
+mod example_suggestions {
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct DraftExample {
+        pub speaker: Option<rust_app::SpeakerId>,
+        pub range: rust_app::TimeRange,
+    }
+}
 mod storage {
     pub fn atomic_save(_: &std::path::Path, _: &[u8]) -> Result<(), crate::RenderBlocker> {
         unreachable!("probe never saves files")

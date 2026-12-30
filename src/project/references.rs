@@ -3,6 +3,7 @@
 use super::{Project, SourceBinding, SpeakerId, TrackId, all_current, invalid};
 use crate::{
     PreparedAnalysisAudio, RenderBlocker, Rounding, SourceTimebase, TICKS_PER_SECOND, TimeRange,
+    example_suggestions::DraftExample,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -30,6 +31,30 @@ impl Project {
     pub fn reference_label_is_current(&self, label: &ReferenceLabel) -> bool {
         label.sources.len() == self.sources.len()
             && all_current(&self.current_tracks(), &label.sources)
+    }
+
+    /// A copy for training only, with automatic examples among the owner's. It is never saved,
+    /// and decisions come from the original, so an automatic example cannot force its range.
+    pub(crate) fn with_draft_examples(&self, drafts: &[DraftExample]) -> io::Result<Self> {
+        let mut copy = self.clone();
+        let last = self.references.iter().map(|label| label.id).max();
+        for (id, draft) in (last.unwrap_or(0) + 1..).zip(drafts) {
+            copy.references.push(ReferenceLabel {
+                id,
+                range: draft.range,
+                active_speakers: draft.speaker.into_iter().collect(),
+                sources: self.bindings(),
+                reference_track: None,
+            });
+        }
+        copy.validate_references()?;
+        Ok(copy)
+    }
+
+    /// Saves automatic examples as the owner's, in one undo step.
+    pub(crate) fn confirm_draft_examples(&mut self, drafts: &[DraftExample]) -> io::Result<()> {
+        let labels = self.with_draft_examples(drafts)?.references;
+        self.replace_reference_labels(labels)
     }
 
     pub fn replace_reference_labels(&mut self, labels: Vec<ReferenceLabel>) -> io::Result<()> {

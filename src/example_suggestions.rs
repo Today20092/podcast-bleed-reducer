@@ -1,6 +1,6 @@
 //! Candidate starting examples, read from the label-independent evidence. No widgets.
 //! A suggestion is only a range to listen to: it becomes an example when the owner accepts it.
-use crate::{OWNERSHIP_FRAME_TICKS, TimeRange, acoustics::SpeechBandFacts};
+use crate::{OWNERSHIP_FRAME_TICKS, Project, SpeakerId, TimeRange, acoustics::SpeechBandFacts};
 
 /// Speech detection at or below this on every track counts as nobody talking.
 const QUIET_SPEECH: f32 = 0.1;
@@ -45,6 +45,15 @@ pub(crate) struct ExampleSuggestions {
     pub room_tone: Option<TimeRange>,
     /// One entry for each track: moments where only its speaker talks, the best first.
     pub solos: Vec<Vec<TimeRange>>,
+}
+
+/// An automatic example that may train a draft. Never a `ReferenceLabel`: it is not saved,
+/// cannot be undone and does not decide its own range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DraftExample {
+    /// The only person talking, or `None` for room tone.
+    pub speaker: Option<SpeakerId>,
+    pub range: TimeRange,
 }
 
 /// Frames `start..end` and how clean they are.
@@ -130,6 +139,69 @@ impl ExampleSuggestions {
             .map(|spans| spread(spans, frames / SPACING))
             .collect();
         Self { room_tone, solos }
+    }
+}
+
+impl ExampleSuggestions {
+    fn solos_of(&mut self, project: &Project, speaker: SpeakerId) -> Option<&mut Vec<TimeRange>> {
+        let mut sources = project.sources.iter();
+        let track = sources.position(|source| source.speaker_id == speaker)?;
+        self.solos.get_mut(track)
+    }
+
+    /// Stops offering `example`. Returns whether it was offered.
+    pub(crate) fn dismiss(&mut self, project: &Project, example: DraftExample) -> bool {
+        let Some(speaker) = example.speaker else {
+            return self.room_tone.take_if(|r| *r == example.range).is_some();
+        };
+        let Some(solos) = self.solos_of(project, speaker) else {
+            return false;
+        };
+        let before = solos.len();
+        solos.retain(|range| *range != example.range);
+        solos.len() < before
+    }
+
+    /// Automatic examples for exactly what `missing` names. `None` when nothing is missing or
+    /// something has no safe example. The owner's examples always win over an automatic one.
+    pub(crate) fn drafts(
+        &self,
+        project: &Project,
+        missing: &crate::ReferenceReadiness,
+    ) -> Option<Vec<DraftExample>> {
+        if missing.ready() || !missing.issues.is_empty() {
+            return None;
+        }
+        let free = |range: &TimeRange| {
+            project
+                .reference_labels()
+                .iter()
+                .all(|label| label.range.end <= range.start || range.end <= label.range.start)
+        };
+        let mut drafts = vec![];
+        if !missing.room_tone {
+            let range = self.room_tone.filter(free)?;
+            drafts.push(DraftExample {
+                speaker: None,
+                range,
+            });
+        }
+        for &speaker in &missing.missing_speakers {
+            let track = project
+                .sources
+                .iter()
+                .position(|source| source.speaker_id == speaker)?;
+            let before = drafts.len();
+            let solos = self.solos.get(track)?.iter().copied().filter(free);
+            drafts.extend(solos.map(|range| DraftExample {
+                speaker: Some(speaker),
+                range,
+            }));
+            if drafts.len() == before {
+                return None;
+            }
+        }
+        Some(drafts)
     }
 }
 

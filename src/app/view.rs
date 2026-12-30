@@ -748,6 +748,9 @@ impl CleanSlateApp {
         if self.analysis.running().is_some() {
             return "Analyzing".into();
         }
+        if !self.analysis.draft_examples().is_empty() {
+            return "Draft · confirm the examples to export".into();
+        }
         if !self.readiness.missing_speakers.is_empty() || !self.readiness.room_tone {
             return "Add speaker and room-tone examples".into();
         }
@@ -774,6 +777,10 @@ impl CleanSlateApp {
             || project.sources.iter().any(|source| !source.available)
         {
             return "Review source files below before Analyze or Export.".into();
+        }
+        if !self.analysis.draft_examples().is_empty() {
+            return "Listen to the draft. If it sounds right, confirm its examples to export."
+                .into();
         }
         if let Some(progress) = crate::example_status::progress(
             project.sources.len(),
@@ -900,7 +907,7 @@ impl CleanSlateApp {
         let Some(range) = self.suggestion(speaker) else {
             return chip;
         };
-        let action = |action| LegacyButton::Suggestion(speaker, action);
+        let action = |action| LegacyButton::Suggestion(DraftExample { speaker, range }, action);
         row![
             chip,
             text(format!("Suggested {}", example_time(range.start)))
@@ -1002,15 +1009,20 @@ impl CleanSlateApp {
             .on_press_maybe((!self.imports.is_busy()).then_some(LegacyButton::AnalyzeReferences))
             .into()
         };
+        let drafts = self.analysis.draft_examples();
+        let automatic = match drafts.len() {
+            0 => String::new(),
+            drafts => format!(" + {drafts} auto"),
+        };
         let mut controls = column![
             row![
                 hinted(
-                    button(text(format!("{arrow}  Examples  ·  {count}")).size(15))
+                    button(text(format!("{arrow}  Examples  ·  {count}{automatic}")).size(15))
+                        .width(Fill)
                         .style(quiet_button)
                         .on_press(LegacyButton::CalibrationTiming(!self.calibration_timing)),
                     "Drag the ends to resize an example. Right-click to change speakers or delete."
                 ),
-                Space::new().width(Fill),
                 self.shortcut_control(
                     Command::UndoLabels,
                     inspector_icon(ToolbarIcon::Undo).on_press(LegacyButton::UndoReferences)
@@ -1034,6 +1046,24 @@ impl CleanSlateApp {
             .align_y(iced::Center),
         ]
         .spacing(6);
+        if !drafts.is_empty() {
+            controls = controls.push(
+                self.action_control(
+                    Command::ConfirmExamples,
+                    button(
+                        text(format!(
+                            "Confirm {} automatic example{}",
+                            drafts.len(),
+                            if drafts.len() == 1 { "" } else { "s" }
+                        ))
+                        .width(Fill)
+                        .center(),
+                    )
+                    .width(Fill)
+                    .style(primary_button),
+                ),
+            );
+        }
         if let Some(health) = self.calibration_health() {
             controls = controls.push(
                 text(health.summary())
@@ -1070,7 +1100,10 @@ impl CleanSlateApp {
         }
         let mut examples = column![].spacing(8);
         if self.calibration_timing {
-            if project.reference_labels().is_empty() {
+            for &draft in drafts {
+                examples = examples.push(self.draft_example(draft));
+            }
+            if project.reference_labels().is_empty() && drafts.is_empty() {
                 examples = examples.push(
                     text("No examples yet. Drag across a waveform and choose who is talking.")
                         .size(14),
@@ -1134,6 +1167,55 @@ impl CleanSlateApp {
             self.calibration_timing,
         ));
         controls.into()
+    }
+
+    /// One automatic example in the list, with everything the owner can do about it.
+    fn draft_example(&self, draft: DraftExample) -> Element<'_, Message> {
+        let DraftExample { speaker, range } = draft;
+        let action = |action| LegacyButton::Suggestion(draft, action);
+        let small = |label| button(text(label).size(13)).padding([3, 8]);
+        let name = speaker.map_or("Room tone".into(), |id| format!("Speaker {}", id.0));
+        let duration = (range.end - range.start) as f64 / TICKS_PER_SECOND as f64;
+        let details = column![
+            text(format!("Auto · {name}")).size(14),
+            text(format!("{}  ·  {duration:.2} s", example_time(range.start)))
+                .size(13)
+                .color(self.appearance.colors().muted),
+        ];
+        let play = hinted(
+            inspector_icon(ToolbarIcon::Play).on_press(action(SuggestionAction::Play)),
+            "Play automatic example",
+        );
+        let row = row![
+            hinted(
+                small("Accept")
+                    .style(secondary_button)
+                    .on_press(action(SuggestionAction::Accept)),
+                "Use only this example for this speaker, instead of the automatic ones."
+            ),
+            hinted(
+                small("Correct")
+                    .style(quiet_button)
+                    .on_press(action(SuggestionAction::Correct)),
+                "Save it, then drag its ends on the timeline or right-click to change the speaker."
+            ),
+            hinted(
+                small("Dismiss")
+                    .style(quiet_button)
+                    .on_press(action(SuggestionAction::Dismiss)),
+                "Make the draft again without this example."
+            ),
+        ];
+        container(
+            column![
+                row![details.spacing(2).width(Fill), play].align_y(iced::Center),
+                row.spacing(3),
+            ]
+            .spacing(4),
+        )
+        .padding([4, 6])
+        .width(Fill)
+        .into()
     }
 
     pub(super) fn source_controls(&self) -> Element<'_, Message> {
@@ -1214,6 +1296,13 @@ impl CleanSlateApp {
                 );
         } else {
             let available = self.export_available();
+            if self.analysis.is_draft() {
+                controls = controls.push(
+                    text("A draft cannot be exported. Confirm its examples first.")
+                        .size(13)
+                        .color(self.appearance.colors().muted),
+                );
+            }
             controls = controls.push(
                 button(text("Export WAV files").size(16).center())
                     .height(40)
@@ -1443,6 +1532,7 @@ impl CleanSlateApp {
             Message::Example,
         )
         .with_failed_examples(self.analysis.rejected_examples())
+        .with_automatic_examples(self.analysis.draft_examples())
         .with_selection(move |start, end, point| {
             Message::CompleteTrackSelection(index, start, end, point)
         })
@@ -2094,6 +2184,17 @@ impl CleanSlateApp {
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .into(),
             )
+        } else if self.analysis.is_draft() {
+            Some(
+                text("Draft from automatic examples")
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..iced::Font::with_name("Segoe UI")
+                    })
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .into(),
+            )
         } else if self.analysis.preview.is_some() {
             Some(
                 row![
@@ -2209,6 +2310,7 @@ impl CleanSlateApp {
         if self.imports.is_busy()
             || self.analysis.preview.is_none()
             || self.analysis.stale
+            || self.analysis.is_draft()
             || setup_required
             || self.analysis.error.is_some()
             || self.analysis.running().is_some()

@@ -4,6 +4,7 @@ use crate::{
     appearance::{self, Appearance, colors},
     audition::AuditionMode,
     audition_session::{AuditionSession, Playback},
+    example_suggestions::DraftExample,
     export_session::{Delivery, ExportDialog, ExportSession},
     gui_controls::button,
     gui_icons::ToolbarIcon,
@@ -639,6 +640,8 @@ enum DialogAnswer {
 enum SuggestionAction {
     Play,
     Accept,
+    /// Accept, then show it with its drag handles.
+    Correct,
     Dismiss,
 }
 
@@ -690,7 +693,7 @@ enum Message {
     ShowExample(u64),
     PlayExample(u64),
     MarkExample(Option<SpeakerId>),
-    Suggestion(Option<SpeakerId>, SuggestionAction),
+    Suggestion(DraftExample, SuggestionAction),
     AutoUpdate(bool),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
@@ -832,7 +835,7 @@ legacy_buttons! {
     SetupDetails(a: bool) => "SetupDetails: Text/value editor or disclosure with local input ownership.",
     MarkExample(a: Option<SpeakerId>) => "MarkExample: Explicit speaker or room tone; only shows how to mark it.",
     ShowExample(a: u64) => "ShowExample: Explicit item arguments; current source, range and selection validation retained.",
-    Suggestion(a: Option<SpeakerId>, b: SuggestionAction) => "Suggestion: Explicit speaker or room tone; the open suggestion is resolved at activation and Accept saves through SaveReference.",
+    Suggestion(a: DraftExample, b: SuggestionAction) => "Suggestion: Explicit speaker (or room tone) and range; still being offered is checked at activation and Accept saves through SaveReference.",
     SoloTrack(a: usize) => "SoloTrack: Explicit item arguments; current source, range and selection validation retained.",
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
     SubmitExport => "SubmitExport: Transient dialog, capture or menu navigation.",
@@ -1767,7 +1770,7 @@ impl CleanSlateApp {
     fn apply_analysis(&mut self, update: Option<AnalysisUpdate>) {
         let Some(update) = update else { return };
         self.readiness_due = true;
-        if update == AnalysisUpdate::Installed {
+        if update != AnalysisUpdate::Rebuilt {
             self.messages.clear();
             self.uncertain_spot = 0;
         }
@@ -1975,6 +1978,10 @@ impl CleanSlateApp {
                 }
                 None
             }
+            ConfirmExamples => {
+                self.confirm_examples();
+                None
+            }
             UncertainSpot => {
                 let spot = self.calibration_health().and_then(|health| {
                     let spots = &health.uncertain_spots;
@@ -2090,6 +2097,39 @@ impl CleanSlateApp {
         }?;
         let status = crate::example_status::example_status(project, speaker, None);
         (status.state == ExampleState::Needed).then_some(range)
+    }
+    /// Whether `example` is still on offer and its speaker still needs one.
+    fn offers(&self, example: DraftExample) -> bool {
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let suggestions = &self.analysis.suggestions;
+        let offered = match example.speaker {
+            None => suggestions.room_tone == Some(example.range),
+            Some(speaker) => {
+                project
+                    .sources
+                    .iter()
+                    .zip(&suggestions.solos)
+                    .any(|(source, solos)| {
+                        source.speaker_id == speaker && solos.contains(&example.range)
+                    })
+            }
+        };
+        offered
+            && crate::example_status::example_status(project, example.speaker, None).state
+                == ExampleState::Needed
+    }
+    /// Saves every automatic example behind the draft as the owner's, in one undo step.
+    fn confirm_examples(&mut self) {
+        let drafts = self.analysis.draft_examples().to_vec();
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        match project.confirm_draft_examples(&drafts) {
+            Ok(()) => self.mark_reference_edit(),
+            Err(error) => self.calibration_error = Some(error.to_string()),
+        }
     }
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
@@ -2363,6 +2403,11 @@ impl CleanSlateApp {
             }
             CancelUpdate => return self.update_dialog.as_ref().is_some_and(|d| d.busy),
             CloseUpdate => return self.update_dialog.as_ref().is_some_and(|d| !d.busy),
+            ConfirmExamples
+                if self.imports.is_busy() || self.analysis.draft_examples().is_empty() =>
+            {
+                return false;
+            }
             UncertainSpot
                 if self
                     .calibration_health()
@@ -2379,6 +2424,7 @@ impl CleanSlateApp {
                 | Command::CatchUp
                 | Command::Meters
                 | Command::UncertainSpot
+                | Command::ConfirmExamples
         ) {
             self.workspace_input_active()
                 && self.sound_draft.is_none()
@@ -3403,8 +3449,9 @@ impl CleanSlateApp {
                     None => "Drag across a quiet moment where nobody is talking.".into(),
                 }];
             }
-            Message::Suggestion(speaker, action) => {
-                if let Some(range) = self.suggestion(speaker) {
+            Message::Suggestion(example, action) => {
+                let DraftExample { speaker, range } = example;
+                if self.offers(example) {
                     match action {
                         SuggestionAction::Play => {
                             self.stop_audition();
@@ -3420,7 +3467,7 @@ impl CleanSlateApp {
                             self.timeline.seek(range.start);
                             self.play(true);
                         }
-                        SuggestionAction::Accept => {
+                        SuggestionAction::Accept | SuggestionAction::Correct => {
                             // Saved as a drawn example is; the owner's selection stays as it was.
                             let selected = self.selected_example.take();
                             let selection = self.calibration_selection;
@@ -3433,24 +3480,23 @@ impl CleanSlateApp {
                             self.selected_example = selected;
                             self.calibration_selection = selection;
                             self.reference_speakers = speakers;
+                            let saved = self
+                                .project
+                                .as_ref()
+                                .and_then(|project| project.reference_labels().last())
+                                .filter(|label| label.range == range)
+                                .map(|label| label.id);
+                            if let Some(id) = saved
+                                && matches!(action, SuggestionAction::Correct)
+                            {
+                                return self.apply(Message::ShowExample(id));
+                            }
                         }
                         SuggestionAction::Dismiss => {
-                            let track = self.project.as_ref().and_then(|project| {
-                                project
-                                    .sources
-                                    .iter()
-                                    .position(|source| Some(source.speaker_id) == speaker)
-                            });
-                            let suggestions = &mut self.analysis.suggestions;
-                            match track {
-                                Some(track) => {
-                                    if let Some(solos) = suggestions.solos.get_mut(track)
-                                        && !solos.is_empty()
-                                    {
-                                        solos.remove(0);
-                                    }
-                                }
-                                None => suggestions.room_tone = None,
+                            if let Some(project) = &self.project
+                                && self.analysis.suggestions.dismiss(project, example)
+                            {
+                                self.analysis.suggestions_changed();
                             }
                         }
                     }

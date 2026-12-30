@@ -3236,13 +3236,15 @@ fn suggestions_stay_out_of_the_project_until_accepted() {
 
     // Offered and dismissed suggestions change neither the project nor its file. Dismiss
     // offers the next solo until none is left.
-    let _ = app.update(Message::Suggestion(
-        Some(speaker),
-        SuggestionAction::Dismiss,
-    ));
+    let offer = |speaker, range| crate::example_suggestions::DraftExample { speaker, range };
+    let first = offer(Some(speaker), solo);
+    let _ = app.update(Message::Suggestion(first, SuggestionAction::Dismiss));
     assert_eq!(app.suggestion(Some(speaker)), Some(next));
+    // A late click on what is no longer offered does nothing.
+    let _ = app.update(Message::Suggestion(first, SuggestionAction::Accept));
+    assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
     let _ = app.update(Message::Suggestion(
-        Some(speaker),
+        offer(Some(speaker), next),
         SuggestionAction::Dismiss,
     ));
     assert_eq!(app.suggestion(Some(speaker)), None);
@@ -3254,7 +3256,10 @@ fn suggestions_stay_out_of_the_project_until_accepted() {
     // Accept saves an ordinary example and leaves the owner's selection alone.
     app.timeline.set_selection(Some((1, 2)));
     let selection = app.timeline.selection();
-    let _ = app.update(Message::Suggestion(None, SuggestionAction::Accept));
+    let _ = app.update(Message::Suggestion(
+        offer(None, room),
+        SuggestionAction::Accept,
+    ));
     assert!(
         app.calibration_error.is_none(),
         "{:?}",
@@ -3274,6 +3279,146 @@ fn suggestions_stay_out_of_the_project_until_accepted() {
     assert!(app.project.as_ref().unwrap().reference_labels().is_empty());
     assert_eq!(app.suggestion(None), Some(room));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_draft_is_confirmed_corrected_or_dismissed_and_never_exported() {
+    use super::{Command, Message, SuggestionAction};
+    use crate::{analysis_session::AnalysisSession, example_suggestions::ExampleSuggestions};
+    let (root, mut project, _audio) = export_fixture::session();
+    let ranges: Vec<_> = project
+        .reference_labels()
+        .iter()
+        .map(|label| label.range)
+        .collect();
+    let (room, solos) = (ranges[0], [ranges[1], ranges[2]]);
+    // Speaker 1 has a second, later solo.
+    let later =
+        crate::TimeRange::new(solos[1].start + crate::TICKS_PER_SECOND / 2, solos[1].end).unwrap();
+    let earlier = crate::TimeRange::new(solos[1].start, later.start).unwrap();
+    let offered = ExampleSuggestions {
+        room_tone: Some(room),
+        solos: vec![vec![solos[0]], vec![earlier, later]],
+    };
+    project.replace_reference_labels(vec![]).unwrap();
+    let duration = project.sources[0].metadata.grid.duration().unwrap();
+    let mut app = super::CleanSlateApp {
+        analysis: AnalysisSession::preparing_with_auto_start(),
+        preview_parameters: project.parameters(),
+        project: Some(project),
+        ..Default::default()
+    };
+    app.timeline.set_total_samples(duration);
+    app.analysis.reset(app.project.as_ref());
+    app.refresh_readiness();
+    // Runs background work until it rests. Preparation finds nothing in this short fixture.
+    let rest = |app: &mut super::CleanSlateApp| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut prepared = false;
+        while app.analysis.is_preparing()
+            || app.analysis.is_checking()
+            || app.analysis.awaits_auto()
+            || app.analysis.is_busy()
+        {
+            prepared |= app.analysis.is_preparing();
+            let update = app.analysis.poll(app.project.as_mut());
+            app.apply_analysis(update);
+            if prepared && !app.analysis.is_preparing() {
+                app.analysis.suggestions = offered.clone();
+                app.analysis.set_auto_update(true);
+                prepared = false;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{:?}",
+                app.analysis.error
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        app.refresh_readiness();
+    };
+    let labels = |app: &super::CleanSlateApp| {
+        let labels = app.project.as_ref().unwrap().reference_labels();
+        labels.iter().map(|label| label.range).collect::<Vec<_>>()
+    };
+    rest(&mut app);
+    let drafts = app.analysis.draft_examples().to_vec();
+    assert_eq!(drafts.len(), 4);
+    assert!(app.action_available(Command::ConfirmExamples));
+    assert!(app.next_action().contains("confirm its examples"));
+
+    // The compact window says so in words, in both themes.
+    app.calibration_timing = true;
+    let folder = std::env::var_os("CLEANSLATE_SCREENSHOTS")
+        .filter(|folder| !folder.is_empty())
+        .map(std::path::PathBuf::from);
+    for (name, appearance) in [
+        ("6-draft-dark", crate::appearance::Appearance::Dark),
+        ("7-draft-light", crate::appearance::Appearance::Light),
+    ] {
+        app.appearance = appearance;
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(960.0, 900.0),
+            app.view(),
+        );
+        for words in [
+            "Draft from automatic examples",
+            "Confirm 4 automatic examples",
+            "A draft cannot be exported. Confirm its examples first.",
+        ] {
+            assert!(ui.find(words).is_ok(), "{name}: {words}");
+        }
+        let snapshot = ui.snapshot(&app.theme()).unwrap();
+        if let Some(folder) = &folder {
+            for renderer in ["tiny-skia", "wgpu"] {
+                let _ = std::fs::remove_file(folder.join(format!("{name}-{renderer}.png")));
+            }
+            assert!(snapshot.matches_image(folder.join(name)).unwrap());
+        }
+    }
+    app.calibration_timing = false;
+
+    // Exporting says what to do instead.
+    assert!(!app.export_available() && !app.can_prepare_export());
+    app.prepare_render(None);
+    assert!(app.messages[0].contains("Confirm the examples before exporting"));
+
+    // Dismissing one makes the draft again without it.
+    let _ = app.update(Message::Suggestion(drafts[2], SuggestionAction::Dismiss));
+    assert!(
+        !app.action_available(Command::ConfirmExamples),
+        "out of date"
+    );
+    rest(&mut app);
+    assert_eq!(app.analysis.draft_examples().len(), 3);
+    assert!(!app.analysis.draft_examples().contains(&drafts[2]));
+    assert!(labels(&app).is_empty());
+
+    // Correcting one saves it and shows its handles; the rest stay automatic.
+    let _ = app.update(Message::Suggestion(drafts[1], SuggestionAction::Correct));
+    assert_eq!(labels(&app), [solos[0]]);
+    assert!(app.selected_example.is_some());
+    let _ = app.update(Message::UndoReferences);
+    assert!(labels(&app).is_empty());
+    rest(&mut app);
+
+    // One action confirms what was heard, one undo takes all of it back.
+    let _ = app.update(Message::InvokeAction(Command::ConfirmExamples));
+    assert_eq!(
+        labels(&app),
+        [room, solos[0], later],
+        "{:?}",
+        app.calibration_error
+    );
+    let _ = app.update(Message::UndoReferences);
+    assert!(labels(&app).is_empty());
+    let _ = app.update(Message::RedoReferences);
+    assert_eq!(labels(&app).len(), 3);
+    rest(&mut app);
+    assert!(!app.analysis.is_draft() && app.export_available());
+    assert!(!app.action_available(Command::ConfirmExamples));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn write_wav(path: &std::path::Path, samples: &[f32]) {
