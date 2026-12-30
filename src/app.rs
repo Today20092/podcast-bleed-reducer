@@ -2084,7 +2084,7 @@ impl CleanSlateApp {
                     .sources
                     .iter()
                     .position(|source| source.speaker_id == speaker)?;
-                *suggestions.solos.get(track)?
+                suggestions.solos.get(track)?.first().copied()
             }
             None => suggestions.room_tone,
         }?;
@@ -3444,8 +3444,10 @@ impl CleanSlateApp {
                             let suggestions = &mut self.analysis.suggestions;
                             match track {
                                 Some(track) => {
-                                    if let Some(solo) = suggestions.solos.get_mut(track) {
-                                        *solo = None;
+                                    if let Some(solos) = suggestions.solos.get_mut(track)
+                                        && !solos.is_empty()
+                                    {
+                                        solos.remove(0);
                                     }
                                 }
                                 None => suggestions.room_tone = None,

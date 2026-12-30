@@ -6,6 +6,8 @@ mod calibration;
 pub(crate) mod detector;
 pub(crate) mod engine;
 mod joint_detector;
+#[cfg(test)]
+pub(crate) use joint_detector::JointFacts;
 mod prepared_analysis;
 mod review;
 

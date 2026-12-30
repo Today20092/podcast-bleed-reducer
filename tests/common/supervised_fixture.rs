@@ -140,7 +140,7 @@ fn next_root() -> PathBuf {
 }
 
 #[allow(dead_code)]
-fn seeded_noise(len: usize, mut state: u32, peak: f32) -> Vec<f32> {
+pub fn seeded_noise(len: usize, mut state: u32, peak: f32) -> Vec<f32> {
     (0..len)
         .map(|_| {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -150,7 +150,7 @@ fn seeded_noise(len: usize, mut state: u32, peak: f32) -> Vec<f32> {
 }
 
 #[allow(dead_code)]
-fn delay_into(signal: &[f32], delay_samples: usize, gain: f32, out: &mut [f32]) {
+pub fn delay_into(signal: &[f32], delay_samples: usize, gain: f32, out: &mut [f32]) {
     for (i, slot) in out.iter_mut().enumerate() {
         if i >= delay_samples {
             *slot += signal[i - delay_samples] * gain;

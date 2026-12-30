@@ -8,7 +8,9 @@ use std::{
 };
 
 pub(crate) mod speech_band;
-use speech_band::SpeechBandFacts;
+#[cfg(test)]
+pub(crate) use speech_band::PairFacts;
+pub(crate) use speech_band::SpeechBandFacts;
 
 pub const ACOUSTIC_RECIPE: &str = "speechband32ms-trusted-scalar-or-heldout-ridge2tap-lag12ms-v2";
 const STEP: u64 = TICKS_PER_SECOND * 32 / 1000;
@@ -265,11 +267,10 @@ impl AcousticEvidenceCache {
                 .unwrap_or(0),
         }))
     }
-    /// Speech-band levels in dB of the installed fixed evidence, one row for each track.
-    pub(crate) fn fixed_levels(&self) -> Option<&[Vec<f32>]> {
-        self.fixed
-            .as_ref()
-            .map(|fixed| fixed.band.levels.as_slice())
+    /// The installed label-independent facts and the length of the shortest source.
+    pub(crate) fn fixed_band(&self) -> Option<(&SpeechBandFacts, u64)> {
+        let fixed = self.fixed.as_ref()?;
+        Some((&fixed.band, fixed.duration))
     }
     pub(crate) fn install_fixed(&mut self, fixed: Arc<FixedAcoustics>) {
         if self.fixed.as_ref().is_none_or(|old| old.key != fixed.key) {
