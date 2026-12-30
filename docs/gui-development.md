@@ -48,7 +48,7 @@ From the repository root, run:
 pwsh -NoProfile -File scripts/gui-dev.ps1
 ```
 
-Save and close the development window before running it again. The script refuses to rebuild over a running development executable. It builds only `rust-app`, uses one Cargo job, locked/offline dependencies and incremental local compilation, then opens a separate saved-project copy. The window title is `CleanSlate - GUI development`.
+Save and close the development window before running it again. The script refuses to rebuild over a running development executable. It builds only `rust-app`, uses locked/offline dependencies and incremental local compilation, then opens a separate saved-project copy. The window title is `CleanSlate - GUI development`.
 
 The default input is `test-audio/quick-test-10min/261005-quick-test.cleanslate`. On first launch, the script copies the small project into `%LOCALAPPDATA%/CleanSlate/Projects/GUI-development/<source-project-path-hash>/261005-quick-test.gui-dev.cleanslate`. Later launches keep that development copy and its edits. Original audio is referenced in place; the original saved project and its directory are untouched. Analysis/intermediate files use local application working storage, and waveform caches remain shared. Ordinary source validation, cache compatibility checks and playback preparation still run; automatic opening does not bypass them. Analysis is not forced. If the saved result is stale, use Analyze explicitly.
 
@@ -60,7 +60,7 @@ pwsh -NoProfile -File scripts/gui-dev.ps1 -BuildOnly
 pwsh -NoProfile -File scripts/gui-dev.ps1 -Project 'C:/path/session.cleanslate'
 ```
 
-The script and `scripts/check.ps1 -Local` share `%LOCALAPPDATA%/CleanSlate/BuildCache` on Windows, outside all worktrees. `scripts/local-build-settings.ps1` owns the target and locked/offline, single-job Cargo flags; GUI `-TargetDir` remains an explicit override. Keep `rust-toolchain.toml`, Cargo.lock and `scripts/gui-dev.toml` consistent between builds. Incremental compilation stays enabled; dependency debug information is disabled to reduce disk use, so detailed dependency debugging needs a deliberate separate configuration. Cargo locks the shared target while compiling; coordinate builds and close the development executable before rebuilding. A fresh cache requires the dependencies to be available locally. Nemotron has been removed.
+The script and `scripts/check.ps1 -Local` share `%LOCALAPPDATA%/CleanSlate/BuildCache` on Windows, outside all worktrees. `scripts/local-build-settings.ps1` owns the target and locked/offline Cargo flags; GUI `-TargetDir` remains an explicit override. Keep `rust-toolchain.toml`, Cargo.lock and `scripts/gui-dev.toml` consistent between builds. Incremental compilation stays enabled; dependency debug information is disabled to reduce disk use, so detailed dependency debugging needs a deliberate separate configuration. Cargo locks the shared target while compiling; coordinate builds and close the development executable before rebuilding. A fresh cache requires the dependencies to be available locally. Nemotron has been removed.
 
 The [2026-10-21 native baseline](research/fabfilter-performance-baseline-2026-10-21.md) preserves a representative mixed-run receipt, retained-window statistics and separate OS process samples before selective invalidation. Its scope and missing physical/presentation measurements are explicit; use isolated repeated captures for causal comparisons.
 

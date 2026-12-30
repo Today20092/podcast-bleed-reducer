@@ -27,7 +27,7 @@ One ticket at a time is the default even though the workspaces are separate. Wor
 [88](../.scratch/offline-supervised-editor/issues/88-memory-bounded-execution.md) implements the resource guard; [99](../.scratch/offline-supervised-editor/issues/99-overnight-checkpoint-runner.md) implements the resumable command runner. Their scoped disposable tests pass. A reviewed execution plan and explicit start select actual work; tickets requiring implementation/review remain with the active agent. Neither tool resumes a lost host chat or schedules itself.
 
 - One global heavy process tree: Rust compile/link/test, deep REA, model profiling or a native host. No overlapping heavy tasks across branches. Default agent concurrency is one.
-- Current build scripts already use Cargo -j1, the shared application-data target, incremental builds and 16 root codegen units. Reuse them; do not wipe caches, run release/LTO by default or run redundant full matrices.
+- Current build scripts already use the PC-wide Cargo job limit, the shared application-data target, incremental builds and 16 root codegen units. Reuse them; do not wipe caches, run release/LTO by default or run redundant full matrices.
 - Tasks keep a 30-minute timeout and one-second accounting. There is no memory launch threshold, running reserve or memory cap.
 - A bounded input file size does not cap tool RAM. A shared REA MCP session is not automatically contained by a shell watchdog. If exact provider ownership/limits/cancellation cannot be enforced, skip deep analysis overnight; use manuals/resources/focused static evidence and checkpoint unknowns.
 - On timeout, retain logs/last-good outputs and stop only owned work. At most one retry, then blocked. Never close unrelated applications to reclaim memory.

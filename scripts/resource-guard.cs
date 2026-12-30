@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 // A PowerShell process keeps the first type it loads: rename the namespace whenever a public member changes.
-namespace CleanSlate.Build.V2 {
+namespace CleanSlate.Build.V3 {
     public sealed class MemorySample {
         public ulong AvailablePhysical, AvailableCommit;
     }
@@ -21,8 +21,11 @@ namespace CleanSlate.Build.V2 {
     }
     public sealed class OwnedTask : IDisposable {
         IntPtr job, process;
-        // Descendants seen so far (PID -> creation time) and handles to those found outside the job.
+        // Descendants seen so far (PID -> creation time), with a handle held to each: Windows cannot give a PID
+        // to another process while a handle is open, so another project's process never looks like a descendant.
         readonly Dictionary<int, long> lineage = new Dictionary<int, long>();
+        readonly List<IntPtr> pinned = new List<IntPtr>();
+        // Handles to the descendants found outside the job.
         readonly Dictionary<int, IntPtr> escaped = new Dictionary<int, IntPtr>();
         public uint ProcessId { get; private set; }
         public string JobName { get; private set; }
@@ -172,13 +175,6 @@ namespace CleanSlate.Build.V2 {
             return sample;
         }
         static long Created(IntPtr handle) { long created, exited, kernel, user; Check(GetProcessTimes(handle, out created, out exited, out kernel, out user)); return created; }
-        // True unless the PID now names a different, newer process (PID reuse after the recorded one exited).
-        static bool StillRecorded(int id, long created) {
-            IntPtr h=OpenProcess(0x1000, false, id);
-            if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 87; // 87: no such process, so the recorded one exited.
-            try { long now, exited, kernel, user; return GetProcessTimes(h, out now, out exited, out kernel, out user) && now == created; }
-            finally { CloseHandle(h); }
-        }
         // Windows starts the console host for each console client outside the client's job; it exits with that client.
         static bool IsConsoleHost(IntPtr h) {
             var name=new StringBuilder(1024); uint size=(uint)name.Capacity;
@@ -192,7 +188,9 @@ namespace CleanSlate.Build.V2 {
                 if (lineage.ContainsKey(id)) continue;
                 IntPtr h=OpenProcess(0x1000, false, id);
                 if (h == IntPtr.Zero) continue; // Exited since the job query.
-                try { lineage[id]=Created(h); } finally { CloseHandle(h); }
+                pinned.Add(h);
+                bool member; // The PID may have been reused between the job query and the open.
+                if (IsProcessInJob(h, job, out member) && member) lineage[id]=Created(h);
             }
             var entries=new List<KeyValuePair<int,int>>();
             IntPtr snapshot=CreateToolhelp32Snapshot(2, 0); Check(snapshot != new IntPtr(-1));
@@ -211,9 +209,9 @@ namespace CleanSlate.Build.V2 {
                     long created, exited, kernel, user; bool contained;
                     // Windows keeps a dead parent's PID in the child entry; only a child created after that parent is its descendant.
                     if (!GetProcessTimes(h, out created, out exited, out kernel, out user) || created < parentCreated
-                        || !StillRecorded(e.Value, parentCreated) || !IsProcessInJob(h, job, out contained)) { CloseHandle(h); continue; }
+                        || !IsProcessInJob(h, job, out contained)) { CloseHandle(h); continue; }
                     lineage[e.Key]=created; changed=true;
-                    if (contained || IsConsoleHost(h)) CloseHandle(h); else escaped[e.Key]=h;
+                    if (contained || IsConsoleHost(h)) pinned.Add(h); else escaped[e.Key]=h;
                 }
             }
         }
@@ -233,6 +231,8 @@ namespace CleanSlate.Build.V2 {
         public void Dispose() {
             foreach (IntPtr h in escaped.Values) CloseHandle(h);
             escaped.Clear();
+            foreach (IntPtr h in pinned) CloseHandle(h);
+            pinned.Clear();
             if (job != IntPtr.Zero) { CloseHandle(job); job=IntPtr.Zero; }
             if (process != IntPtr.Zero) { CloseHandle(process); process=IntPtr.Zero; }
         }

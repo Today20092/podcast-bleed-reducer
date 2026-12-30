@@ -37,7 +37,7 @@ try {
         Set-Content -LiteralPath (Join-Path $scripts "$name.ps1") -Value "`$calls.Add('$name')"
     }
     Set-Content -LiteralPath (Join-Path $scripts 'local-build-settings.ps1') -Value "[pscustomobject]@{ CargoArguments = @('--shared') }"
-    Set-Content -LiteralPath (Join-Path $scripts 'resource-guard.ps1') -Value 'param([string]$FilePath, [string[]]$ArgumentList) Invoke-StubGuard $ArgumentList'
+    Set-Content -LiteralPath (Join-Path $scripts 'resource-guard.ps1') -Value 'param([string]$FilePath, [string[]]$ArgumentList, [int]$WaitSeconds) Invoke-StubGuard $ArgumentList'
 
     New-Item -ItemType Directory -Path (Join-Path $root 'tests'), (Join-Path $root 'src/bin') | Out-Null
     Set-Content -LiteralPath (Join-Path $root 'tests/editing.rs') -Value 'fn session_edit() {}'
