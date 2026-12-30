@@ -1,8 +1,14 @@
-# CleanSlate v2.0.0-beta.1
+# CleanSlate v2.0.0-beta.2
 
 This beta brings a rebuilt interface, guided analysis and much faster processing. It is ready for wider testing, and it is not a stable release: the new guidance has passed automated tests on Windows, Mac and Linux, and has not yet been checked by hand or by ear on real recordings.
 
 Changes below are relative to [v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0). See the [usage guide](editor-workflow.md) for the complete workflow.
+
+## New since beta 1
+
+- CleanSlate makes a first draft without any marked example. Listen, then confirm its examples in one step. A draft cannot be exported until you confirm it. How good drafts sound has been tuned on one real recording only.
+- Suggested examples are picked more carefully, and up to four are offered for each speaker.
+- Fixes for importing tracks, storage and the inspector.
 
 ## Breaking changes
 

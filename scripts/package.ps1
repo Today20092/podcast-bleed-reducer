@@ -1,4 +1,4 @@
-param([string]$Version = '2.0.0-beta.1', [string]$TargetDir = '')
+param([string]$Version = '2.0.0-beta.2', [string]$TargetDir = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
