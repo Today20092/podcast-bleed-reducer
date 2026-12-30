@@ -4,6 +4,9 @@ version = "2.0.0-beta.2"
 license = "MIT"
 edition = "2024"
 
+[workspace]
+members = ["crates/engine-ffi", "crates/ownership-model"]
+
 [features]
 default = ["desktop-ui"]
 desktop-ui = []

@@ -26,6 +26,7 @@ use iced::{
 mod button {
     pub use iced::widget::button::*;
 }
+pub mod engine;
 mod preference_saves;
 mod presets;
 mod view;

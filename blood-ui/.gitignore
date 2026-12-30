@@ -1,0 +1,6 @@
+# Built from ../crates/engine-ffi
+/engine/
+*.exe
+*.pdb
+*.dll
+.blood/

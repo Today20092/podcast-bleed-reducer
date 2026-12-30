@@ -1,0 +1,153 @@
+namespace cleanslate
+
+/// Columns drawn for each waveform.
+const COLUMNS: u64 = 400
+
+pub struct Track {
+    pub name: str
+    pub levels: Vec<f32>
+    pub gains: Vec<f32>
+}
+
+pub struct State {
+    pub stage: Stage = .Loading
+    pub status: str = ""
+    pub tracks: Vec<Track> = []
+    pub duration: f64 = 0.0
+    pub position: f64 = 0.0
+    pub playing: bool = false
+    pub cleaned: bool = false
+    ticks: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick
+    PlayOrStop
+    Hear { cleaned: bool }
+    Seek { seconds: f64 }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style.plain().with_bg(ui.Color.from_rgb(0x15171c, 1.0)).with_pad_all(24.0))
+    let title = v.style(ui.Style.plain().with_font(ui.Font.sized(22.0, ui.FACE_SEMIBOLD)))
+    let quiet = v.style(ui.Style.plain().with_color(ui.Color.from_rgb(0x9aa3b2, 1.0)))
+    let width = v.vp().w - 48.0
+    v.col("page", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
+        v.text("title", headline(s.stage), title)
+        v.text("status", s.status, quiet)
+        for i in 0..s.tracks.len() {
+            track(mut v, i, s.tracks[i], s, width)
+        }
+        v.row("transport", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "play", if s.playing { "Stop" } else { "Play" }, ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .PlayOrStop)
+            ui.kit.segments(mut v, "hear", ["Before", "After"], if s.cleaned { 1 } else { 0 }, 200.0, .Dark) { i => Msg.Hear { cleaned: i == 1 } }
+            v.text("time", "${clock(s.position)} / ${clock(s.duration)}", quiet)
+        }
+    }
+    v.key(ui.KeyIn.Space, ui.Mods {}, .PlayOrStop)
+}
+
+fn track(mut v: ui.View<Msg>, i: u64, t: Track, s: State, width: f32) {
+    let ink = match i % 3 { 0 => 0x2dd4bf, 1 => 0xfbab4b, _ => 0xc4a7ff }
+    let lane = v.style(ui.Style.plain().with_bg(ui.Color.from_rgb(0x1f232b, 1.0)).with_radius(8.0))
+    let duration = s.duration
+    v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+        v.label(t.name)
+        v.stack("lane", ui.Box { h: .Fixed(110.0), style: lane }) { mut v =>
+            let step = width / COLUMNS.to_f32()
+            for c in 0..t.levels.len() {
+                let h = std.num.max(t.levels[c] * 100.0, 1.0)
+                // Turned-down moments fade instead of changing color.
+                let shade = if t.gains[c] < 0.9 { 0.25 } else { 1.0 }
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(c.to_f32() * step, 55.0 - h / 2.0, step * 0.7, h)
+                    fill: ui.Color.from_rgb(ink, shade)
+                })
+            }
+            if duration > 0.0 {
+                let x = (s.position / duration).to_f32() * width
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, 2.0, 110.0), fill: ui.Color.from_rgb(0xffffff, 1.0) })
+            }
+            v.on_drag { e => .Some(Msg.Seek { seconds: ui.clamp01(e.x / width).to_f64() * duration }) }
+        }
+    }
+}
+
+fn headline(stage: Stage) -> str {
+    match stage {
+        .Loading => "Opening your recording"
+        .Working => "Cleaning your recording"
+        .Draft => "A first version is ready"
+        .Ready => "Ready to export"
+        .NeedsHelp => "Needs your help"
+        .Problem => "Something went wrong"
+    }
+}
+
+pub fn clock(seconds: f64) -> str {
+    let whole = seconds.to_u64()
+    let rest = whole % 60
+    if rest < 10 { "${whole / 60}:0$rest" } else { "${whole / 60}:$rest" }
+}
+
+/// Copy what changed out of the engine.
+fn refresh(mut s: State) needs { Engine } {
+    let before = s.stage
+    s.stage = stage_of(Engine.tick())
+    s.status = engine_text(-1)
+    s.duration = Engine.number(1)
+    s.position = Engine.number(2)
+    s.playing = Engine.number(3) > 0.0
+    // Waveforms sharpen while loading; curves change only with a new result.
+    if s.stage != before || s.ticks % 20 == 0 {
+        let tracks: Vec<Track> = []
+        for i in 0..Engine.number(0).to_u64() {
+            let levels = Vec.filled<f32>(COLUMNS, 0.0)
+            let gains = Vec.filled<f32>(COLUMNS, 1.0)
+            let _ = Engine.levels(i.to_i32(), 0.0, s.duration, mut levels)
+            let _ = Engine.gains(i.to_i32(), 0.0, s.duration, mut gains)
+            tracks.push(Track { name: engine_text(i.to_i32()), levels, gains })
+        }
+        s.tracks = tracks
+    }
+    s.ticks += 1
+}
+
+fn on(mut s: State, move msg: Msg) needs { Engine } {
+    match msg {
+        .Tick => refresh(mut s)
+        .PlayOrStop => Engine.act(if s.playing { 0 } else { 1 }, 0.0)
+        .Hear { cleaned } => {
+            s.cleaned = cleaned
+            Engine.act(3, if cleaned { 1.0 } else { 0.0 })
+        }
+        .Seek { seconds } => Engine.act(2, seconds)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { ui.WindowHost, Engine } { run(std.os.args()) }
+}
+
+fn run(args: Vec<str>) -> u8 needs { ui.WindowHost, Engine } {
+    if args.len() == 0 || Engine.open(std.bytes.of_str(args[0])) == 0 { return 2 }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = State {}
+    while r.next(
+        mut s,
+        { _s, mut sh =>
+            sh.window(ui.app.MAIN, "CleanSlate", 1180.0, 720.0)
+            sh.every("tick", std.time.millis(50), .Tick)
+        },
+        { _w, s, mut v => draw(s, mut v) },
+        { mut s, move m, mut _c => on(mut s, move m) },
+    ) {}
+    0
+}
+
+test "the clock pads seconds" {
+    assert clock(65.4) == "1:05"
+    assert clock(600.0) == "10:00"
+}

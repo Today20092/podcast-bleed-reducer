@@ -1,0 +1,12 @@
+[package]
+name = "cleanslate-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rust-app = { path = "../.." }
