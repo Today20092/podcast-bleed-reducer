@@ -1,6 +1,6 @@
 # Make local builds fast and let them run beside other projects
 
-Status: claimed
+Status: done
 Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: task
@@ -42,4 +42,4 @@ Build with the PC's real capacity (16 cores, 40 GB RAM) and beside the other pro
 
 - [x] Tests cover overlap refused, overlap allowed, waiting, and that a foreign process survives.
 - [x] `test-resource-guard`, `test-resource-guard-completion`, `test-overnight-runner`, `test-local-build`, `test-check` and `test-ci` pass.
-- [ ] `scripts/check.ps1 -Local` passes.
+- [x] `scripts/check.ps1 -Local` passes at `b8d42c7a`: 462 passed, 0 failed, receipt `20261230-151916-5c759033503742fda0ad712a5fcf87bc.json`.
