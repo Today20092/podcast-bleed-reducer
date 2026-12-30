@@ -3223,14 +3223,24 @@ fn suggestions_stay_out_of_the_project_until_accepted() {
         start: crate::timebase::detector_time(24_001),
         end: crate::timebase::detector_time(40_001),
     };
+    let next = crate::TimeRange {
+        start: crate::timebase::detector_time(1),
+        end: crate::timebase::detector_time(16_001),
+    };
     app.analysis.suggestions = crate::example_suggestions::ExampleSuggestions {
         room_tone: Some(room),
-        solos: vec![Some(solo)],
+        solos: vec![vec![solo, next]],
     };
     assert_eq!(app.suggestion(None), Some(room));
     assert_eq!(app.suggestion(Some(speaker)), Some(solo));
 
-    // Offered and dismissed suggestions change neither the project nor its file.
+    // Offered and dismissed suggestions change neither the project nor its file. Dismiss
+    // offers the next solo until none is left.
+    let _ = app.update(Message::Suggestion(
+        Some(speaker),
+        SuggestionAction::Dismiss,
+    ));
+    assert_eq!(app.suggestion(Some(speaker)), Some(next));
     let _ = app.update(Message::Suggestion(
         Some(speaker),
         SuggestionAction::Dismiss,

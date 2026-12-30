@@ -29,6 +29,8 @@ pub(crate) struct SpeechBandFacts {
 }
 
 impl SpeechBandFacts {
+    /// Frames in one arrival-delay block.
+    pub(crate) const BLOCK_FRAMES: usize = BLOCK_FRAMES;
     pub(crate) fn levels(&self, track: usize) -> &[f32] {
         &self.levels[track]
     }
@@ -52,7 +54,6 @@ impl SpeechBandFacts {
     }
     /// Signed arrival delay in 8 kHz samples for `block`: positive means `a` heard before `b`.
     /// Returns `None` for unusable blocks (silence, weak correlation, edge peak, or out of range).
-    #[allow(dead_code)]
     pub(crate) fn arrival_delay_samples(&self, a: usize, b: usize, block: usize) -> Option<i16> {
         let lag = self.pairs[self.pair_index(a, b)]
             .block_lags
@@ -68,7 +69,7 @@ impl SpeechBandFacts {
             .map(|samples| f32::from(samples) * (1000.0 / BAND_SAMPLE_RATE_HZ))
     }
     /// Signed arrival delay in 8 kHz samples covering 32 ms `frame`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn arrival_delay_at_frame(&self, a: usize, b: usize, frame: usize) -> Option<i16> {
         self.arrival_delay_samples(a, b, frame / BLOCK_FRAMES)
     }
