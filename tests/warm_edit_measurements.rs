@@ -97,7 +97,9 @@ fn measure_source_bound_warm_edits() {
         };
         let mut cache = EffectiveEnvelopeCache::default();
         let started = Instant::now();
-        let initial = cache.update(&project, &ownership, settings, None).unwrap();
+        let initial = cache
+            .update(&project, &ownership, settings, None, None)
+            .unwrap();
         let initial_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert!(initial.analysis_current);
         let mut dial = vec![];
@@ -105,7 +107,9 @@ fn measure_source_bound_warm_edits() {
         for iteration in 0..25 {
             settings.attenuation = if iteration % 2 == 0 { 0.125 } else { 0.25 };
             let started = Instant::now();
-            let accepted = cache.update(&project, &ownership, settings, None).unwrap();
+            let accepted = cache
+                .update(&project, &ownership, settings, None, None)
+                .unwrap();
             dial.push(started.elapsed().as_secs_f64() * 1000.0);
             let started = Instant::now();
             // Match the app's two deliveries; these remain private Vec snapshots.

@@ -172,7 +172,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ======================================================================
-Applies to: dasp_sample
+Applies to: dasp_frame, dasp_sample
 Source: https://raw.githubusercontent.com/RustAudio/dasp/master/LICENSE-MIT
 
 The MIT License (MIT)

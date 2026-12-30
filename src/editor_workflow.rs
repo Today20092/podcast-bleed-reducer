@@ -93,6 +93,8 @@ pub struct EditorAnalysisResult {
     pub overview: crate::OwnershipOverview,
     pub recipe: crate::AnalysisRecipe,
     pub timings: EditorAnalysisTimings,
+    /// Loudness of every source, in no particular order.
+    loudness: Vec<Arc<crate::LoudnessProfile>>,
     /// The automatic examples this result learned from. Any at all make it a draft: it can be
     /// played, but never installed in a project or exported.
     pub(crate) drafts: Vec<DraftExample>,
@@ -326,6 +328,7 @@ impl EditorAnalysisWorker {
             overview,
             recipe,
             timings,
+            loudness: audio.iter().filter_map(|a| a.loudness.clone()).collect(),
             drafts: drafts.to_vec(),
         });
         if !result.is_draft() {
@@ -427,6 +430,23 @@ impl EditorAnalysisResult {
     pub fn is_draft(&self) -> bool {
         !self.drafts.is_empty()
     }
+    /// The effective envelopes and track levels of this analysis with `parameters`. Display,
+    /// audition and rendering all come from here.
+    pub fn evaluate(
+        &self,
+        project: &Project,
+        parameters: crate::AutomixParameters,
+        envelopes: &mut crate::EffectiveEnvelopeCache,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Arc<crate::EffectiveEnvelopes>, RenderBlocker> {
+        envelopes.update(
+            project,
+            &self.temporal,
+            fade_settings(parameters)?,
+            parameters.level_match.then_some(&self.loudness[..]),
+            cancel,
+        )
+    }
     /// Gain changes made during the job are reapplied from the current project.
     pub fn install(
         &self,
@@ -443,12 +463,7 @@ impl EditorAnalysisResult {
             ));
         }
         let mut staged = envelopes.clone();
-        let result = staged.update(
-            project,
-            &self.temporal,
-            project_fade_settings(project)?,
-            cancel,
-        )?;
+        let result = self.evaluate(project, project.parameters(), &mut staged, cancel)?;
         if !result.analysis_current {
             return Err(RenderBlocker("Supervised analysis is not current.".into()));
         }

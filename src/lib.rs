@@ -53,6 +53,7 @@ mod session_ownership;
 mod shortcuts;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod sound;
+mod speech_level;
 mod split_take;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code, unused_imports))]
 mod storage;
@@ -113,6 +114,7 @@ pub use session_ownership::{
     SessionOwnershipCache, SessionOwnershipModels,
 };
 pub use sound::{AutomixParameters, SoundSettings};
+pub use speech_level::{LoudnessProfile, TrackLevel};
 pub use storage::{RenderBlocker, SourceStamp};
 pub use temporal_ownership::{
     ReviewWarning, TemporalEvidence, TemporalEvidenceGrid, TemporalOwnership,

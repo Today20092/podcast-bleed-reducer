@@ -87,6 +87,7 @@ fn main() {
                 &project,
                 &analysis.temporal,
                 project_fade_settings(&project).unwrap(),
+                None,
                 Some(&cancel),
             )
             .unwrap();

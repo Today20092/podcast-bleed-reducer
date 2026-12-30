@@ -36,13 +36,8 @@ fn mute_and_finite_floor_share_audition_envelopes_and_removed_is_original_minus_
             ..project.parameters()
         })
         .unwrap();
-    let mute = cache
-        .update(
-            &project,
-            &analysis.temporal,
-            rust_app::project_fade_settings(&project).unwrap(),
-            None,
-        )
+    let mute = analysis
+        .evaluate(&project, project.parameters(), &mut cache, None)
         .unwrap();
     assert_ne!(finite.cache_key, mute.cache_key);
     assert!(

@@ -44,7 +44,8 @@ The tests build their own audio in the temporary folder. They need no private re
 | Cancellation | `--test editor_workflow` (`timed_public_job_cancellation_…`), `--test prepared_analysis` (`cancellation_preserves_…`), `--test export` (`blocks_stale_render_and_cancellation_…`) | The previous completed analysis stays. No partial output appears. |
 | Gain envelopes | `--test effective_envelopes` | Speech stays at unity, bounds are exact, cancelled and changed-source jobs install nothing. |
 | Export | `--test export`, `--test export_settings`, `--test native_delivery`, `--test multichannel_delivery` | Originals keep their hashes, existing files are never replaced, and changed sources block publication. |
-| Audition matches export | `--test supervised_delivery`, `--test native_playback` | Both use the same envelope. Removed equals Original minus Processed. |
+| Audition matches export | `--test supervised_delivery`, `--test native_playback` | Both use the same envelope. Removed equals Original minus Processed, apart from the level-matching gain. |
+| Track level matching | `--test speech_level`, `scripts/check.ps1 -Local -Test speech_level` | A 997 Hz full-scale tone reads -3.01 LUFS. Exported speech is within 0.5 LU across tracks, bleed does not count, and no peak passes -1 dBTP. |
 | Whole offline path | `--test package` | The built executable analyzes, saves, reopens, renders and cancels on generated audio. |
 
 ## Synthetic session
