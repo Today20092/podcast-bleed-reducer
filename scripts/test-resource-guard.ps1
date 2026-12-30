@@ -70,6 +70,35 @@ try {
     if (-not $controller.HasExited) { $controller.Kill(); $controller.WaitForExit() }
     $controller.Dispose()
 }
+# PING.EXE under Cargo's name stands in for another project's build.
+$foreign = Join-Path $temporary 'cargo.exe'
+Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $foreign
+$other = Start-Process -FilePath $foreign -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    $refused = Join-Path $temporary 'overlap-refused.json'
+    try {
+        & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command','exit 0') -ReceiptPath $refused -OverlapFreeBytes ([long]::MaxValue)
+        throw 'A build overlapped another compiler without enough free memory.'
+    } catch { if (-not (Test-Path -LiteralPath $refused)) { throw } }
+    $result = Get-Content -LiteralPath $refused -Raw | ConvertFrom-Json
+    if ($result.reason -ne 'unowned-heavy-process' -or $result.status -ne 'resource-blocked' -or $result.process_id) { throw 'Low memory did not refuse the overlap.' }
+    $overlap = Join-Path $temporary 'overlap.json'
+    & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command','exit 0') -ReceiptPath $overlap -OverlapFreeBytes 0
+    $result = Get-Content -LiteralPath $overlap -Raw | ConvertFrom-Json
+    if ($result.status -ne 'done' -or $other.Id -notin @($result.competing_processes.Id)) { throw 'The overlap was not allowed or not recorded.' }
+    if ($other.HasExited) { throw 'The guard stopped a process it does not own.' }
+    # A waiting guard gives up only after the wait.
+    $waited = Join-Path $temporary 'overlap-waited.json'
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command','exit 0') -ReceiptPath $waited -OverlapFreeBytes ([long]::MaxValue) -WaitSeconds 2
+        throw 'The guard started without enough free memory.'
+    } catch { if (-not (Test-Path -LiteralPath $waited)) { throw } }
+    if ($wait.Elapsed.TotalSeconds -lt 2) { throw 'The guard did not wait for a slot.' }
+} finally {
+    if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() }
+    $other.Dispose()
+}
 $recovered = Join-Path $temporary 'recovered.json'
 & $guard -FilePath $shell -ArgumentList @('-NoProfile','-Command','exit 0') -ReceiptPath $recovered
 $result = Get-Content -LiteralPath $recovered -Raw | ConvertFrom-Json

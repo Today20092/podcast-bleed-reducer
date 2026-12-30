@@ -111,7 +111,7 @@ $plan | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $planPath
 $result=& $runner -RepositoryRoot $repository -QueuePath $queuePath -PlanPath $planPath -StateRoot (Join-Path $temporary 'runs')
 if ($result.tasks[0].reason -ne 'review-required' -or $result.tasks[0].next_action -notmatch 'guarded heavy') { throw 'Cargo accepted a lightweight label.' }
 $command.kind='build'
-$command.arguments=@('build','--locked','--offline','-j','1','--target-dir',$settings.TargetDir,'--config',(Join-Path $repository 'scripts/gui-dev.toml'),'-j16')
+$command.arguments=@('build','--locked','--offline','--target-dir',$settings.TargetDir,'--config',(Join-Path $repository 'scripts/gui-dev.toml'),'-j16')
 $plan | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $planPath
 $result=& $runner -RepositoryRoot $repository -QueuePath $queuePath -PlanPath $planPath -StateRoot (Join-Path $temporary 'runs')
 if ($result.tasks[0].reason -ne 'review-required' -or $result.tasks[0].next_action -notmatch 'overrides') { throw 'A later Cargo job override bypassed the shared policy.' }

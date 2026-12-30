@@ -37,7 +37,7 @@ try {
         Set-Content -LiteralPath (Join-Path $scripts "$name.ps1") -Value "`$calls.Add('$name')"
     }
     Set-Content -LiteralPath (Join-Path $scripts 'local-build-settings.ps1') -Value "[pscustomobject]@{ CargoArguments = @('--shared') }"
-    Set-Content -LiteralPath (Join-Path $scripts 'resource-guard.ps1') -Value 'param([string]$FilePath, [string[]]$ArgumentList) Invoke-StubGuard $ArgumentList'
+    Set-Content -LiteralPath (Join-Path $scripts 'resource-guard.ps1') -Value 'param([string]$FilePath, [string[]]$ArgumentList, [int]$WaitSeconds) Invoke-StubGuard $ArgumentList'
 
     New-Item -ItemType Directory -Path (Join-Path $root 'tests'), (Join-Path $root 'src/bin') | Out-Null
     Set-Content -LiteralPath (Join-Path $root 'tests/editing.rs') -Value 'fn session_edit() {}'
@@ -56,7 +56,7 @@ try {
     Invoke-Check @{}
     Assert-Calls 'Hosted mode' ($static + ($full | ForEach-Object { "hosted $_" -f '--locked' }))
     Invoke-Check @{ Local = $true }
-    Assert-Calls 'Local mode' (@('test-local-build') + $static + ($full | ForEach-Object { $_ -f '--shared' }))
+    Assert-Calls 'Local mode' (@('test-local-build') + $static + ($full | ForEach-Object { ($_ -f '--shared') -replace '^test --all-targets', 'test --all-targets -j 4' }))
 
     Invoke-Check @{ Local = $true; Fast = $true }
     Assert-Calls 'Fast mode' @('test-local-build', 'fmt --all -- --check',
@@ -85,7 +85,7 @@ try {
     Invoke-Check @{ Local = $true; Test = 'other' }
     Assert-Calls 'One integration target' @('test-local-build', 'test --lib --test unrelated -p rust-app -p cleanslate-ownership-model --shared -- other')
     Invoke-Check @{ Local = $true; Test = 'tests::' }
-    Assert-Calls 'A module filter' @('test-local-build', 'test --lib --test editing --test unrelated --bin tool --bin rust-app -p rust-app -p cleanslate-ownership-model --shared -- tests::')
+    Assert-Calls 'A module filter' @('test-local-build', 'test --lib --test editing --test unrelated --bin tool --bin rust-app -j 4 -p rust-app -p cleanslate-ownership-model --shared -- tests::')
     $guard.Fail = 'test'
     Invoke-Check @{ Local = $true; Test = 'session' }
     Assert-Failure 'A failing test' 'command-failed'

@@ -5,19 +5,37 @@
 The owner upgraded to 40 GB RAM and explicitly requested removal of all memory
 guards. [Ticket 111](../.scratch/offline-supervised-editor/issues/111-remove-memory-limits.md)
 supersedes every older RAM/commit profile, including the historical 14/8/6,
-10/5/4 and 8/3/2.5 GiB instructions. There is no free-memory launch threshold,
-running reserve, process/job memory cap or wait for memory recovery. Do not add
-an equivalent preflight outside the wrapper. Memory measurements are informational.
+10/5/4 and 8/3/2.5 GiB instructions. A build that runs alone has no free-memory
+launch threshold, running reserve or process/job memory cap. Do not add an
+equivalent preflight outside the wrapper.
+
+## Building beside other projects — 2026-12-30
+
+The owner approved one memory rule, for overlap only. While another project's
+compiler or analyzer runs, a guarded command starts only with at least 8 GB of
+free memory (`-OverlapFreeBytes`, the smaller of free physical and commit memory).
+Before this, any other compiler on the PC refused the build.
+
+`check.ps1 -Local` and `gui-dev.ps1` wait up to 30 minutes for a slot
+(`-WaitSeconds 1800`) instead of failing. A direct call does not wait unless asked.
+The receipt records `waited_seconds`, and the timeout starts with the command.
 
 `scripts/gui-dev.ps1` and `scripts/check.ps1 -Local` still use
 `scripts/resource-guard.ps1` for execution coordination. Hosted checks keep their
 existing behavior. The pinned toolchain, locked/offline dependencies, shared
-Cargo target, incremental compilation and Cargo `-j1` are unchanged.
+Cargo target and incremental compilation are unchanged.
+
+The number of Cargo jobs belongs to the PC, not to this repository: set
+`build.jobs` in `~/.cargo/config.toml`, so all projects share the processor.
+The scripts pass no `-j`, except `-j 4` where `check.ps1 -Local` links many test
+programs: each link takes over 1 GB, and 16 at once used 21 GB on 2026-12-30 and
+left the PC 6 MB of free memory. The former `-j1` also held the compiler's code
+generation to one core.
 
 ## Execution behavior
 
-The wrapper acquires `Global\CleanSlate.HeavyTask.v1`, refuses an already running
-compiler/analyzer, and uses a 30-minute default timeout. It never terminates an
+The wrapper acquires `Global\CleanSlate.HeavyTask.v1`, applies the overlap rule
+above, and uses a 30-minute default timeout. It never terminates an
 unrelated process or automatically retries a failed command.
 
 The root process is created suspended, assigned to a Windows Job Object and
@@ -43,7 +61,8 @@ non-packaged root, as `scripts/check.ps1` and `scripts/gui-dev.ps1` use
 (`cargo`), their descendants stay in the job.
 
 On each one-second sample, the wrapper follows parent links from every recorded
-process. It uses creation times to reject reused PIDs. If it finds a descendant
+process. It holds a handle to each one, so Windows cannot give that PID to another
+project's process and the wrapper cannot mistake it for a descendant. If it finds a descendant
 outside the job, it fails with reason `containment-escape`, lists the PIDs in
 `escaped_process_ids` and stops them by their held handles. The one exception is
 the system console host (`%SystemRoot%/System32/conhost.exe`). Windows starts it
@@ -80,7 +99,7 @@ When the root exits before other recorded job members, an adjacent
 receipt includes `root_exit_code` and `remaining_process_ids`.
 
 `resource-guard.cs` declares its types in a versioned namespace
-(`CleanSlate.Build.V2`). A PowerShell process keeps the first copy it loads, so
+(`CleanSlate.Build.V3`). A PowerShell process keeps the first copy it loads, so
 rename the namespace when a public member changes. Other worktrees can then run
 the old and new wrappers in the same process.
 

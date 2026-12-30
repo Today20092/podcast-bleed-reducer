@@ -92,11 +92,11 @@ function Command-Spec($Command, [string]$Workspace) {
         if ($arguments[0] -ne 'fmt') {
             $settings = & (Join-Path $PSScriptRoot 'local-build-settings.ps1')
             foreach ($flag in @('--locked','--offline')) { if ($flag -notin $arguments) { throw "Cargo requires $flag." } }
-            foreach ($pair in @(@('-j','1'),@('--target-dir',$settings.TargetDir),@('--config',(Join-Path $Workspace 'scripts/gui-dev.toml')))) {
+            foreach ($pair in @(@('--target-dir',$settings.TargetDir),@('--config',(Join-Path $Workspace 'scripts/gui-dev.toml')))) {
                 $index = [Array]::IndexOf($arguments,$pair[0])
                 if (@($arguments | Where-Object { $_ -eq $pair[0] }).Count -ne 1 -or $index+1 -ge $arguments.Count -or $arguments[$index+1] -ne $pair[1]) { throw "Cargo must preserve shared local setting $($pair[0])." }
             }
-            if (@($arguments | Where-Object { $_ -match '^(?:-j.+|--jobs(?:=|$)|--config=|--target-dir=|--release$|-r$|--profile(?:=|$))' }).Count) { throw 'Cargo job/profile/config overrides are forbidden in the unattended queue.' }
+            if (@($arguments | Where-Object { $_ -match '^(?:-j|--jobs(?:=|$)|--config=|--target-dir=|--release$|-r$|--profile(?:=|$))' }).Count) { throw 'Cargo job/profile/config overrides are forbidden in the unattended queue.' }
         }
     } elseif ($name -eq 'rust-app') {
         if (($arguments -join '|') -ne '--package-self-check') { throw 'Only the existing executable package self-check is unattended.' }

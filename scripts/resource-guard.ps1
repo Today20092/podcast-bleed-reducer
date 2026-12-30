@@ -3,16 +3,20 @@ param(
     [string[]]$ArgumentList = @(),
     [string]$WorkingDirectory = (Get-Location).Path,
     [string]$ReceiptPath,
-    [ValidateRange(1, 86400)][int]$TimeoutSeconds = 1800
+    [ValidateRange(1, 86400)][int]$TimeoutSeconds = 1800,
+    # Free memory needed to start beside another project's compiler. A build that runs alone has no memory rule.
+    [long]$OverlapFreeBytes = 8GB,
+    # How long to wait for a free slot before refusing. The timeout above starts with the command.
+    [ValidateRange(0, 86400)][int]$WaitSeconds = 0
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'The local resource guard requires Windows Job Object containment.' }
-if (-not ('CleanSlate.Build.V2.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
+if (-not ('CleanSlate.Build.V3.OwnedTask' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'resource-guard.cs') }
 $executable = (Get-Command $FilePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
 # An inherited string alone never bypasses the lock: verify membership in that live job.
-if ([CleanSlate.Build.V2.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
+if ([CleanSlate.Build.V3.OwnedTask]::IsContained($env:CLEANSLATE_RESOURCE_JOB)) {
     if ($ReceiptPath) { throw 'Nested guarded work uses the outer task receipt; omit ReceiptPath.' }
     Push-Location -LiteralPath $WorkingDirectory
     try {
@@ -57,6 +61,7 @@ $receipt = [ordered]@{
     minimum_available_physical_bytes=$null
     minimum_available_commit_bytes=$null
     max_active_processes=0
+    waited_seconds=0
     policy=@{ timeout_seconds=$TimeoutSeconds }
     competing_processes=@()
     error=$null
@@ -64,20 +69,30 @@ $receipt = [ordered]@{
 $mutex = $null; $locked = $false; $task = $null
 try {
     $mutex = [Threading.Mutex]::new($false, 'Global\CleanSlate.HeavyTask.v1')
-    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds($WaitSeconds)) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { $receipt.reason='heavy-task-busy'; throw 'Another workspace owns the global heavy-task lock.' }
-    $memory = [CleanSlate.Build.V2.OwnedTask]::Memory()
+    while ($true) {
+        $memory = [CleanSlate.Build.V3.OwnedTask]::Memory()
+        $free = [Math]::Min([long]$memory.AvailablePhysical, [long]$memory.AvailableCommit)
+        $receipt.competing_processes=@(Get-Process -Name cargo,rustc,rust-analyzer,link,lld-link,ida,ida64,ghidra -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
+        if (-not $receipt.competing_processes.Count -or $free -ge $OverlapFreeBytes -or $timer.Elapsed.TotalSeconds -ge $WaitSeconds) { break }
+        Start-Sleep -Milliseconds 500
+    }
     $receipt.minimum_available_physical_bytes=$memory.AvailablePhysical
     $receipt.minimum_available_commit_bytes=$memory.AvailableCommit
-    $receipt.competing_processes=@(Get-Process -Name cargo,rustc,rust-analyzer,link,lld-link,ida,ida64,ghidra -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
-    if ($receipt.competing_processes.Count) { $receipt.reason='unowned-heavy-process'; throw 'An existing compiler/analyzer must finish before starting this task.' }
+    if ($receipt.competing_processes.Count -and $free -lt $OverlapFreeBytes) {
+        $receipt.reason='unowned-heavy-process'
+        throw ('An existing compiler/analyzer must finish before starting this task: {0:N1} GB is free and overlapping needs {1:N1} GB.' -f ($free / 1GB), ($OverlapFreeBytes / 1GB))
+    }
     if ([IO.Path]::GetFileNameWithoutExtension($executable) -ieq 'cargo') {
         & (Join-Path $PSScriptRoot 'shared-cache-worktree.ps1') -CargoExecutable $executable -ArgumentList $ArgumentList -WorkingDirectory $WorkingDirectory
     }
-    $task = [CleanSlate.Build.V2.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
+    $task = [CleanSlate.Build.V3.OwnedTask]::new($executable, $ArgumentList, $WorkingDirectory, $logPath)
     $receipt.process_id=$task.ProcessId
+    $receipt.waited_seconds=$timer.Elapsed.TotalSeconds
+    $timer.Restart()
     while ($true) {
-        $sample=$task.Sample(); $memory=[CleanSlate.Build.V2.OwnedTask]::Memory()
+        $sample=$task.Sample(); $memory=[CleanSlate.Build.V3.OwnedTask]::Memory()
         $receipt.remaining_process_ids=@($sample.ProcessIds)
         $receipt.job_limit_flags=$sample.JobLimitFlags
         $remaining = @()
