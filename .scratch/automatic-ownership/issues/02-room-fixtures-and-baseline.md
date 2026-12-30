@@ -1,6 +1,7 @@
 # Room fixtures and a baseline report
 
-Status: open
+Status: done
+Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: task
 Blocked by: none
@@ -24,10 +25,18 @@ Repeatable synthetic sessions for the problems tiers 1 to 3 target, and the curr
 
 ## Acceptance
 
-- [ ] Each case has a test that checks the fixture itself, such as measured delay and level.
-- [ ] Known failures are recorded as numbers in the report, and as `#[ignore]` tests that name the ticket meant to fix them.
-- [ ] The report gives the source commit, commands and hardware. It says that synthetic audio does not prove quality on real recordings.
-- [ ] `scripts/check.ps1 -Local` passes.
+- [x] Each case has a test that checks the fixture itself, such as measured delay and level.
+- [x] Known failures are recorded as numbers in the report, and as `#[ignore]` tests that name the ticket meant to fix them.
+- [x] The report gives the source commit, commands and hardware. It says that synthetic audio does not prove quality on real recordings.
+- [x] `scripts/check.ps1 -Local` passes.
+
+## Comments
+
+- Added synthetic fixtures (`echo_300ms`, `fixed_channel_latency_5ms`, `loud_neighbor_1_1x`, `two_into_third`, `moved_mic`, `quiet_overlap_{0_25,0_15,0_08}`) with exact `TruthInterval` annotations and public `read_frames`-based measurement helpers in `tests/common/supervised_fixture.rs`.
+- Added fixture self-check (`room_fixtures_match_intended_delays_levels_and_echo_tails`), baseline report printer (`print_room_fixture_baseline_report`, `#[ignore]`), and 4 `#[ignore]` failure tests naming tickets `08`, `09`, `12` (alongside the existing `0.08` quiet-overlap gate test) in `tests/session_ownership.rs`.
+- Baseline numbers recorded on commit `c34e697ed5128558e815aa9cc8f3b3021d0cf591` in [docs/research/2026-12-30-automatic-ownership-baseline.md](../../../docs/research/2026-12-30-automatic-ownership-baseline.md).
+- `scripts/check.ps1 -Local` passed (`1m13s` warm cache): all 9 script/action checks, `cargo fmt --check`, `cargo clippy --all-targets --all-features -D warnings`, headless `cargo check --lib --no-default-features`, `rust-app --all-targets` (`463 passed; 0 failed; 26 ignored` across 39 suites, receipt `20261230-042454-627cba2264344ff78e1c09d7651a7a6b.json`), and `cleanslate-ownership-model` (`1 passed; 0 failed`, receipt `20261230-042540-406697aa8c1a4ae78c032c047848d973.json`).
+- Note: synthetic audio validates fixture geometry and baseline regressions only; it does not prove quality on real recordings.
 
 ## References
 
