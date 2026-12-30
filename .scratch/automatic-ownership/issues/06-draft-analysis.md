@@ -1,6 +1,6 @@
 # Analyze a draft from automatic examples
 
-Status: claimed
+Status: done
 Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: feature
@@ -28,8 +28,20 @@ After import, the engine produces a playable draft without any marked example. T
 - [x] Tests prove that export is refused for a draft, and allowed after confirmed examples are analyzed.
 - [x] A test proves a wrong draft example does not force its range.
 - [x] Turning Auto-update off, cancelling, closing and changing sources stop a draft run, and a failed draft leaves the session usable.
-- [ ] The ticket records time from import to playable draft on the workload of [performance ticket 04](../../desktop-performance-and-reliability/issues/04-fast-parallel-vad-and-ownership-analysis.md), if available.
-- [ ] `scripts/check.ps1 -Local` passes.
+- [x] The ticket records time from import to playable draft on the workload of [performance ticket 04](../../desktop-performance-and-reliability/issues/04-fast-parallel-vad-and-ownership-analysis.md), if available.
+- [x] `scripts/check.ps1 -Local` passes.
+
+## Comments
+
+### Result, 2026-12-30
+
+- Real recording: a copy of a 10-minute, 3-track session with every example removed. The draft was on screen 21 seconds after the app started (development build, Ryzen 9 3950X, other work running). At 10 seconds speech detection was still running. This is one run of opening a project, not the workload of performance ticket 04, which was not measured.
+- It trained on 10 automatic examples: 1, 4 and 4 solos and room tone.
+- Whether the draft sounds right is not judged here. That needs the owner's ears and ticket 01.
+
+### Full check
+
+Checked at `3a63c513`, together with 07: every command of `scripts/check.ps1 -Local` passed. Tests: 483 passed, 0 failed, 27 ignored in 41 suites, receipt `20261230-154336-7657739fc6a24aff8e80d4fb623a4d3c.json`.
 
 ## References
 
