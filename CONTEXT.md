@@ -104,6 +104,14 @@ _Avoid_: Review workspace, workflow rail, staged wizard, restoration suite
 The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until analysis (automatic or requested) completes, while sound dial changes update it immediately.
 _Avoid_: Export render
 
+**Draft example**:
+An automatic example the app chose itself. It trains a draft and has no authority: it does not decide its own range and is not saved until the owner confirms it as an example.
+_Avoid_: Reference label, suggestion the owner accepted
+
+**Draft**:
+An analysis preview that learned from at least one draft example. It can be heard and adjusted, never exported.
+_Avoid_: Result, final analysis
+
 **Final render**:
 The deliberate creation and validation of deliverable processed WAV files after the editor looks and sounds acceptable. It is not part of ordinary analysis or audition.
 _Avoid_: Preview render, playback cache

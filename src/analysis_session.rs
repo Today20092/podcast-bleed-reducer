@@ -7,7 +7,7 @@ use crate::{
     AnalysisPreview, AutomixParameters, EditorAnalysisIdentity, EditorAnalysisResult,
     EditorAnalysisWorker, EffectiveEnvelopeCache, EffectiveEnvelopes, GainEnvelope,
     PreparedAnalysisAudio, Project, ReferenceLabel, ReferenceReadiness, RenderBlocker, SourceStamp,
-    SupervisedRenderSnapshot,
+    SupervisedRenderSnapshot, example_suggestions::DraftExample,
 };
 use std::{
     sync::{
@@ -32,6 +32,16 @@ pub(crate) enum AnalysisUpdate {
     Installed,
     /// Envelopes were rebuilt from the retained analysis.
     Rebuilt,
+    /// A draft from automatic examples is ready to hear. The project is untouched.
+    Drafted,
+}
+
+/// What a worker run is for.
+enum Work {
+    /// Only the evidence that needs no examples.
+    Prepare,
+    /// Ownership, with these automatic examples for whoever the owner has not marked.
+    Analyze(Vec<DraftExample>),
 }
 
 /// Everything a Final render needs, captured while it is known to be current.
@@ -55,6 +65,7 @@ pub(crate) struct AnalysisRun {
     source_generation: u64,
     sources: Vec<SourceStamp>,
     snapshot: EditorAnalysisIdentity,
+    draft: bool,
     result: mpsc::Receiver<Completed>,
 }
 
@@ -177,7 +188,7 @@ impl AnalysisSession {
             return;
         }
         // A start failure is left to Analyze, which reports it where the user acts on it.
-        if let Ok(run) = self.spawn(project, true) {
+        if let Ok(run) = self.spawn(project, Work::Prepare) {
             self.preparing = Some(run);
         }
         self.prepared = Some(self.source_generation);
@@ -292,6 +303,10 @@ impl AnalysisSession {
 
     pub(crate) fn set_auto_update(&mut self, on: bool) {
         self.auto_paused = !on;
+        if let Some(run) = self.running.as_ref().filter(|run| run.draft && !on) {
+            run.cancel();
+            self.settled = false;
+        }
         self.auto_at = on.then(Instant::now);
     }
 
@@ -312,19 +327,37 @@ impl AnalysisSession {
             return;
         }
         self.auto_at = None;
-        let examples_ready = self.checked.as_ref().is_some_and(|(labels, report)| {
-            labels == project.reference_labels()
-                && report.as_ref().is_some_and(ReferenceReadiness::ready)
-        });
-        if !self.auto_paused
-            && !self.settled
-            && examples_ready
-            && project.pending_source_reviews().is_empty()
-            && project.sources.iter().all(|source| source.available)
-            && EditorAnalysisIdentity::capture(project).is_ok()
+        let report = self
+            .checked
+            .as_ref()
+            .filter(|(labels, _)| labels == project.reference_labels())
+            .and_then(|(_, report)| report.as_ref());
+        let Some(report) = report else { return };
+        if self.auto_paused
+            || self.settled
+            || !project.pending_source_reviews().is_empty()
+            || project.sources.iter().any(|source| !source.available)
+            || EditorAnalysisIdentity::capture(project).is_err()
         {
-            self.request_analysis(project);
+            return;
         }
+        if report.ready() {
+            self.request_analysis(project);
+        } else if !self.is_busy()
+            && self.preparing.is_none()
+            && self.result.as_ref().is_none_or(|result| result.is_draft())
+            && let Some(drafts) = self.suggestions.drafts(project, report)
+            // Nobody asked for a draft, so a failed start leaves today's prompts alone.
+            && let Ok((run, _)) = self.spawn(project, Work::Analyze(drafts))
+        {
+            self.settled = true;
+            self.running = Some(run);
+        }
+    }
+
+    /// The preview was made with automatic examples.
+    pub(crate) fn is_draft(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| result.is_draft())
     }
 
     fn forget_examples(&mut self) {
@@ -378,7 +411,11 @@ impl AnalysisSession {
     pub(crate) fn suspend(&mut self) {
         self.due = None;
         self.generation += 1;
-        self.running = None;
+        if self.running.take().is_some_and(|run| run.draft) {
+            // Nobody asked for the draft, so nobody would ask for it again.
+            self.settled = false;
+            self.auto_at = Some(Instant::now());
+        }
         // A cancelled load keeps these sources, so their preparation starts again.
         if self.preparing.take().is_some() {
             self.prepared = None;
@@ -481,7 +518,7 @@ impl AnalysisSession {
         }
         self.due = None;
         self.requested = false;
-        match self.spawn(project, false) {
+        match self.spawn(project, Work::Analyze(vec![])) {
             Ok((run, _)) => {
                 self.prepared = Some(self.source_generation);
                 self.settled = true;
@@ -497,10 +534,12 @@ impl AnalysisSession {
     fn spawn(
         &mut self,
         project: &Project,
-        prepare_only: bool,
+        work: Work,
     ) -> Result<(AnalysisRun, std::thread::JoinHandle<()>), String> {
         let snapshot =
             EditorAnalysisIdentity::capture(project).map_err(|error| error.to_string())?;
+        let prepare_only = matches!(work, Work::Prepare);
+        let draft = matches!(&work, Work::Analyze(drafts) if !drafts.is_empty());
         if !prepare_only {
             self.generation += 1;
         }
@@ -513,10 +552,9 @@ impl AnalysisSession {
         let worker_cancelled = cancelled.clone();
         let mut worker = std::mem::take(&mut self.worker);
         let feedback = Arc::new(Mutex::new(
-            if prepare_only {
-                "Preparing audio for analysis"
-            } else {
-                "Starting analysis"
+            match work {
+                Work::Prepare => "Preparing audio for analysis",
+                Work::Analyze(_) => "Starting analysis",
             }
             .into(),
         ));
@@ -526,25 +564,25 @@ impl AnalysisSession {
             let report = |message: &str| {
                 *worker_feedback.lock().unwrap_or_else(|e| e.into_inner()) = message.into();
             };
-            let completed = if prepare_only {
-                worker
+            let completed = match &work {
+                Work::Prepare => worker
                     .prepare_fixed_evidence(
                         &source_project,
                         &cache_directory,
                         &worker_cancelled,
                         &report,
                     )
-                    .map(|()| None)
-            } else {
-                worker
-                    .analyze_with_feedback(
+                    .map(|()| None),
+                Work::Analyze(drafts) => worker
+                    .analyze_with_drafts(
                         &source_project,
+                        drafts,
                         &cache_directory,
                         &AtomicU8::new(0),
                         &worker_cancelled,
                         &report,
                     )
-                    .map(Some)
+                    .map(Some),
             }
             .map_err(|e| {
                 // The folder helps diagnose storage failures, not example feedback.
@@ -565,6 +603,7 @@ impl AnalysisSession {
             source_generation: self.source_generation,
             sources,
             snapshot,
+            draft,
             result,
         };
         Ok((run, thread))
@@ -623,7 +662,7 @@ impl AnalysisSession {
         let run = self.running.take()?;
         let superseded = run.cancelled.load(Ordering::Relaxed) || run.generation != self.generation;
         let Ok((completed, worker)) = result else {
-            if !superseded {
+            if !superseded && !run.draft {
                 self.error =
                     Some("Analysis worker stopped unexpectedly; previous preview retained.".into());
             }
@@ -641,12 +680,17 @@ impl AnalysisSession {
         let analysis = match completed {
             Ok(Some(analysis)) => analysis,
             Ok(None) => return None,
+            Err(_) if run.draft => return None,
             Err(error) => {
                 self.error = Some(error);
                 self.stale = true;
                 return None;
             }
         };
+        if run.draft {
+            self.result = Some(analysis);
+            return self.rebuild(project).then_some(AnalysisUpdate::Drafted);
+        }
         let effective = match analysis.install(project, &mut self.cache, None) {
             Ok(effective) => effective,
             Err(error) => {
@@ -701,6 +745,7 @@ impl AnalysisSession {
     /// Whether the installed analysis and envelopes describe the project's current sources.
     pub(crate) fn can_render(&self, project: &Project) -> bool {
         !self.stale
+            && !self.is_draft()
             && self
                 .result
                 .as_ref()
@@ -719,6 +764,9 @@ impl AnalysisSession {
         let (Some(analysis), Some(effective)) = (&self.result, &self.effective) else {
             return Err("Final export requires current supervised analysis.".into());
         };
+        if analysis.is_draft() {
+            return Err(crate::editor_workflow::DRAFT_EXPORT.into());
+        }
         if self.stale || editing || self.is_busy() {
             return Err("Finish editing and run Analyze before preparing WAV files.".into());
         }
@@ -734,6 +782,7 @@ impl AnalysisSession {
     /// The saved render can be delivered without another analysis.
     pub(crate) fn is_current(&self, project: &Project) -> bool {
         !self.stale
+            && !self.is_draft()
             && !self.is_busy()
             && self
                 .result
@@ -771,6 +820,7 @@ impl AnalysisSession {
                 key: String::new(),
                 project: Default::default(),
             },
+            draft: false,
             result,
         });
         cancelled
@@ -1142,6 +1192,224 @@ mod tests {
         assert!(session.example_report().unwrap().ready());
         assert!(session.is_current(&project));
         assert!(session.current_snapshot(&project, false).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The two-speaker fixture without the owner's examples, and what the picker would offer.
+    fn unmarked() -> (
+        std::path::PathBuf,
+        Project,
+        crate::example_suggestions::ExampleSuggestions,
+    ) {
+        let (root, mut project, _audio) = fixture::session();
+        let range = |speakers: &[crate::SpeakerId]| {
+            let mut labels = project.reference_labels().iter();
+            let label = labels.find(|label| label.active_speakers == speakers);
+            label.unwrap().range
+        };
+        let suggestions = crate::example_suggestions::ExampleSuggestions {
+            room_tone: Some(range(&[])),
+            solos: project
+                .sources
+                .iter()
+                .map(|source| vec![range(&[source.speaker_id])])
+                .collect(),
+        };
+        project.replace_reference_labels(vec![]).unwrap();
+        (root, project, suggestions)
+    }
+
+    /// Polls until the evidence and checks rest, with `suggestions` in place of the picker's.
+    fn drafted(
+        session: &mut AnalysisSession,
+        project: &mut Project,
+        suggestions: &crate::example_suggestions::ExampleSuggestions,
+    ) -> Vec<AnalysisUpdate> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut updates = vec![];
+        while session.is_preparing()
+            || session.is_checking()
+            || session.awaits_auto()
+            || session.is_busy()
+        {
+            // Preparation replaces these with what it finds in the short fixture.
+            session.suggestions = suggestions.clone();
+            session.hold_auto(session.is_preparing());
+            updates.extend(session.poll(Some(&mut *project)));
+            assert!(Instant::now() < deadline, "{:?}", session.error);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        updates
+    }
+
+    #[test]
+    fn a_draft_plays_without_touching_the_project_and_cannot_be_exported() {
+        let (root, mut project, suggestions) = unmarked();
+        let saved = std::fs::read(project.path()).unwrap();
+        let before = project.result().clone();
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        assert_eq!(
+            drafted(&mut session, &mut project, &suggestions),
+            [AnalysisUpdate::Drafted]
+        );
+        assert!(session.is_draft() && session.preview.is_some() && !session.stale);
+        let draft = session.result.clone().unwrap();
+        assert_eq!(draft.drafts.len(), 3);
+        assert!(!draft.temporal.regions().iter().any(|r| r.human_truth));
+        assert!(session.worker.last_completed().is_none());
+
+        // Nothing of it is in the project, on disk or in its undo history.
+        assert_eq!(std::fs::read(project.path()).unwrap(), saved);
+        assert!(project.reference_labels().is_empty());
+        assert_eq!(project.result(), &before);
+
+        assert!(!session.can_render(&project) && !session.is_current(&project));
+        let refused = session.current_snapshot(&project, false).err().unwrap();
+        assert!(refused.contains("Confirm the examples"), "{refused}");
+        let mut envelopes = EffectiveEnvelopeCache::default();
+        assert!(draft.install(&mut project, &mut envelopes, None).is_err());
+        assert_eq!(project.result(), &before);
+
+        // Sound dials work on a draft and leave it one.
+        let heard = session.envelopes();
+        let mut parameters = project.parameters();
+        parameters.attenuation_db = -40.0;
+        project.set_parameters(parameters).unwrap();
+        session.update_parameters(&project);
+        assert_eq!(
+            settle(&mut session, &mut project),
+            [AnalysisUpdate::Rebuilt]
+        );
+        assert!(session.is_draft() && session.envelopes() != heard);
+
+        // The owner's own example replaces that speaker's automatic one.
+        let speaker = project.sources[0].speaker_id;
+        project
+            .add_reference_label(suggestions.solos[0][0], vec![speaker], &[])
+            .unwrap();
+        session.mark_stale();
+        assert_eq!(
+            drafted(&mut session, &mut project, &suggestions),
+            [AnalysisUpdate::Drafted]
+        );
+        let mixed = session.result.clone().unwrap();
+        assert!(mixed.drafts.iter().all(|d| d.speaker != Some(speaker)));
+        assert_eq!(mixed.drafts.len(), 2);
+
+        // Once the owner has marked everything, the ordinary analysis runs and can export.
+        // Undo steps through the owner's edits only.
+        assert!(project.undo_reference_labels().unwrap());
+        assert!(project.undo_reference_labels().unwrap());
+        assert_eq!(project.reference_labels().len(), 3);
+        session.mark_stale();
+        assert_eq!(
+            drafted(&mut session, &mut project, &suggestions),
+            [AnalysisUpdate::Installed]
+        );
+        assert!(!session.is_draft() && session.can_render(&project));
+        assert!(session.current_snapshot(&project, false).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_draft_example_does_not_force_its_range() {
+        let (root, mut project, mut suggestions) = unmarked();
+        // Beside the correct examples, speaker 1 is said to talk where only speaker 0 does.
+        let wrong = TimeRange::new(3 * TICKS_PER_SECOND, 13 * TICKS_PER_SECOND / 4).unwrap();
+        suggestions.solos[1].push(wrong);
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.prepare(&project);
+        drafted(&mut session, &mut project, &suggestions);
+        let states = |session: &AnalysisSession| {
+            let temporal = &session.result.as_ref().unwrap().temporal;
+            temporal.states_at(wrong.start + TICKS_PER_SECOND / 8)
+        };
+        let draft = states(&session).unwrap();
+        assert!(session.is_draft());
+        let result = session.result.as_ref().unwrap();
+        assert!(!result.temporal.regions().iter().any(|r| r.human_truth));
+        // The same range marked by the owner decides exactly what they said.
+        let speaker = project.sources[1].speaker_id;
+        project
+            .add_reference_label(wrong, vec![speaker], &[])
+            .unwrap();
+        session.mark_stale();
+        drafted(&mut session, &mut project, &suggestions);
+        let told = states(&session).unwrap();
+        use crate::TemporalTrackState::{Absent, Owned};
+        assert_eq!(told, [Absent, Owned]);
+        assert_ne!(draft, told);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn drafts_stop_with_the_session_and_fail_quietly() {
+        let (root, mut project, suggestions) = unmarked();
+        let started = |session: &mut AnalysisSession, project: &mut Project| {
+            session.set_auto_update(true);
+            session.hold_auto(false);
+            session.mark_stale();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while session.running.is_none() {
+                session.suggestions = suggestions.clone();
+                session.poll(Some(&mut *project));
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let run = session.running.as_ref().unwrap();
+            assert!(run.draft);
+            run.cancelled.clone()
+        };
+        let mut session = AnalysisSession::preparing_with_auto_start();
+        session.reset(Some(&project));
+        session.set_auto_update(false);
+        session.prepare(&project);
+        assert_eq!(drafted(&mut session, &mut project, &suggestions), []);
+        assert!(session.result.is_none(), "Auto-update is off");
+
+        for stop in [
+            AnalysisSession::cancel as fn(&mut AnalysisSession),
+            |session: &mut AnalysisSession| session.set_auto_update(false),
+        ] {
+            let cancelled = started(&mut session, &mut project);
+            stop(&mut session);
+            assert!(cancelled.load(Ordering::Relaxed));
+            assert_eq!(drafted(&mut session, &mut project, &suggestions), []);
+            assert!(session.result.is_none() && session.error.is_none());
+        }
+        // A source load that is itself cancelled gives the draft back.
+        let cancelled = started(&mut session, &mut project);
+        session.suspend();
+        assert!(cancelled.load(Ordering::Relaxed) && session.running.is_none());
+        assert_eq!(
+            drafted(&mut session, &mut project, &suggestions),
+            [AnalysisUpdate::Drafted]
+        );
+        // Changed sources drop it.
+        let cancelled = started(&mut session, &mut project);
+        session.reset(Some(&project));
+        assert!(cancelled.load(Ordering::Relaxed) && !session.is_draft());
+        settle(&mut session, &mut project);
+        session.prepare(&project);
+        session.set_auto_update(false);
+        assert_eq!(drafted(&mut session, &mut project, &suggestions), []);
+
+        // Digital silence as room tone is fine, but nobody talks in this solo.
+        let mut silent = suggestions.clone();
+        silent.solos[0] = vec![suggestions.room_tone.unwrap()];
+        silent.room_tone = Some(suggestions.solos[0][0]);
+        session.set_auto_update(true);
+        session.mark_stale();
+        assert_eq!(drafted(&mut session, &mut project, &silent), []);
+        assert!(session.result.is_none() && session.error.is_none());
+        started(&mut session, &mut project);
+        assert_eq!(
+            drafted(&mut session, &mut project, &suggestions),
+            [AnalysisUpdate::Drafted]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

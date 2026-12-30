@@ -1,5 +1,5 @@
 //! Explicit supervised jobs and current-result installation, independent of widgets.
-use crate::{Project, RenderBlocker, SessionOwnership};
+use crate::{Project, RenderBlocker, SessionOwnership, example_suggestions::DraftExample};
 use std::{
     path::Path,
     sync::{
@@ -18,6 +18,10 @@ pub struct AnalysisPreview {
 
 pub const EDITOR_ANALYSIS_RECIPE: &str =
     "offline-supervised-acoustic-model09-temporal10-live-gap-v4";
+
+/// Why a draft cannot be exported, and what to do about it.
+pub(crate) const DRAFT_EXPORT: &str =
+    "This preview is a draft made from automatic examples. Confirm the examples before exporting.";
 
 pub fn original_envelopes(project: &Project) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
     crate::audio_io::validate_source_metadata(
@@ -89,6 +93,9 @@ pub struct EditorAnalysisResult {
     pub overview: crate::OwnershipOverview,
     pub recipe: crate::AnalysisRecipe,
     pub timings: EditorAnalysisTimings,
+    /// The automatic examples this result learned from. Any at all make it a draft: it can be
+    /// played, but never installed in a project or exported.
+    pub(crate) drafts: Vec<DraftExample>,
 }
 
 /// Wall-clock observations only; these never participate in sound or cache identity.
@@ -173,6 +180,19 @@ impl EditorAnalysisWorker {
         cancel: &AtomicBool,
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
+        self.analyze_with_drafts(project, &[], cache, progress, cancel, feedback)
+    }
+
+    /// Analyzes with automatic examples beside the owner's. Any draft makes the result one.
+    pub(crate) fn analyze_with_drafts(
+        &mut self,
+        project: &Project,
+        drafts: &[DraftExample],
+        cache: &Path,
+        progress: &AtomicU8,
+        cancel: &AtomicBool,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         self.examples_rejected = false;
         let mut timings = EditorAnalysisTimings::default();
         let stage = std::time::Instant::now();
@@ -188,9 +208,14 @@ impl EditorAnalysisWorker {
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");
-        let readiness = crate::reference_readiness(project, &audio, Some(cancel))?;
+        let trained = project
+            .with_draft_examples(drafts)
+            .map_err(|e| RenderBlocker(e.to_string()))?;
+        let readiness = crate::reference_readiness(&trained, &audio, Some(cancel))?;
         timings.reference_readiness_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        let own = |id: &u64| project.reference_labels().iter().any(|l| l.id == *id);
         self.rejected_examples = readiness.failed_labels.clone();
+        self.rejected_examples.retain(own);
         if !readiness.ready() {
             self.examples_rejected = true;
             let mut problems = readiness.issues.clone();
@@ -209,7 +234,7 @@ impl EditorAnalysisWorker {
             )));
         }
         self.analyze_evidence(
-            project,
+            (project, &trained, drafts),
             &audio,
             (snapshot, timings),
             progress,
@@ -226,7 +251,7 @@ impl EditorAnalysisWorker {
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         let snapshot = EditorAnalysisIdentity::capture(project)?;
         self.analyze_evidence(
-            project,
+            (project, project, &[]),
             audio,
             (snapshot, EditorAnalysisTimings::default()),
             progress,
@@ -234,9 +259,10 @@ impl EditorAnalysisWorker {
             &|_| {},
         )
     }
+    /// `trained` is `project` with `drafts` among its examples.
     fn analyze_evidence(
         &mut self,
-        project: &Project,
+        (project, trained, drafts): (&Project, &Project, &[DraftExample]),
         audio: &[crate::PreparedAnalysisAudio],
         observed: (EditorAnalysisIdentity, EditorAnalysisTimings),
         progress: &AtomicU8,
@@ -247,7 +273,7 @@ impl EditorAnalysisWorker {
         progress.store(55, Ordering::Relaxed);
         let stage = std::time::Instant::now();
         let ownership = self.ownership.analyze_acoustic_with_feedback(
-            project,
+            trained,
             audio,
             crate::OwnershipTrainingSettings::default(),
             Some(cancel),
@@ -261,9 +287,11 @@ impl EditorAnalysisWorker {
             preserved_gap_frames: 0,
             ..crate::TemporalSettings::default()
         };
-        let temporal = self
-            .temporal
-            .optimize(project, &ownership, settings, Some(cancel))?;
+        // Only the owner's examples decide their ranges, so this reads `project`.
+        let grid = ownership.temporal_evidence_cancellable(trained, Some(cancel))?;
+        let temporal =
+            self.temporal
+                .optimize_project_evidence(project, &grid, settings, Some(cancel))?;
         timings.temporal_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let recipe = crate::AnalysisRecipe {
             decoder: crate::AUDIO_DECODER_RECIPE.into(),
@@ -298,8 +326,11 @@ impl EditorAnalysisWorker {
             overview,
             recipe,
             timings,
+            drafts: drafts.to_vec(),
         });
-        self.accepted = Some(result.clone());
+        if !result.is_draft() {
+            self.accepted = Some(result.clone());
+        }
         progress.store(95, Ordering::Relaxed);
         Ok(result)
     }
@@ -392,6 +423,10 @@ pub(crate) fn fade_settings(
 }
 
 impl EditorAnalysisResult {
+    /// Whether any example it learned from is automatic.
+    pub fn is_draft(&self) -> bool {
+        !self.drafts.is_empty()
+    }
     /// Gain changes made during the job are reapplied from the current project.
     pub fn install(
         &self,
@@ -399,6 +434,9 @@ impl EditorAnalysisResult {
         envelopes: &mut crate::EffectiveEnvelopeCache,
         cancel: Option<&AtomicBool>,
     ) -> Result<Arc<crate::EffectiveEnvelopes>, RenderBlocker> {
+        if self.is_draft() {
+            return Err(RenderBlocker(DRAFT_EXPORT.into()));
+        }
         if !self.snapshot.matches(project) {
             return Err(RenderBlocker(
                 "Analysis is obsolete; current sources and references require Analyze.".into(),
