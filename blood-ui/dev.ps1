@@ -3,10 +3,15 @@
 .SYNOPSIS
 Builds the Blood interface and opens it. With -Watch, every saved .blood file rebuilds and reopens it.
 .EXAMPLE
+blood-ui/dev.ps1 -Screen listen -Watch    # one screen with made-up data, opens at once
 blood-ui/dev.ps1 -Project session.cleanslate -Watch
+blood-ui/dev.ps1 -Open                    # the real app with nothing open
 blood-ui/dev.ps1 -Engine    # after a change in the Rust engine
 #>
-param([string]$Project, [switch]$Engine, [switch]$Watch)
+param(
+    [ValidateSet('import', 'clean', 'listen', 'fix', 'many', 'help', 'export', 'saving', 'saved', 'problem')][string]$Screen,
+    [string]$Project, [switch]$Open, [switch]$Engine, [switch]$Watch
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # Blood cannot write its program inside this Git worktree ("native link failed, errno 1").
@@ -28,7 +33,9 @@ function Build-App {
     try { & blood build cleanslate.main --dev -o $exe } finally { Pop-Location }
     if ($LASTEXITCODE) { return $false }
     Write-Host ('Built in {0:N1} s' -f $timer.Elapsed.TotalSeconds)
-    if ($Project) { Start-Process $exe -ArgumentList "`"$Project`"" -WorkingDirectory $out }
+    if ($Screen) { Start-Process $exe -ArgumentList '--screen', $Screen -WorkingDirectory $out }
+    elseif ($Project) { Start-Process $exe -ArgumentList "`"$Project`"" -WorkingDirectory $out }
+    elseif ($Open) { Start-Process $exe -WorkingDirectory $out }
     return $true
 }
 

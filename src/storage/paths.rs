@@ -30,6 +30,20 @@ pub(crate) fn new_project() -> io::Result<PathBuf> {
     new_project_in(&root()?.join("Projects"))
 }
 
+/// The local recovery copy that was written last.
+pub(crate) fn latest_project() -> Option<PathBuf> {
+    latest_project_in(&root().ok()?.join("Projects"))
+}
+
+fn latest_project_in(root: &Path) -> Option<PathBuf> {
+    let written = |session: fs::DirEntry| {
+        let project = session.path().join("CleanSlate.cleanslate");
+        Some((fs::metadata(&project).ok()?.modified().ok()?, project))
+    };
+    let newest = fs::read_dir(root).ok()?.flatten().filter_map(written).max();
+    newest.map(|(_, project)| project)
+}
+
 pub(crate) fn is_local_project(path: &Path) -> bool {
     root()
         .ok()
@@ -116,6 +130,23 @@ pub(crate) fn working_directory(project: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_latest_project_is_the_one_written_last() {
+        let root = crate::audio_io::multichannel_tests::root();
+        assert_eq!(latest_project_in(&root), None);
+        let [a, b, unsaved] = std::array::from_fn(|_| new_project_in(&root).unwrap());
+        let now = std::time::SystemTime::now();
+        for (project, age) in [(&a, 10), (&b, 20)] {
+            fs::write(project, b"{}").unwrap();
+            let file = fs::File::options().write(true).open(project).unwrap();
+            file.set_modified(now - std::time::Duration::from_secs(age))
+                .unwrap();
+        }
+        assert!(!unsaved.exists());
+        assert_eq!(latest_project_in(&root), Some(a));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn projects_are_unique_and_never_fall_back_to_source_or_current_directory() {
         let root = crate::audio_io::multichannel_tests::root();

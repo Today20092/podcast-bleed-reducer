@@ -1,0 +1,40 @@
+namespace cleanslate
+
+test "the clock pads seconds" {
+    assert clock(65.4) == "1:05"
+    assert clock(600.0) == "10:00"
+}
+
+test "each stage leads to one step" {
+    assert step_of(State {}) == .Import
+    assert step_of(State { stage: .Working }) == .Clean
+    assert step_of(State { stage: .Draft }) == .Listen
+    // An update after a fix stays on the listening screen.
+    assert step_of(State { stage: .Working, heard: true }) == .Listen
+    assert step_of(State { stage: .Working, heard: true, accepted: true }) == .Export
+    assert step_of(State { stage: .Ready, accepted: true }) == .Export
+    // Missing help is asked for even after accepting.
+    assert step_of(State { stage: .NeedsHelp, accepted: true }) == .Listen
+}
+
+test "a spot stays inside the recording" {
+    let first = spot_at(0.0, 600.0)
+    assert first.start == 0.0 && first.end == 3.0
+    let last = spot_at(600.0, 600.0)
+    assert last.start == 597.0 && last.end == 600.0
+    let short = spot_at(1.0, 2.0)
+    assert short.start == 0.0 && short.end == 2.0
+}
+
+test "talking marks one bit for each track" {
+    assert talks(5, 0) && !talks(5, 1) && talks(5, 2)
+}
+
+test "a spot is shown with its surroundings" {
+    let middle = around(Spot { start: 100.0, end: 104.0 }, 600.0)
+    assert middle.start == 87.0 && middle.end == 117.0
+    let last = around(Spot { start: 597.0, end: 600.0 }, 600.0)
+    assert last.start == 570.0 && last.end == 600.0
+    let short = around(Spot { start: 1.0, end: 2.0 }, 10.0)
+    assert short.start == 0.0 && short.end == 10.0
+}

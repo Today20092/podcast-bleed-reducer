@@ -2,6 +2,23 @@ namespace cleanslate
 
 /// Columns drawn for each waveform.
 const COLUMNS: u64 = 400
+/// Seconds that "Fix a spot" selects around the playhead.
+const SPOT: f64 = 3.0
+/// Least time shown while choosing a spot, so a few seconds are wide enough to drag.
+const ZOOM: f64 = 30.0
+
+// One meaning for each colour: blue is the next thing to do, green is done.
+const PAGE: u32 = 0x15171c
+const CARD: u32 = 0x1f232b
+const LINE: u32 = 0x3a404c
+const INK: u32 = 0xf1f3f7
+const QUIET: u32 = 0xa4adbb
+const ACT: u32 = 0x2563eb
+const DONE: u32 = 0x34d399
+const SOUND: u32 = 0x9db8f5
+
+@derive(Copy, Eq)
+pub enum Step { Import, Clean, Listen, Export }
 
 pub struct Track {
     pub name: str
@@ -9,86 +26,411 @@ pub struct Track {
     pub gains: Vec<f32>
 }
 
+/// Part of the recording, in seconds.
+@derive(Copy)
+pub struct Spot { pub start: f64, pub end: f64 }
+
 pub struct State {
-    pub stage: Stage = .Loading
+    pub stage: Stage = .Empty
     pub status: str = ""
     pub tracks: Vec<Track> = []
     pub duration: f64 = 0.0
     pub position: f64 = 0.0
     pub playing: bool = false
-    pub cleaned: bool = false
+    pub cleaned: bool = true
+    /// The track still to mark by hand: -1 none, -2 a moment when nobody talks.
+    pub missing: i32 = -1
+    pub percent: u64 = 0
+    pub can_continue: bool = false
+    /// A result was shown, so later updates stay on the listening screen.
+    pub heard: bool = false
+    pub accepted: bool = false
+    pub spot: Option<Spot> = .None
+    /// The part the waveforms show: everything, or the surroundings of the spot.
+    pub view: Spot = Spot { start: 0.0, end: 0.0 }
+    /// Who talks in the spot, one bit for each track. `nobody` is a choice too.
+    pub talking: u32 = 0
+    pub nobody: bool = false
+    pub fixes: u64 = 0
+    pub notice: str = ""
     ticks: u64 = 0
+    stale: bool = false
 }
 
 @derive(Copy, Eq)
 pub enum Msg {
     Tick
+    Close
+    ChooseTracks
+    ChooseProject
+    Continue
+    StartOver
     PlayOrStop
     Hear { cleaned: bool }
     Seek { seconds: f64 }
+    Skip { seconds: f64 }
+    FixHere
+    Select { start: f64, end: f64, done: bool }
+    Talks { track: u64 }
+    Nobody
+    SaveFix
+    CancelFix
+    Undo
+    Accept
+    BackToListen
+    Export
+    ShowExport
 }
 
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let page = v.style(ui.Style.plain().with_bg(ui.Color.from_rgb(0x15171c, 1.0)).with_pad_all(24.0))
-    let title = v.style(ui.Style.plain().with_font(ui.Font.sized(22.0, ui.FACE_SEMIBOLD)))
-    let quiet = v.style(ui.Style.plain().with_color(ui.Color.from_rgb(0x9aa3b2, 1.0)))
-    let width = v.vp().w - 48.0
-    v.col("page", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
-        v.text("title", headline(s.stage), title)
-        v.text("status", s.status, quiet)
+pub fn step_of(s: State) -> Step {
+    match s.stage {
+        .Empty => .Import
+        .Loading => if s.heard { .Listen } else { .Clean }
+        .Working | .Problem => if s.accepted { .Export } else if s.heard { .Listen } else { .Clean }
+        .Exporting | .Exported => .Export
+        .NeedsHelp => .Listen
+        .Draft | .Ready => if s.accepted { .Export } else { .Listen }
+    }
+}
+
+// Parts every screen uses.
+
+fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn words(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, rgb: u32) {
+    let st = v.style(ui.Style.plain().with_color(color(rgb)).with_font(ui.Font.sized(size, face)))
+    v.text(key, text, st)
+}
+
+fn title(mut v: ui.View<Msg>, text: str) {
+    words(mut v, "title", text, 26.0, ui.FACE_SEMIBOLD, INK)
+    v.describe_heading()
+}
+
+fn quiet(mut v: ui.View<Msg>, key: str, text: str) {
+    words(mut v, key, text, 15.0, ui.FACE_REGULAR, QUIET)
+}
+
+/// The one thing to do next. A screen has at most one.
+fn main_button(mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    button(mut v, key, label, ACT, ACT, msg)
+}
+
+fn plain_button(mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    button(mut v, key, label, CARD, LINE, msg)
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, fill: u32, edge: u32, msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(color(fill))
+        hover_bg: .Some(ui.Color.over_srgb(color(fill), color(0xffffff), 0.10))
+        pressed_bg: .Some(ui.Color.over_srgb(color(fill), color(0xffffff), 0.18))
+        color: .Some(color(INK))
+        border_w: 1.0
+        border: .Some(color(edge))
+        radius: 10.0
+        pad: ui.Insets.xy(20.0, 11.0)
+        focus_for: v.scope_id().child(key)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 44.0 }, st, msg)
+}
+
+fn steps(mut v: ui.View<Msg>, now: Step) {
+    let names = ["Import", "Clean up", "Listen", "Export"]
+    let at: u64 = match now { .Import => 0, .Clean => 1, .Listen => 2, .Export => 3 }
+    v.row("steps", ui.Box { gap: 8.0 }) { mut v =>
+        for i in 0..names.len() {
+            let bar = if i < at { DONE } else if i == at { ACT } else { LINE }
+            let bar_st = v.style(ui.Style.plain().with_bg(color(bar)).with_radius(2.0))
+            v.col_ix(i, ui.Box { gap: 8.0 }) { mut v =>
+                v.rect("bar", ui.Box { h: .Fixed { pt: 4.0 }, style: bar_st })
+                let label = if i < at { "✓ ${names[i]}" } else { names[i].clone() }
+                words(mut v, "name", label, 13.0, if i == at { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if i == at { INK } else { QUIET })
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let width = std.num.min(v.width() - 64.0, 1080.0)
+    let step = step_of(s)
+    let page = v.style(ui.Style.plain().with_bg(color(PAGE)).with_pad_xy(32.0, 24.0))
+    v.col("page", ui.Box { h: .Fill, align: .Center, style: page }) { mut v =>
+        v.col("body", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 32.0 }) { mut v =>
+            steps(mut v, step)
+            match step {
+                .Import => import_screen(s, mut v)
+                .Clean => clean_screen(s, mut v, width)
+                .Listen => listen_screen(s, mut v, width)
+                .Export => export_screen(s, mut v, width)
+            }
+        }
+    }
+    if step == .Listen {
+        v.key(ui.KeyIn.Space, ui.Mods {}, .PlayOrStop)
+        v.key(ui.KeyIn.Left, ui.Mods {}, .Skip { seconds: -5.0 })
+        v.key(ui.KeyIn.Right, ui.Mods {}, .Skip { seconds: 5.0 })
+        if s.spot.is_some() { v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelFix) }
+    }
+}
+
+/// A screen with a few centred words and one button.
+fn centred(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.col("centre", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v => body(mut v) }
+}
+
+fn import_screen(s: State, mut v: ui.View<Msg>) {
+    centred(mut v) { mut v =>
+        title(mut v, "Choose your microphone tracks")
+        quiet(mut v, "help", "Pick one audio file for each person, all from the same recording.")
+        if s.status.len() > 0 { words(mut v, "problem", s.status, 15.0, ui.FACE_MEDIUM, INK) }
+        main_button(mut v, "choose", "Choose tracks", .ChooseTracks)
+        v.row("other", ui.Box { w: .Hug, gap: 12.0 }) { mut v =>
+            if s.can_continue { plain_button(mut v, "continue", "Continue last recording", .Continue) }
+            plain_button(mut v, "open", "Open a project", .ChooseProject)
+        }
+        quiet(mut v, "safe", "Your original files are never changed.")
+    }
+}
+
+fn clean_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    if s.stage == .Problem {
+        problem(s, mut v)
+        return
+    }
+    v.col("words", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("now", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.spinner(mut v, "busy", 22.0, color(INK))
+            title(mut v, if s.stage == .Loading { "Reading your tracks" } else { "Cleaning up the sound" })
+        }
+        quiet(mut v, "status", if s.status.len() > 0 { s.status.clone() } else { "This runs by itself. You can wait here." })
+    }
+    lanes(s, mut v, width, false)
+}
+
+fn problem(s: State, mut v: ui.View<Msg>) {
+    centred(mut v) { mut v =>
+        title(mut v, "This did not work")
+        quiet(mut v, "why", s.status)
+        main_button(mut v, "restart", "Choose other tracks", .StartOver)
+    }
+}
+
+fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    let help = s.stage == .NeedsHelp
+    v.col("words", ui.Box { gap: 8.0 }) { mut v =>
+        title(mut v, if help { "Show us who is talking" } else if s.spot.is_some() { "Fix this spot" } else { "Does this sound right?" })
+        quiet(mut v, "help", if s.spot.is_some() { "Drag over exactly the part you mean." } else if help { ask_for(s) } else if s.stage == .Working || s.stage == .Loading { "Updating the sound with your change…" } else { "Faded parts are turned down. Click to jump. Drag over a part that sounds wrong." })
+    }
+    lanes(s, mut v, width, true)
+    if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
+    if s.spot is .Some(spot) {
+        picker(s, spot, mut v)
+        return
+    }
+    v.row("listen", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        plain_button(mut v, "play", if s.playing { "Stop" } else { "Play" }, .PlayOrStop)
+        if !help {
+            v.row("hear", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                choice(mut v, "before", "Before", !s.cleaned, .Hear { cleaned: false })
+                choice(mut v, "after", "After", s.cleaned, .Hear { cleaned: true })
+            }
+        }
+        quiet(mut v, "time", "${clock(s.position)} / ${clock(s.duration)}")
+    }
+    v.row("next", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
+        v.row("fix", ui.Box { w: .Hug, gap: 12.0 }) { mut v =>
+            if help { main_button(mut v, "spot", "Mark this spot", .FixHere) } else { plain_button(mut v, "spot", "Fix a spot", .FixHere) }
+            if s.fixes > 0 { plain_button(mut v, "undo", "Undo last fix", .Undo) }
+        }
+        if s.stage == .Draft || s.stage == .Ready { main_button(mut v, "good", "Sounds good", .Accept) }
+    }
+}
+
+/// What to mark when the app found no clear moment by itself.
+fn ask_for(s: State) -> str {
+    if s.missing >= 0 && s.missing.to_u64() < s.tracks.len() {
+        "Drag over a few seconds where only ${s.tracks[s.missing.to_u64()].name} is talking."
+    } else {
+        "Drag over a few seconds where nobody is talking."
+    }
+}
+
+fn picker(s: State, spot: Spot, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0).with_pad_all(20.0))
+    v.col("picker", ui.Box { gap: 16.0, style: card }) { mut v =>
+        v.col("ask", ui.Box { gap: 4.0 }) { mut v =>
+            words(mut v, "who", "Who is talking here?", 18.0, ui.FACE_SEMIBOLD, INK)
+            quiet(mut v, "range", "${clock(spot.start)} to ${clock(spot.end)}. Choose everyone you hear.")
+        }
+        v.row("people", ui.Box { gap: 8.0 }) { mut v =>
+            for i in 0..s.tracks.len() {
+                v.row_ix(i, ui.Box { w: .Hug }) { mut v => choice(mut v, "person", s.tracks[i].name, talks(s.talking, i), .Talks { track: i }) }
+            }
+            choice(mut v, "nobody", "Nobody", s.nobody, .Nobody)
+        }
+        v.row("done", ui.Box { justify: .SpaceBetween }) { mut v =>
+            v.row("leave", ui.Box { w: .Hug, gap: 12.0 }) { mut v =>
+                plain_button(mut v, "play", if s.playing { "Stop" } else { "Play" }, .PlayOrStop)
+                plain_button(mut v, "cancel", "Cancel", .CancelFix)
+            }
+            if s.nobody || s.talking != 0 { main_button(mut v, "save", "Save fix", .SaveFix) }
+        }
+    }
+}
+
+/// The chosen one has a light edge and a check mark, so colour is never the only sign.
+fn choice(mut v: ui.View<Msg>, key: str, name: str, on: bool, msg: Msg) {
+    button(mut v, key, if on { "✓ $name" } else { name.clone() }, if on { LINE } else { CARD }, if on { INK } else { LINE }, msg)
+    v.describe_switch(on)
+}
+
+fn export_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    if s.stage == .Problem {
+        problem(s, mut v)
+        return
+    }
+    centred(mut v) { mut v =>
+        match s.stage {
+            .Exported => {
+                title(mut v, "Your clean tracks are saved")
+                quiet(mut v, "help", "One WAV file for each person.")
+                main_button(mut v, "show", "Open the folder", .ShowExport)
+                v.row("other", ui.Box { w: .Hug, gap: 12.0 }) { mut v =>
+                    plain_button(mut v, "back", "Back to listening", .BackToListen)
+                    plain_button(mut v, "new", "Start another recording", .StartOver)
+                }
+            }
+            .Exporting => {
+                title(mut v, "Saving your tracks")
+                progress(mut v, s.percent, std.num.min(width, 420.0))
+                quiet(mut v, "help", "Keep this window open until it is done.")
+            }
+            .Draft | .Ready => {
+                title(mut v, "Save your clean tracks")
+                quiet(mut v, "help", "Pick a folder. You get one WAV file for each person.")
+                if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
+                main_button(mut v, "export", "Choose a folder", .Export)
+                plain_button(mut v, "back", "Back to listening", .BackToListen)
+            }
+            _ => {
+                ui.kit.spinner(mut v, "busy", 28.0, color(INK))
+                title(mut v, "Finishing the sound")
+                quiet(mut v, "status", s.status)
+                plain_button(mut v, "back", "Back to listening", .BackToListen)
+            }
+        }
+    }
+}
+
+fn progress(mut v: ui.View<Msg>, percent: u64, width: f32) {
+    let rail = v.style(ui.Style.plain().with_bg(color(LINE)).with_radius(3.0))
+    let bar = v.style(ui.Style.plain().with_bg(color(ACT)).with_radius(3.0))
+    v.row("progress", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 6.0 }, style: rail }) { mut v =>
+        v.describe_range(percent.to_f32(), 0.0, 100.0)
+        v.rect("bar", ui.Box { w: .Fixed { pt: width * percent.to_f32() / 100.0 }, h: .Fill, style: bar })
+    }
+}
+
+// Waveforms.
+
+fn lanes(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
+    if s.tracks.len() == 0 { return }
+    let count = s.tracks.len().to_f32()
+    // What the headings and buttons of the listening screen leave.
+    let room = std.num.max(v.height() - 440.0, 140.0)
+    let height = std.num.clamp(room / count - 42.0, 40.0, 120.0)
+    // Many microphones scroll, so the buttons below stay in sight.
+    if count * (height + 42.0) > room {
+        v.scroll("many", ui.Box { h: .Fixed { pt: room } }) { mut v => lane_list(s, mut v, width - 14.0, height, active) }
+    } else {
+        lane_list(s, mut v, width, height, active)
+    }
+}
+
+fn lane_list(s: State, mut v: ui.View<Msg>, width: f32, height: f32, active: bool) {
+    v.col("lanes", ui.Box { w: .Fixed { pt: width }, gap: 16.0 }) { mut v =>
         for i in 0..s.tracks.len() {
-            track(mut v, i, s.tracks[i], s, width)
-        }
-        v.row("transport", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "play", if s.playing { "Stop" } else { "Play" }, ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .PlayOrStop)
-            ui.kit.segments(mut v, "hear", ["Before", "After"], if s.cleaned { 1 } else { 0 }, 200.0, .Dark) { i => Msg.Hear { cleaned: i == 1 } }
-            v.text("time", "${clock(s.position)} / ${clock(s.duration)}", quiet)
-        }
-    }
-    v.key(ui.KeyIn.Space, ui.Mods {}, .PlayOrStop)
-}
-
-fn track(mut v: ui.View<Msg>, i: u64, t: Track, s: State, width: f32) {
-    let ink = match i % 3 { 0 => 0x2dd4bf, 1 => 0xfbab4b, _ => 0xc4a7ff }
-    let lane = v.style(ui.Style.plain().with_bg(ui.Color.from_rgb(0x1f232b, 1.0)).with_radius(8.0))
-    let duration = s.duration
-    v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
-        v.label(t.name)
-        v.stack("lane", ui.Box { h: .Fixed(110.0), style: lane }) { mut v =>
-            let step = width / COLUMNS.to_f32()
-            for c in 0..t.levels.len() {
-                let h = std.num.max(t.levels[c] * 100.0, 1.0)
-                // Turned-down moments fade instead of changing color.
-                let shade = if t.gains[c] < 0.9 { 0.25 } else { 1.0 }
-                let _ = v.paint_rect(ui.PaintRect {
-                    at: ui.Rect.new(c.to_f32() * step, 55.0 - h / 2.0, step * 0.7, h)
-                    fill: ui.Color.from_rgb(ink, shade)
-                })
+            v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                words(mut v, "name", s.tracks[i].name, 14.0, ui.FACE_MEDIUM, INK)
+                lane(mut v, s.tracks[i], s, width, height, active)
             }
-            if duration > 0.0 {
-                let x = (s.position / duration).to_f32() * width
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, 2.0, 110.0), fill: ui.Color.from_rgb(0xffffff, 1.0) })
-            }
-            v.on_drag { e => .Some(Msg.Seek { seconds: ui.clamp01(e.x / width).to_f64() * duration }) }
         }
     }
 }
 
-fn headline(stage: Stage) -> str {
-    match stage {
-        .Loading => "Opening your recording"
-        .Working => "Cleaning your recording"
-        .Draft => "A first version is ready"
-        .Ready => "Ready to export"
-        .NeedsHelp => "Needs your help"
-        .Problem => "Something went wrong"
+fn lane(mut v: ui.View<Msg>, t: Track, s: State, width: f32, height: f32, active: bool) {
+    let st = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(8.0))
+    let view = s.view
+    let seconds = view.end - view.start
+    v.stack("lane", ui.Box { h: .Fixed(height), style: st }) { mut v =>
+        if s.spot is .Some(spot) && seconds > 0.0 {
+            let x = across(view, spot.start) * width
+            let w = std.num.max(across(view, spot.end) * width - x, 3.0)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, w, height), fill: ui.Color.from_rgb(ACT, 0.55) })
+        }
+        let step = width / COLUMNS.to_f32()
+        for c in 0..t.levels.len() {
+            let h = std.num.max(t.levels[c] * (height - 10.0), 1.0)
+            // Turned-down moments fade instead of changing colour.
+            let shade = if s.cleaned && t.gains[c] < 0.9 { 0.28 } else { 1.0 }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(c.to_f32() * step, (height - h) / 2.0, step * 0.7, h)
+                fill: ui.Color.from_rgb(SOUND, shade)
+            })
+        }
+        if !active || seconds <= 0.0 { return }
+        if s.position >= view.start && s.position <= view.end {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across(view, s.position) * width, 0.0, 2.0, height), fill: color(0xffffff) })
+        }
+        v.on_drag { e => dragged(e, view) }
     }
 }
+
+/// Where a time falls in the shown part, from 0 to 1.
+fn across(view: Spot, seconds: f64) -> f32 {
+    ui.clamp01(((seconds - view.start) / (view.end - view.start)).to_f32())
+}
+
+/// A click jumps there; a drag selects a spot.
+fn dragged(e: ui.DragEvent, view: Spot) -> Option<Msg> {
+    let w = std.num.max(e.rect.w, 1.0)
+    let seconds = view.end - view.start
+    let from = view.start + ui.clamp01((e.start_x - e.rect.x) / w).to_f64() * seconds
+    let to = view.start + ui.clamp01((e.x - e.rect.x) / w).to_f64() * seconds
+    let moved = std.f32.abs(e.x - e.start_x)
+    if moved >= 4.0 {
+        .Some(.Select { start: std.num.min(from, to), end: std.num.max(from, to), done: e.kind == .End })
+    } else if e.kind == .End {
+        .Some(.Seek { seconds: to })
+    } else {
+        .None
+    }
+}
+
+fn talks(people: u32, track: u64) -> bool { (people >> track.to_u32()) & 1 == 1 }
 
 pub fn clock(seconds: f64) -> str {
     let whole = seconds.to_u64()
     let rest = whole % 60
     if rest < 10 { "${whole / 60}:0$rest" } else { "${whole / 60}:$rest" }
+}
+
+/// The part that "Fix a spot" selects around the playhead.
+pub fn spot_at(position: f64, duration: f64) -> Spot {
+    let start = std.num.max(std.num.min(position - SPOT / 2.0, duration - SPOT), 0.0)
+    Spot { start, end: std.num.min(start + SPOT, duration) }
+}
+
+fn inside(seconds: f64, spot: Spot) -> bool { seconds >= spot.start && seconds < spot.end }
+
+/// The surroundings of a spot, or everything when the recording is short.
+pub fn around(spot: Spot, duration: f64) -> Spot {
+    let length = std.num.min(std.num.max(ZOOM, (spot.end - spot.start) * 3.0), duration)
+    let middle = (spot.start + spot.end) / 2.0
+    let start = std.num.clamp(middle - length / 2.0, 0.0, duration - length)
+    Spot { start, end: start + length }
 }
 
 /// Copy what changed out of the engine.
@@ -99,14 +441,30 @@ fn refresh(mut s: State) needs { Engine } {
     s.duration = Engine.number(1)
     s.position = Engine.number(2)
     s.playing = Engine.number(3) > 0.0
+    s.missing = Engine.number(6).to_i32()
+    s.percent = Engine.number(7).to_u64()
+    if s.spot is .Some(spot) && s.playing && s.position >= spot.end {
+        Engine.act(0, 0.0)
+        Engine.act(2, spot.start)
+    }
+    if s.stage != before {
+        s.can_continue = s.stage == .Empty && Engine.number(8) > 0.0
+        // The first result plays cleaned: that is what the owner is asked about.
+        if s.stage == .Draft || s.stage == .Ready {
+            if !s.heard { Engine.act(3, 1.0) }
+            s.heard = true
+        }
+    }
     // Waveforms sharpen while loading; curves change only with a new result.
-    if s.stage != before || s.ticks % 20 == 0 {
+    if s.spot.is_none() { s.view = Spot { start: 0.0, end: s.duration } }
+    if s.stale || s.stage != before || s.ticks % 20 == 0 {
+        s.stale = false
         let tracks: Vec<Track> = []
         for i in 0..Engine.number(0).to_u64() {
             let levels = Vec.filled<f32>(COLUMNS, 0.0)
             let gains = Vec.filled<f32>(COLUMNS, 1.0)
-            let _ = Engine.levels(i.to_i32(), 0.0, s.duration, mut levels)
-            let _ = Engine.gains(i.to_i32(), 0.0, s.duration, mut gains)
+            let _ = Engine.levels(i.to_i32(), s.view.start, s.view.end, mut levels)
+            let _ = Engine.gains(i.to_i32(), s.view.start, s.view.end, mut gains)
             tracks.push(Track { name: engine_text(i.to_i32()), levels, gains })
         }
         s.tracks = tracks
@@ -114,40 +472,164 @@ fn refresh(mut s: State) needs { Engine } {
     s.ticks += 1
 }
 
-fn on(mut s: State, move msg: Msg) needs { Engine } {
+/// Choose a spot. `done` once the pointer is up: the view may only move then.
+fn select(mut s: State, spot: Spot, done: bool) {
+    if s.spot.is_none() {
+        // The person still missing is the likely answer; the owner can change it.
+        s.talking = if s.stage == .NeedsHelp && s.missing >= 0 { 1u32 << s.missing.to_u32() } else { 0 }
+        s.nobody = s.stage == .NeedsHelp && s.missing == -2
+    }
+    s.spot = .Some(spot)
+    s.notice = ""
+    if done && s.view.end - s.view.start >= s.duration {
+        s.view = around(spot, s.duration)
+        s.stale = true
+    }
+}
+
+fn leave_spot(mut s: State) {
+    s.spot = .None
+    s.notice = ""
+    s.stale = true
+}
+
+fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
     match msg {
         .Tick => refresh(mut s)
-        .PlayOrStop => Engine.act(if s.playing { 0 } else { 1 }, 0.0)
+        .Close => {
+            if s.stage == .Exporting { return }
+            if Engine.close() == 1 { c.quit() } else { s.notice = engine_text(-1) }
+        }
+        .ChooseTracks => Engine.act(7, 0.0)
+        .ChooseProject => Engine.act(8, 0.0)
+        .Continue => Engine.act(9, 0.0)
+        .StartOver => {
+            Engine.act(12, 0.0)
+            s = State {}
+            s.can_continue = Engine.number(8) > 0.0
+        }
+        .PlayOrStop => {
+            // While fixing, Play means this spot.
+            if s.spot is .Some(spot) && !s.playing && !inside(s.position, spot) {
+                Engine.act(2, spot.start)
+            }
+            Engine.act(if s.playing { 0 } else { 1 }, 0.0)
+        }
         .Hear { cleaned } => {
             s.cleaned = cleaned
             Engine.act(3, if cleaned { 1.0 } else { 0.0 })
         }
         .Seek { seconds } => Engine.act(2, seconds)
+        .Skip { seconds } => Engine.act(2, std.num.clamp(s.position + seconds, 0.0, s.duration))
+        .FixHere => select(mut s, spot_at(s.position, s.duration), true)
+        .Select { start, end, done } => {
+            select(mut s, Spot { start, end }, done)
+            if done { Engine.act(2, start) }
+        }
+        .Talks { track } => {
+            s.talking ^= 1u32 << track.to_u32()
+            s.nobody = false
+        }
+        .Nobody => {
+            s.nobody = !s.nobody
+            s.talking = 0
+        }
+        .SaveFix => {
+            let .Some(spot) = s.spot else { return }
+            if Engine.say(spot.start, spot.end, s.talking) == 1 {
+                s.fixes += 1
+                leave_spot(mut s)
+            } else {
+                s.notice = engine_text(-1)
+            }
+        }
+        .CancelFix => leave_spot(mut s)
+        .Undo => {
+            Engine.act(6, 0.0)
+            s.fixes -= 1
+        }
+        .Accept => {
+            Engine.act(0, 0.0)
+            Engine.act(5, 0.0)
+            s.accepted = true
+        }
+        .BackToListen => s.accepted = false
+        .Export => Engine.act(10, 0.0)
+        .ShowExport => Engine.act(11, 0.0)
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env } {
-    provide { ui.WindowHost, Engine } { run(std.os.args()) }
+/// Made-up data for one screen, so a change to the design shows at once without a recording.
+pub fn sample(screen: str) -> State {
+    let names = ["Host", "Guest", "Ana", "Ben", "Cleo", "Dan", "Eve", "Finn"]
+    let people: u64 = if screen == "many" { 8 } else { 2 }
+    let tracks: Vec<Track> = []
+    for person in 0..people {
+        let levels: Vec<f32> = []
+        let gains: Vec<f32> = []
+        for c in 0..COLUMNS {
+            let talking = (c / 47 + person) % 2 == 0
+            let wave = ((c * 37 + person * 11) % 60).to_f32() / 100.0
+            levels.push(if talking { 0.25 + wave } else { 0.04 + wave / 6.0 })
+            gains.push(if talking { 1.0 } else { 0.2 })
+        }
+        tracks.push(Track { name: names[person].clone(), levels, gains })
+    }
+    let s = State { tracks, duration: 600.0, position: 145.0, view: Spot { start: 0.0, end: 600.0 }, stage: .Draft, heard: true }
+    match screen {
+        "import" => { s = State { can_continue: true } }
+        "clean" => {
+            s.stage = .Working
+            s.heard = false
+        }
+        "fix" | "many" => {
+            let spot = spot_at(145.0, 600.0)
+            s.spot = .Some(spot)
+            s.view = around(spot, 600.0)
+            s.talking = 1
+        }
+        "help" => {
+            s.stage = .NeedsHelp
+            s.missing = 1
+        }
+        "export" => s.accepted = true
+        "saving" => {
+            s.stage = .Exporting
+            s.percent = 40
+        }
+        "saved" => s.stage = .Exported
+        "problem" => {
+            s.stage = .Problem
+            s.accepted = true
+            s.status = "The file Guest.wav could not be read."
+        }
+        _ => {}
+    }
+    s
 }
 
-fn run(args: Vec<str>) -> u8 needs { ui.WindowHost, Engine } {
-    if args.len() == 0 || Engine.open(std.bytes.of_str(args[0])) == 0 { return 2 }
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "--screen" {
+        return provide { ui.WindowHost } { ui.app.run("CleanSlate design", 1180.0, 720.0, sample(args[1]), draw) { mut _s, move _m, mut _c => } }
+    }
+    provide { ui.WindowHost, Engine } { run(if args.len() > 0 { args[0].clone() } else { "" }) }
+}
+
+fn run(project: str) -> u8 needs { ui.WindowHost, Engine } {
+    if Engine.open(std.bytes.of_str(project)) == 0 { return 2 }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
-    let s = State {}
+    let s = State { can_continue: Engine.number(8) > 0.0 }
     while r.next(
         mut s,
         { _s, mut sh =>
             sh.window(ui.app.MAIN, "CleanSlate", 1180.0, 720.0)
+            sh.on_close(.Close)
             sh.every("tick", std.time.millis(50), .Tick)
         },
         { _w, s, mut v => draw(s, mut v) },
-        { mut s, move m, mut _c => on(mut s, move m) },
+        { mut s, move m, mut c => on(mut s, move m, mut c) },
     ) {}
     0
-}
-
-test "the clock pads seconds" {
-    assert clock(65.4) == "1:05"
-    assert clock(600.0) == "10:00"
 }

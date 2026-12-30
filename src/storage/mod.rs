@@ -14,7 +14,7 @@ pub(crate) use hash::{
     sha256_digest, sha256_hex,
 };
 pub(crate) use paths::{
-    create_storage_dir, is_local_project, new_project, root, working_directory,
+    create_storage_dir, is_local_project, latest_project, new_project, root, working_directory,
 };
 pub(crate) use reader::{SourceReader, context};
 pub use source_stamp::SourceStamp;

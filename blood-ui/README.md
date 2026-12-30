@@ -1,17 +1,28 @@
-# Blood interface trial
+# Blood interface
 
-A new CleanSlate interface in [Blood](https://blood-lang.org/) over the existing Rust engine.
+The CleanSlate 2.0 interface, written in [Blood](https://blood-lang.org/) over the existing Rust engine.
+It has four steps: Import, Clean up, Listen, Export. Projects save themselves, so there is no Save button.
 
 ```text
-blood-ui/main.blood          the screen: change this
-blood-ui/engine.blood        what the screen can ask the engine
+blood-ui/main.blood          the screens: change this
+blood-ui/main_tests.blood    tests of the screen rules (`blood test`)
+blood-ui/engine.blood        what the screens can ask the engine
 crates/engine-ffi/           the same functions as a C library
-src/app/engine.rs            runs the app without its window
+src/app/engine.rs            runs the app without its Iced window
 ```
 
-`blood-ui/dev.ps1 -Project <session.cleanslate> -Watch` rebuilds and reopens the window on every save.
-Add `-Engine` after changing Rust code.
+| Command | Use |
+| --- | --- |
+| `blood-ui/dev.ps1 -Screen listen -Watch` | One screen with made-up data; every save rebuilds and reopens it |
+| `blood-ui/dev.ps1 -Open` | The real app, nothing open |
+| `blood-ui/dev.ps1 -Project <session.cleanslate>` | The real app with a project |
+| add `-Engine` | After changing Rust code |
 
-Needs Blood 0.0.25, LLVM and the Rust tools from [development](../docs/development.md). Blood is
-pre-release and its Windows support is experimental. This trial does not replace the released app,
-cannot import or export yet, and is checked on Windows only.
+Needs Blood 0.0.25, LLVM and the Rust tools from [development](../docs/development.md).
+
+## Not done yet
+
+- The release package still contains the Iced app. `scripts/package.ps1` does not build this one.
+- Files cannot be dropped on the window: Blood has no file drop. The Import button opens the system picker.
+- Checked on Windows only. Blood is pre-release and its Windows support is experimental.
+- Screen readers are not checked.

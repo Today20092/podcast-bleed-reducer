@@ -10,6 +10,7 @@ extern service Engine {
     fn gains(track: i32, start: f64, end: f64, mut out: [f32]) -> i32 = "cs_gains"
     fn act(what: i32, value: f64) = "cs_do"
     fn say(start: f64, end: f64, tracks: u32) -> i32 = "cs_say"
+    fn close() -> i32 = "cs_close"
 }
 
 /// What `tick` returns.
@@ -21,6 +22,9 @@ pub enum Stage {
     Ready
     NeedsHelp
     Problem
+    Empty
+    Exporting
+    Exported
 }
 
 pub fn stage_of(code: i32) -> Stage {
@@ -30,6 +34,9 @@ pub fn stage_of(code: i32) -> Stage {
         2 => .Draft
         3 => .Ready
         4 => .NeedsHelp
+        6 => .Empty
+        7 => .Exporting
+        8 => .Exported
         _ => .Problem
     }
 }

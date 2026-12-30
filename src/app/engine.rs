@@ -1,7 +1,14 @@
-//! The app without its window, for the Blood interface trial. Every action goes through the same
+//! The app without its window, for the Blood interface. Every action goes through the same
 //! messages as the buttons, so validation, undo and analysis stay in one place.
-use super::{CleanSlateApp, Message, PlaybackScroll, TimelineEvent, startup};
+use super::{
+    AUDIO_EXTENSIONS, CleanSlateApp, DialogAnswer, Message, PlaybackScroll, SourceRequest,
+    TimelineEvent, available_export_path, dialog_start_directory, startup,
+};
 use crate::{SpeakerId, TICKS_PER_SECOND, shortcuts::Command, timeline::TimelineViewport};
+use iced::window::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, Win32WindowHandle, WindowHandle,
+};
+use std::{path::PathBuf, sync::mpsc};
 
 /// What the owner can do next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,36 +21,177 @@ pub enum Stage {
     /// Someone must be marked by hand.
     NeedsHelp = 4,
     Problem = 5,
+    /// Nothing is open.
+    Empty = 6,
+    Exporting = 7,
+    Exported = 8,
 }
 
-pub struct Engine(CleanSlateApp);
+/// Whose voice is missing before anything can be cleaned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    Track(usize),
+    /// A moment when nobody talks.
+    Quiet,
+}
+
+pub struct Engine(CleanSlateApp, Option<mpsc::Receiver<Option<DialogAnswer>>>);
 
 impl Engine {
-    pub fn open(project: std::path::PathBuf) -> Self {
-        let mut app = startup(Some(project));
+    pub fn open(project: Option<PathBuf>) -> Self {
+        let mut app = startup(project);
         app.playback_scroll = PlaybackScroll::Off;
-        Self(app)
+        Self(app, None)
     }
 
     fn send(&mut self, message: Message) {
-        // Tasks only open native dialogs, which no message sent here does.
+        // Tasks only open the Iced window's own dialogs, which no message sent here does.
         let _ = self.0.update(message);
+    }
+
+    /// Show a system dialog beside the window; `tick` collects its answer.
+    fn ask(&mut self, ask: impl FnOnce(rfd::FileDialog) -> Option<DialogAnswer> + Send + 'static) {
+        if self.1.is_some() {
+            return;
+        }
+        let (sender, answer) = mpsc::channel();
+        let owner = Owner::active();
+        let started = crate::worker_lifetime::spawn("cleanslate-dialog", move || {
+            let dialog = rfd::FileDialog::new().set_directory(dialog_start_directory());
+            let _ = sender.send(ask(match &owner {
+                Some(owner) => dialog.set_parent(owner),
+                None => dialog,
+            }));
+        });
+        match started {
+            Ok(_) => self.1 = Some(answer),
+            Err(error) => self.0.messages = vec![error.to_string()],
+        }
+    }
+
+    /// Ask for the microphone tracks of one recording.
+    pub fn choose_tracks(&mut self) {
+        self.ask(|dialog| {
+            let files = dialog.add_filter("Audio", AUDIO_EXTENSIONS).pick_files()?;
+            Some(DialogAnswer::Import(files))
+        });
+    }
+
+    pub fn choose_project(&mut self) {
+        self.ask(|dialog| {
+            let dialog = dialog.add_filter("CleanSlate project", &["cleanslate"]);
+            Some(DialogAnswer::Open(dialog.pick_file()?))
+        });
+    }
+
+    /// Reopen the recording that was edited last. Every edit is saved in local storage.
+    pub fn continue_last(&mut self) {
+        if let Some(project) = crate::storage::latest_project() {
+            self.0.begin_source_loading(SourceRequest::Open(project));
+        }
+    }
+
+    pub fn can_continue(&self) -> bool {
+        crate::storage::latest_project().is_some()
+    }
+
+    /// Close this recording and start with nothing open. Its saved copy stays.
+    pub fn start_over(&mut self) {
+        self.0.reset_project(true);
+        self.0.playback_scroll = PlaybackScroll::Off;
+        self.0.messages.clear();
+    }
+
+    /// Ask for a folder and write the cleaned tracks into a new folder inside it.
+    pub fn export(&mut self) {
+        self.ask(|dialog| {
+            let folder = dialog.pick_folder()?;
+            Some(DialogAnswer::ExportDestination(available_export_path(
+                &folder,
+            )))
+        });
+    }
+
+    fn answered(&mut self, answer: DialogAnswer) {
+        if let DialogAnswer::ExportDestination(folder) = answer {
+            self.send(Message::Export);
+            match &mut self.0.export.dialog {
+                Some(dialog) => dialog.destination = Some(folder),
+                None => {
+                    self.0.messages =
+                        vec!["The tracks are not ready to save yet. Try again in a moment.".into()];
+                }
+            }
+            self.send(Message::SubmitExport);
+        } else {
+            let _ = self.0.dialog_closed(Some(answer));
+        }
+    }
+
+    /// Show the exported folder in the file manager.
+    pub fn show_export(&mut self) {
+        let program = match std::env::consts::OS {
+            "windows" => "explorer.exe",
+            "macos" => "open",
+            _ => "xdg-open",
+        };
+        if let Some(Ok(folder)) = &self.0.export.outcome
+            && let Err(error) = std::process::Command::new(program).arg(folder).spawn()
+        {
+            self.0.messages = vec![format!("Could not open {}: {error}", folder.display())];
+        }
+    }
+
+    /// Finish saving before the program ends. Returns false when work was not saved.
+    pub fn close(&mut self) -> bool {
+        self.play(false);
+        self.0.settle_sound_drag();
+        let project = self.0.project.as_ref();
+        project.is_none_or(|project| match project.flush_recovery() {
+            Ok(()) => true,
+            Err(error) => {
+                self.0.messages = vec![format!("Your latest changes could not be saved: {error}")];
+                false
+            }
+        })
     }
 
     /// Collect background work and the playback position. Call it several times a second.
     pub fn tick(&mut self) {
         self.send(Message::Tick);
         self.send(Message::PlaybackFrame);
+        match self.1.as_ref().map(mpsc::Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => {}
+            Some(answer) => {
+                self.1 = None;
+                if let Ok(Some(answer)) = answer {
+                    self.answered(answer);
+                }
+            }
+        }
+        // Tracks chosen together come from one recording: use all their channels, on one clock.
+        if !self.0.imports.choices.is_empty() {
+            self.send(Message::ConfirmChannels);
+        }
+        if !self.0.imports.is_busy()
+            && let Some(project) = &self.0.project
+            && !project.supplied_alignment()
+            && project.require_alignment().is_err()
+        {
+            self.send(Message::SuppliedAlignment(true));
+        }
     }
 
     pub fn stage(&self) -> Stage {
         let analysis = &self.0.analysis;
-        if self.0.project.is_none() || self.0.imports.is_busy() {
-            return if self.0.messages.is_empty() || self.0.imports.is_busy() {
-                Stage::Loading
-            } else {
-                Stage::Problem
-            };
+        if self.0.imports.is_busy() {
+            return Stage::Loading;
+        }
+        if self.0.project.is_none() {
+            return Stage::Empty;
+        }
+        if self.0.export.is_busy() {
+            return Stage::Exporting;
         }
         if analysis.is_busy()
             || analysis.awaits_auto()
@@ -55,6 +203,8 @@ impl Engine {
             Stage::Problem
         } else if analysis.is_draft() {
             Stage::Draft
+        } else if matches!(self.0.export.outcome, Some(Ok(_))) {
+            Stage::Exported
         } else if self.0.export_available() {
             Stage::Ready
         } else {
@@ -71,6 +221,24 @@ impl Engine {
             .or_else(|| analysis.preparation_stage())
             .or_else(|| self.0.messages.first().cloned())
             .unwrap_or_default()
+    }
+
+    /// What the owner must mark by hand when the app found no clear moment itself.
+    pub fn missing(&self) -> Option<Missing> {
+        let project = self.0.project.as_ref()?;
+        let readiness = &self.0.readiness;
+        let track = readiness.missing_speakers.first().and_then(|speaker| {
+            let mut sources = project.sources.iter();
+            sources.position(|source| source.speaker_id == *speaker)
+        });
+        track
+            .map(Missing::Track)
+            .or((!readiness.room_tone).then_some(Missing::Quiet))
+    }
+
+    /// Percent of the running export.
+    pub fn export_progress(&self) -> u8 {
+        self.0.export.render_progress().unwrap_or(100)
     }
 
     pub fn tracks(&self) -> usize {
@@ -159,13 +327,17 @@ impl Engine {
     }
 
     pub fn set_attenuation(&mut self, db: f32) {
+        self.0.export.outcome = None;
         self.send(Message::Attenuation(db));
         self.send(Message::RefreshPreview);
     }
 
     /// Accept what the draft was made from.
     pub fn accept_draft(&mut self) {
-        self.send(Message::InvokeAction(Command::ConfirmExamples));
+        if self.0.analysis.is_draft() {
+            self.0.export.outcome = None;
+            self.send(Message::InvokeAction(Command::ConfirmExamples));
+        }
     }
 
     /// Say who talks between two times; nobody is room tone. Replaces what was said there before.
@@ -181,6 +353,9 @@ impl Engine {
         if speakers.len() != tracks.len() {
             return false;
         }
+        // A mark by hand replaces that person's unconfirmed automatic examples; keep them all.
+        self.accept_draft();
+        self.0.export.outcome = None;
         self.0.selected_example = None;
         self.0.reference_speakers = speakers;
         self.0.capture_calibration_range(ticks(start), ticks(end));
@@ -189,6 +364,7 @@ impl Engine {
     }
 
     pub fn undo(&mut self) {
+        self.0.export.outcome = None;
         self.send(Message::UndoReferences);
     }
 
@@ -198,6 +374,123 @@ impl Engine {
     }
 }
 
+/// The window a system dialog belongs to, so it opens in front and holds input until it closes.
+struct Owner(std::num::NonZeroIsize);
+
+impl Owner {
+    #[cfg(windows)]
+    fn active() -> Option<Self> {
+        // SAFETY: takes no arguments and returns a handle or null.
+        let window =
+            unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() } as isize;
+        std::num::NonZeroIsize::new(window).map(Self)
+    }
+
+    #[cfg(not(windows))]
+    fn active() -> Option<Self> {
+        None
+    }
+}
+
+impl HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        // SAFETY: the window outlives its dialog, which disables it until it closes.
+        Ok(unsafe { WindowHandle::borrow_raw(Win32WindowHandle::new(self.0).into()) })
+    }
+}
+
+impl HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::windows())
+    }
+}
+
 fn ticks(seconds: f64) -> crate::TimePosition {
     (seconds.max(0.0) * TICKS_PER_SECOND as f64) as crate::TimePosition
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    mod fixture {
+        use crate as rust_app;
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/common/supervised_fixture.rs"
+        ));
+    }
+
+    /// Tick until the engine rests in a stage the owner acts on.
+    fn rest(engine: &mut Engine) -> Stage {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            engine.tick();
+            let stage = engine.stage();
+            let busy = matches!(stage, Stage::Loading | Stage::Working | Stage::Exporting);
+            if !busy && !engine.0.readiness_due {
+                return stage;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "still {stage:?}: {}",
+                engine.status()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_recording_goes_from_chosen_tracks_to_exported_files() {
+        let (root, project, _) = fixture::session();
+        let paths = project.source_paths();
+        let originals: Vec<_> = paths.iter().map(|p| std::fs::read(p).unwrap()).collect();
+        let mut engine = Engine::open(None);
+        // Unit tests leave automatic analysis off unless they ask for it.
+        engine.0.analysis = crate::analysis_session::AnalysisSession::preparing_with_auto_start();
+        assert_eq!(engine.stage(), Stage::Empty);
+
+        engine.answered(DialogAnswer::Import(paths.clone()));
+        // Four seconds hold no clear automatic example, so the owner is asked for each voice.
+        assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
+        assert_eq!((engine.tracks(), engine.marks()), (2, 0));
+        assert_eq!(engine.missing(), Some(Missing::Track(0)));
+        assert!(engine.say_who_talks(0.5, 1.5, &[0]));
+        rest(&mut engine);
+        assert_eq!(engine.missing(), Some(Missing::Track(1)));
+        assert!(engine.say_who_talks(2.0, 2.75, &[1]));
+        rest(&mut engine);
+        assert_eq!(engine.missing(), Some(Missing::Quiet));
+        assert!(engine.say_who_talks(0.0, 0.25, &[]));
+        assert_eq!(rest(&mut engine), Stage::Ready, "{}", engine.status());
+        assert_eq!(engine.missing(), None);
+
+        let folder = root.join("out");
+        engine.answered(DialogAnswer::ExportDestination(folder.clone()));
+        assert_eq!(rest(&mut engine), Stage::Exported, "{}", engine.status());
+        let files = std::fs::read_dir(&folder).unwrap().flatten();
+        let wavs = files.filter(|f| f.path().extension().is_some_and(|e| e == "wav"));
+        assert_eq!(wavs.count(), 2);
+        for (path, original) in paths.iter().zip(&originals) {
+            assert_eq!(&std::fs::read(path).unwrap(), original);
+        }
+
+        // Another change makes the exported files old.
+        engine.undo();
+        assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
+        assert!(engine.close());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unusable_choices_are_explained_and_leave_nothing_open() {
+        let mut engine = Engine::open(None);
+        engine.answered(DialogAnswer::Import(vec!["notes.txt".into()]));
+        assert_eq!(engine.stage(), Stage::Empty);
+        assert!(!engine.status().is_empty());
+        assert!(!engine.say_who_talks(0.0, 1.0, &[0]));
+        engine.start_over();
+        assert!(engine.status().is_empty());
+    }
 }
