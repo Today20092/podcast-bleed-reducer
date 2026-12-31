@@ -11,6 +11,11 @@ permissions:
   contents: read
   issues: write
 
+# One triage run per issue at a time, so quick edits cannot post the same comment twice.
+concurrency:
+  group: issue-triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
 jobs:
   triage:
     runs-on: ubuntu-latest

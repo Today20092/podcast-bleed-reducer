@@ -71,14 +71,14 @@ The whole zip is capped at 512 KiB (each entry has its own smaller cap), and the
 
 ## Bundle CLI fallback
 
-When the window cannot open, the engine binary creates the same bundle and prints its preview without starting the GUI:
+When the window cannot open, the app creates the same bundle without starting the GUI:
 
 ```powershell
-# Development binary; a packaged Windows build is CleanSlate.exe
-rust-app --diagnostic-bundle <path>
+# Packaged Windows build (2.0); source builds use rust-app.exe
+.\CleanSlate.exe --diagnostic-bundle <path>
 ```
 
-The preview goes to standard output and the zip is written to `<path>`. An existing file is never replaced; choose a new path. Exit codes are `0` for success, `2` when the path is missing, and `1` for any write or diagnostic-folder failure. The engine reads the diagnostic folder listed at the top of this page, so the same redaction and caps apply.
+The zip is written to `<path>` and the preview is printed to standard output when a console is attached. An existing file is never replaced; choose a new path. Exit codes are `0` for success, `2` when the path is missing, and `1` for any write or diagnostic-folder failure. The app reads the diagnostic folder listed at the top of this page, so the same redaction and caps apply.
 
 ## Report a problem in the app
 
@@ -99,7 +99,7 @@ The engine owns an **Automatic error reports** setting in `diagnostics/error-rep
 | Setting | Behavior |
 | --- | --- |
 | `Off` (default) | Nothing is collected, queued or sent. Any queued report is deleted. |
-| `Ask me` | A crash report is kept locally in the queue (at most 20). The next-launch prompt and **Report a problem → Error reports** show the exact payload and wait for explicit approval before anything is sent. |
+| `Ask me` | A crash report is kept locally in the queue (at most 20). The next-launch prompt opens the **Error reports** review screen with the exact payload. The **Report a problem** screen also reaches it and waits for explicit approval before anything is sent. |
 | `Automatic` | Same local queue, plus sending to the configured receiver with at most 3 delivery attempts per report. With no receiver endpoint it behaves like `Ask me`, stays local only, and the setting says so. |
 
 The payload is strictly limited to the fields below. It never includes panic message text, the full stack trace, file or project paths, usernames, project or recording names, breadcrumbs or the text typed into the report form:

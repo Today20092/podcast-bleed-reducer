@@ -10,7 +10,7 @@ The sole active roadmap is `.scratch/offline-supervised-migration/map.md`. Its r
 
 Public issue forms live in `.github/ISSUE_TEMPLATE/`. Blank issues stay enabled (`config.yml`). The bug report asks for steps, expected and actual results first, then the diagnostic bundle confirmation and an optional crash signature.
 
-In the app, save the diagnostic bundle with **Help → Report a problem → Save bundle**, review the preview and attach the zip. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it. If startup fails, [support intake](../support-intake.md) documents the diagnostic folder and the engine CLI fallback (`--diagnostic-bundle <path>`). Written steps are still enough to start if no bundle can be made.
+In the 2.0 window, save the diagnostic bundle with **Report a problem → Save bundle**, review the preview and attach the zip. The Iced window only links to the issue page. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it. If startup fails, [support intake](../support-intake.md) documents the diagnostic folder and the `CleanSlate.exe --diagnostic-bundle <path>` fallback. Written steps are still enough to start if no bundle can be made.
 
 `.github/workflows/issue-triage.yml` runs `.github/scripts/triage-issue.mjs` when an issue is opened or edited:
 

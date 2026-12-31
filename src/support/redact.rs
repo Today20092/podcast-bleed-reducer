@@ -135,7 +135,7 @@ impl Redactor {
 
     pub(crate) fn add_name(&self, kind: NameKind, name: &str) {
         let name = name.trim().trim_matches(['"', '\'']);
-        if name.chars().count() < 2 || PLACEHOLDERS.contains(&name) {
+        if name.chars().count() < 3 || PLACEHOLDERS.contains(&name) {
             return;
         }
         let mut learned = self
@@ -144,7 +144,7 @@ impl Redactor {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut candidates = vec![name.to_owned()];
         if let Some((stem, _)) = name.rsplit_once('.')
-            && stem.chars().count() >= 2
+            && stem.chars().count() >= 3
         {
             candidates.push(stem.to_owned());
         }
@@ -303,9 +303,15 @@ impl Redactor {
                 index = end;
                 continue;
             }
-            if let Some(name) = names
-                .iter()
-                .find(|name| starts_ignore_ascii_case(&input[index..], &name.text))
+            let prev = input[..index].chars().next_back();
+            if prev.is_none_or(|c| !is_word_char(c) && c != ':')
+                && let Some(name) = names.iter().find(|name| {
+                    starts_ignore_ascii_case(&input[index..], &name.text)
+                        && input[index + name.text.len()..]
+                            .chars()
+                            .next()
+                            .is_none_or(|c| !is_word_char(c) && c != ':')
+                })
             {
                 out.push_str(match name.kind {
                     NameKind::Project => "<project>",
@@ -417,7 +423,7 @@ fn path_at(
         fn immediate_end(input: &str, index: usize) -> usize {
             let mut end = input.len();
             for (offset, ch) in input[index..].char_indices() {
-                if ch.is_whitespace() || is_stop_char(ch) {
+                if ch.is_whitespace() || stop_at(input, index + offset) {
                     end = index + offset;
                     break;
                 }
@@ -467,7 +473,7 @@ fn span_end(input: &str, start: usize, allow_spaces: bool) -> usize {
             .chars()
             .next()
             .expect("index is a char boundary");
-        if is_stop_char(ch) || (!allow_spaces && ch.is_whitespace()) {
+        if stop_at(input, index) || (!allow_spaces && ch.is_whitespace()) {
             end = index;
             break;
         }
@@ -510,9 +516,20 @@ fn is_stop_char(c: char) -> bool {
 fn immediate_token(rest: &str) -> &str {
     let end = rest
         .char_indices()
-        .find_map(|(offset, ch)| (ch.is_whitespace() || is_stop_char(ch)).then_some(offset))
+        .find_map(|(offset, ch)| (ch.is_whitespace() || stop_at(rest, offset)).then_some(offset))
         .unwrap_or(rest.len());
     &rest[..end]
+}
+
+/// Like `is_stop_char`, except an apostrophe inside a word belongs to the path.
+fn stop_at(input: &str, index: usize) -> bool {
+    let ch = input[index..].chars().next().unwrap_or(' ');
+    if ch != '\'' {
+        return is_stop_char(ch);
+    }
+    let prev = input[..index].chars().next_back();
+    let next = input[index + 1..].chars().next();
+    !(prev.is_some_and(is_word_char) && next.is_some_and(is_word_char))
 }
 
 fn stop_extension_at(input: &str) -> Option<usize> {
@@ -845,5 +862,26 @@ mod tests {
         assert!(!redacted.contains("Client Interview"), "{redacted}");
         assert!(redacted.contains("<recording>"), "{redacted}");
         assert!(redacted.contains("<project>"), "{redacted}");
+    }
+
+    #[test]
+    fn registered_names_match_whole_words_and_ignore_short_stems() {
+        let redactor = redactor();
+        redactor.add_name(NameKind::Recording, "mix.wav");
+        redactor.add_name(NameKind::Recording, "in.wav");
+        let text = "finished rust_app::audio::mix and cleanslate_engine 2.0.0";
+        let redacted = redactor.redact(text);
+        assert_eq!(redacted, text);
+    }
+
+    #[test]
+    fn apostrophes_inside_names_stay_in_the_path() {
+        let redactor = redactor();
+        let text = "opened C:\\Users\\O'Brien\\Music\\episode.wav and C:\\Shows\\O'Brien today";
+        let redacted = redactor.redact(text);
+        assert!(!redacted.contains("Brien"), "{redacted}");
+        assert!(!redacted.contains("O'Brien"), "{redacted}");
+        assert!(redacted.contains("<recording>"), "{redacted}");
+        assert!(redacted.contains("<path>"), "{redacted}");
     }
 }

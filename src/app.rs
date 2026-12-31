@@ -1323,7 +1323,9 @@ impl CleanSlateApp {
 
     fn register_project_names(&self) {
         let Some(project) = &self.project else { return };
-        if let Some(name) = project.path().file_stem().and_then(|name| name.to_str()) {
+        if let Some(name) = project.path().file_stem().and_then(|name| name.to_str())
+            && !name.eq_ignore_ascii_case("CleanSlate")
+        {
             crate::support::register_name(crate::support::NameKind::Project, name);
         }
         for source in &project.sources {

@@ -13,6 +13,26 @@ thread_local! {
     static REPORT: RefCell<ReportState> = RefCell::new(ReportState::default());
     static RECOVERY: RefCell<RecoveryState> = RefCell::new(RecoveryState::default());
     static ERROR_REPORT_STATUS: RefCell<Option<String>> = const { RefCell::new(None) };
+    static ERROR_REPORT_SENDING: RefCell<Option<mpsc::Receiver<(i32, String)>>> =
+        const { RefCell::new(None) };
+}
+
+fn poll_error_report() {
+    let received = ERROR_REPORT_SENDING.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|receiver| match receiver.try_recv() {
+                Ok(outcome) => Some(Some(outcome)),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            })
+    });
+    let Some(outcome) = received else { return };
+    ERROR_REPORT_SENDING.with_borrow_mut(|slot| *slot = None);
+    let message = match outcome {
+        Some((_, message)) => message,
+        None => "Sending the crash report stopped unexpectedly.".to_owned(),
+    };
+    set_error_report_status(Some(message));
 }
 
 #[derive(Default)]
@@ -38,6 +58,7 @@ struct ReportState {
     form: ReportForm,
     status: String,
     saving: Option<mpsc::Receiver<SaveOutcome>>,
+    bundle: Option<rust_app::support::DiagnosticBundle>,
 }
 
 fn with_report<T>(otherwise: T, work: impl FnOnce(&mut ReportState) -> T) -> T {
@@ -166,7 +187,8 @@ pub unsafe extern "C" fn cs_recovery_text(what: i32, out: *mut u8, len: usize) -
 }
 
 /// Answer the recovery prompt. 0 opens the report flow preloaded with the crash and clears the
-/// prompt (returns 1); 1 dismisses it (returns 0). Dismissal is already saved for the same
+/// prompt (returns 1), or opens the queued error-report review when only a queued report was
+/// waiting (returns 2); 1 dismisses it (returns 0). Dismissal is already saved for the same
 /// crash signature/version.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_recovery_act(what: i32) -> i32 {
@@ -187,14 +209,7 @@ pub extern "C" fn cs_recovery_act(what: i32) -> i32 {
         if what != 0 || !error_reports::current_has_pending() {
             return 0;
         }
-        let actual = queued_recovery_actual();
-        let stage = report::REPORT_STAGES.len() - 1;
-        REPORT.with_borrow_mut(|report| {
-            *report = ReportState::default();
-            report.form.actual = actual;
-            report.form.stage = stage;
-        });
-        1
+        2
     })
 }
 
@@ -202,6 +217,7 @@ pub extern "C" fn cs_recovery_act(what: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_tick() -> i32 {
     poll_report();
+    poll_error_report();
     with(5, |engine| {
         engine.tick();
         engine.stage() as i32
@@ -431,13 +447,19 @@ pub unsafe extern "C" fn cs_report_text(what: i32, out: *mut u8, len: usize) -> 
     with_report(0, |state| {
         let text = match what {
             0 => {
-                let bundle = report::current_bundle();
-                report::report_text(&state.form, &bundle)
+                if state.bundle.is_none() {
+                    state.bundle = Some(report::current_bundle());
+                }
+                let bundle = state.bundle.as_ref().expect("bundle was just built");
+                report::report_text(&state.form, bundle)
             }
             1 => state.status.clone(),
             2 => {
-                let bundle = report::current_bundle();
-                report::issue_link(&state.form, &bundle).url
+                if state.bundle.is_none() {
+                    state.bundle = Some(report::current_bundle());
+                }
+                let bundle = state.bundle.as_ref().expect("bundle was just built");
+                report::issue_link(&state.form, bundle).url
             }
             _ => String::new(),
         };
@@ -447,7 +469,8 @@ pub unsafe extern "C" fn cs_report_text(what: i32, out: *mut u8, len: usize) -> 
     })
 }
 
-/// Report actions. 0 open GitHub issue, 1 save bundle (dialog), 2 copy report to clipboard.
+/// Report actions. 0 open GitHub issue, 1 save bundle (dialog), 2 copy report to clipboard,
+/// 3 refresh the cached diagnostic bundle snapshot when the form opens.
 /// Returns 1 opened, 2 fields missing, 3 opened with clipboard fallback, 4 opened but clipboard
 /// failed, 0 failed, 10 save dialog started, 11 copied, 12 clipboard failed.
 #[unsafe(no_mangle)]
@@ -457,6 +480,10 @@ pub extern "C" fn cs_report_act(what: i32) -> i32 {
         0 => open_report_issue(state),
         1 => start_save_bundle(state),
         2 => copy_report(state),
+        3 => {
+            state.bundle = Some(report::current_bundle());
+            1
+        }
         _ => 0,
     })
 }
@@ -466,9 +493,12 @@ fn open_report_issue(state: &mut ReportState) -> i32 {
         state.status = "Fill in steps to reproduce, expected behavior and actual behavior.".into();
         return 2;
     }
-    let bundle = report::current_bundle();
-    let text = report::report_text(&state.form, &bundle);
-    let link = report::issue_link(&state.form, &bundle);
+    if state.bundle.is_none() {
+        state.bundle = Some(report::current_bundle());
+    }
+    let bundle = state.bundle.as_ref().expect("bundle was just built");
+    let text = report::report_text(&state.form, bundle);
+    let link = report::issue_link(&state.form, bundle);
     let mut copied = false;
     let mut copy_failed = false;
     if link.too_long {
@@ -533,12 +563,20 @@ fn start_save_bundle(state: &mut ReportState) -> i32 {
         state.status = "The save dialog is already open.".into();
         return 0;
     }
+    if state.bundle.is_none() {
+        state.bundle = Some(report::current_bundle());
+    }
+    let bundle = state.bundle.clone().expect("bundle was just built");
     let (sender, receiver) = mpsc::channel();
     let started = std::thread::Builder::new()
         .name("cleanslate-report-save".into())
         .spawn(move || {
-            let outcome = match report::choose_bundle_path() {
-                Some(path) => match save_report_bundle(&path) {
+            let outcome = match rfd::FileDialog::new()
+                .add_filter("Zip archive", &["zip"])
+                .set_file_name(report::default_bundle_file_name())
+                .save_file()
+            {
+                Some(path) => match report::save_bundle_at(&bundle, &path) {
                     Ok(()) => SaveOutcome::Saved(path.display().to_string()),
                     Err(error) => SaveOutcome::Failed(error),
                 },
@@ -560,8 +598,11 @@ fn start_save_bundle(state: &mut ReportState) -> i32 {
 }
 
 fn copy_report(state: &mut ReportState) -> i32 {
-    let bundle = report::current_bundle();
-    let text = report::report_text(&state.form, &bundle);
+    if state.bundle.is_none() {
+        state.bundle = Some(report::current_bundle());
+    }
+    let bundle = state.bundle.as_ref().expect("bundle was just built");
+    let text = report::report_text(&state.form, bundle);
     match report::copy_to_clipboard(&text) {
         Ok(()) => {
             state.status = "Copied the report text and diagnostic bundle preview to the \
@@ -579,6 +620,7 @@ fn copy_report(state: &mut ReportState) -> i32 {
     }
 }
 
+#[cfg(test)]
 fn save_report_bundle(path: &std::path::Path) -> Result<(), String> {
     let bundle = report::current_bundle();
     report::save_bundle_at(&bundle, path)
@@ -652,14 +694,37 @@ pub unsafe extern "C" fn cs_error_report_text(what: i32, out: *mut u8, len: usiz
 }
 
 /// Error report actions. 0 approve and send the next queued report, 1 discard queued reports.
-/// Returns 1 sent, 2 no endpoint configured, 3 delivery failed, 4 discarded, 0 nothing to do.
+/// Returns 1 sent, 2 no endpoint configured, 3 delivery failed, 4 discarded, 10 sending started,
+/// 0 nothing to do.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_error_report_act(what: i32) -> i32 {
     std::panic::catch_unwind(|| match what {
         0 => {
-            let (code, message) = error_reports::current_approve_next();
-            set_error_report_status(Some(message));
-            code
+            if !error_reports::current_endpoint_configured() {
+                let (code, message) = error_reports::current_approve_next();
+                set_error_report_status(Some(message));
+                return code;
+            }
+            if ERROR_REPORT_SENDING.with_borrow(|slot| slot.is_some()) {
+                return 10;
+            }
+            let (sender, receiver) = mpsc::channel();
+            let started = std::thread::Builder::new()
+                .name("cleanslate-error-report".into())
+                .spawn(move || {
+                    let outcome = std::panic::catch_unwind(error_reports::current_approve_next)
+                        .unwrap_or_else(|_| {
+                            (0, "Sending the crash report stopped unexpectedly.".into())
+                        });
+                    let _ = sender.send(outcome);
+                });
+            if started.is_err() {
+                set_error_report_status(Some("Could not start sending the crash report.".into()));
+                return 3;
+            }
+            ERROR_REPORT_SENDING.with_borrow_mut(|slot| *slot = Some(receiver));
+            set_error_report_status(Some("Sending the crash report…".into()));
+            10
         }
         1 => {
             if error_reports::current_discard_queue() {
@@ -673,6 +738,14 @@ pub extern "C" fn cs_error_report_act(what: i32) -> i32 {
         _ => 0,
     })
     .unwrap_or(0)
+}
+
+/// Run the diagnostics command line (`--diagnostic-bundle <path>`) from the packaged window.
+/// Returns the command exit code, or -1 when this process was not started with that command.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_support_cli() -> i32 {
+    rust_app::support::install();
+    rust_app::support::cli().unwrap_or(-1)
 }
 
 /// Reset the window only when the engine has saved and closed the previous recording.
@@ -851,7 +924,11 @@ mod tests {
         assert!(error_report_text(1).contains("behaves like Ask me"));
         assert_eq!(cs_recovery_prompt(), 1);
         assert!(recovery_text(0).contains("ready to review"));
-        assert_eq!(cs_recovery_act(0), 1);
+        assert_eq!(
+            cs_recovery_act(0),
+            2,
+            "queued report opens the review screen"
+        );
         assert_eq!(
             cs_recovery_prompt(),
             1,

@@ -475,11 +475,6 @@ pub fn discard_queue(diagnostics: &Diagnostics) -> bool {
     true
 }
 
-/// Send queued reports when the setting is Automatic and an endpoint is configured.
-pub fn flush_automatic(diagnostics: &Diagnostics) -> FlushOutcome {
-    flush_automatic_with(diagnostics, &mut post_https)
-}
-
 fn post_https(endpoint: &str, body: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
@@ -504,6 +499,7 @@ fn post_https(endpoint: &str, body: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn flush_automatic_with(
     diagnostics: &Diagnostics,
     post: &mut impl FnMut(&str, &str) -> Result<(), String>,
@@ -513,8 +509,18 @@ pub(crate) fn flush_automatic_with(
     {
         return FlushOutcome::default();
     }
-    let dir = diagnostics.dir();
+    flush_store_with(diagnostics.dir(), post)
+}
+
+/// Send every queued report from one store directory when Automatic with an endpoint is set.
+fn flush_store_with(
+    dir: &std::path::Path,
+    post: &mut impl FnMut(&str, &str) -> Result<(), String>,
+) -> FlushOutcome {
     let mut store = read_store(dir);
+    if store.setting != ErrorReportSetting::Automatic || forced_off() {
+        return FlushOutcome::default();
+    }
     let Some(endpoint) = resolve_endpoint(&store) else {
         return FlushOutcome::default();
     };
@@ -549,25 +555,8 @@ pub(super) fn maybe_flush_automatic(diagnostics: &Diagnostics) {
     let _ = std::thread::Builder::new()
         .name("cleanslate-error-reports".into())
         .spawn(move || {
-            let mut store = read_store(&dir);
-            if store.setting != ErrorReportSetting::Automatic || forced_off() {
-                return;
-            }
-            let Some(endpoint) = resolve_endpoint(&store) else {
-                return;
-            };
-            if store.queue.is_empty() {
-                return;
-            }
-            while let Some(payload) = store.queue.first().cloned() {
-                let body = payload_json(&payload);
-                let mut post = post_https;
-                if post_with_retries(&mut post, &endpoint, &body).is_err() {
-                    break;
-                }
-                store.queue.remove(0);
-                let _ = write_store(&dir, &store);
-            }
+            let mut post = post_https;
+            let _ = flush_store_with(&dir, &mut post);
         });
 }
 

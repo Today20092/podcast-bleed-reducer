@@ -408,12 +408,14 @@ test "the crash recovery prompt is a dismissible banner over the normal screen" 
 
 test "Report it preloads the report form with the crash text and stage" {
     let s = sample("recovery")
-    let actual = s.recovery_actual.clone()
-    preload_report(mut s, actual, "preview text")
+    let s = apply_recovery_report(move s, 1, "preview text")
     assert !s.recovery_prompt && s.report_open
     assert s.report_stage == 8 && s.report_stages.len() == 9
     assert s.report_actual.contains("Crash signature")
     assert s.report_preview == "preview text"
+    // A queued error report opens the Error reports review screen instead of the bug form.
+    let queued = apply_recovery_report(move sample("recovery"), 2, "")
+    assert !queued.recovery_prompt && !queued.report_open && queued.error_reports_open
     let scene = ui.Scene.open<Msg>(2048, 1440.0, 860.0)
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)

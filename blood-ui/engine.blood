@@ -14,6 +14,7 @@ extern service Engine {
     fn close() -> i32 = "cs_close"
     fn start_over() -> i32 = "cs_start_over"
     fn self_check(report: [u8]) -> i32 = "cs_self_check"
+    fn support_cli() -> i32 = "cs_support_cli"
     fn report_set(field: i32, data: [u8]) -> i32 = "cs_report_set"
     fn report_set_stage(stage: i32) -> i32 = "cs_report_set_stage"
     fn report_missing() -> i32 = "cs_report_missing"

@@ -4,11 +4,7 @@
 //! Free-form report text stays in memory (or the clipboard when the user chooses Copy report or
 //! the link is too long). It is never passed to [`Diagnostics`] and never written to a diagnostic
 //! file or bundle.
-use std::{
-    fmt::Write as _,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fmt::Write as _, fs, path::Path};
 
 use super::{DiagnosticBundle, Diagnostics, build_bundle, crash_tag, current, issue_prefill};
 
@@ -116,8 +112,8 @@ pub fn report_text(form: &ReportForm, bundle: &DiagnosticBundle) -> String {
     out.push_str(&bundle.preview());
     out.push_str(
         "\nTo attach the bundle: choose Save bundle in Report a problem and attach the saved zip \
-         to the GitHub issue. If the app will not start, run `rust-app --diagnostic-bundle <path>` \
-         (see docs/support-intake.md).\n",
+         to the GitHub issue. If the app will not start, run `CleanSlate.exe --diagnostic-bundle \
+         <path>` (see docs/support-intake.md).\n",
     );
     out
 }
@@ -268,14 +264,6 @@ pub fn default_bundle_file_name() -> String {
         .map(|age| age.as_secs())
         .unwrap_or(0);
     format!("cleanslate-diagnostics-{seconds}.zip")
-}
-
-/// Open the system save dialog for a new diagnostic bundle zip.
-pub fn choose_bundle_path() -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .add_filter("Zip archive", &["zip"])
-        .set_file_name(default_bundle_file_name())
-        .save_file()
 }
 
 /// Write a bundle zip to `path`, never replacing an existing file.
