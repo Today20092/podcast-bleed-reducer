@@ -1,7 +1,8 @@
 # Ship the next stable release from main
 
-Status: open
-Readiness: ready-for-human
+Status: claimed
+Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
+Readiness: ready-for-agent
 Type: release
 Blocked by: none
 Related: 74
@@ -29,3 +30,9 @@ Each step needs the owner's authorization for this release: promotion, tagging a
   - The Windows descriptor `…windows-x64.zip.update.json` names the same ZIP hash and is unsigned.
   - The Mac package first failed to link (`___isPlatformVersionAtLeast`); PR #101 fixed it before the tag.
   - Not run: clean offline Windows launch, Windows Sandbox smoke test, import/audition/save/export by hand, real-device playback, listening, and any hands-on Mac or Linux check. The packages passed only the automated self-checks in CI.
+- 2026-12-30 owner decision: release 2.0.0 now with the Blood window, "update the README, … update the repository, merge everything", and update the pictures. Windows only. No public version has an updater and the new window has none, so 2.0.0 needs no signature: the unsigned descriptor stays with the draft files and nothing reads it.
+- 2026-12-30 candidate `c593ff7b`, before the speed work is merged:
+  - `scripts/check.ps1 -Local` passes. `scripts/test-ci.ps1`, `test-release-status.ps1` and `test-packaging.ps1` pass. Website: 4 tests, `astro check` and build pass.
+  - `scripts/package.ps1 -Version 2.0.0` makes a 17 MB ZIP and `check-package.ps1` passes. Unzipped with only `System32` on the path, the self-check passes. The program has the icon, version 2.0.0 and no console window.
+  - Windows Sandbox without network and graphics card: the self-check passes and the window opens (`scripts/sandbox-smoke.ps1` now saves a picture of it).
+  - Real window with a synthetic three-person podcast (computer voices): the analysis found 10 examples and one track per person. C moves the play line to the mouse, holding it follows, letting go stops. That costs 4 % of one core when stopped and 14 % while playing.
