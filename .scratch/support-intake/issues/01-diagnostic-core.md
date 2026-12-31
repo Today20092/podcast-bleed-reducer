@@ -1,6 +1,7 @@
 # Diagnostic core: redacted log, breadcrumbs and crash record
 
-Status: open
+Status: claimed
+Assignee: t3/406caed8
 Readiness: ready-for-agent
 Type: feature
 Blocked by: none
@@ -24,7 +25,15 @@ The engine keeps a small, private, local record of what the app did and what fai
 
 ## Acceptance
 
-- [ ] Triggering a test panic writes a crash record with redacted message, app frames and signature; no private fixture string appears.
-- [ ] Log and breadcrumbs rotate/prune within caps; entries redact paths and names before writing.
-- [ ] Both GUI entry points install the hooks; normal startup adds no visible UI change.
-- [ ] Focused tests pass and `scripts/check.ps1 -Local -Fast` passes; ticket records commands and results.
+- [x] Triggering a test panic writes a crash record with redacted message, app frames and signature; no private fixture string appears.
+- [x] Log and breadcrumbs rotate/prune within caps; entries redact paths and names before writing.
+- [x] Both GUI entry points install the hooks; normal startup adds no visible UI change.
+- [x] Focused tests pass and `scripts/check.ps1 -Local -Fast` passes; ticket records commands and results.
+
+## Comments
+
+- Implemented `src/support/` (single owner `Diagnostics`): rotating redacted log (`clean.log` + 2 rotated, 256 KiB each), 64-entry breadcrumb ring, panic hook and explicit `record_fatal`, crash JSON with stable signature (version family + class + site), emphasized app frames, full redacted backtrace, commit/tag metadata, startup pruning (20 crash files, 30 days), and redaction (`<user>`, `<project>`, `<recording>`, `<path>`, `<token>`). Wired app breadcrumbs for import, analysis, export, project open/save and settings changed by name; recording/project names are registered on load. Hooks install from `src/main.rs` and `cs_open` in `crates/engine-ffi/src/lib.rs` (idempotent). Added `docs/support-intake.md` with folder, privacy rules and upcoming bundle/CLI fallback (`--diagnostic-bundle <path>`).
+- Ran `pwsh -NoProfile -File scripts/check.ps1 -Local -Test support::` -> 8 passed (5 diagnostics + 3 redaction tests with the sensitive fixture).
+- Ran `pwsh -NoProfile -File scripts/check.ps1 -Local -Fast` -> fmt/clippy pass, 348 lib tests passed, 13 ignored (one earlier run hit the existing Windows `updater::transaction::tests::parent_wait_ignores_path_casing_and_closes_its_handle_on_unwind` handle-release flake; rerun passed).
+- Ran `pwsh -NoProfile -File scripts/check.ps1 -Local` -> all script checks, fmt, clippy, headless `--no-default-features` check, all non-ignored tests and ownership-model tests passed.
+- Not verified: hands-on Blood UI startup (UI unchanged; hook call is one line in `cs_open`); bundle zip and `--diagnostic-bundle` CLI are left to ticket 02, only documented here.

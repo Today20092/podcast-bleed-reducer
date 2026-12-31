@@ -43,6 +43,7 @@ unsafe fn output<'a, T>(data: *mut T, len: usize) -> &'a mut [T] {
 /// See [`input`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cs_open(path: *const u8, len: usize) -> i32 {
+    rust_app::support::install();
     // SAFETY: same contract.
     let Ok(path) = std::str::from_utf8(unsafe { input(path, len) }) else {
         return 0;

@@ -57,6 +57,7 @@ mod speech_level;
 mod split_take;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code, unused_imports))]
 mod storage;
+pub mod support;
 mod temporal_ownership;
 mod timebase;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]

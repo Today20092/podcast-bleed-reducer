@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() -> iced::Result {
+    rust_app::support::install();
     if let Some(code) = rust_app::updater::cli() {
         std::process::exit(code);
     }
