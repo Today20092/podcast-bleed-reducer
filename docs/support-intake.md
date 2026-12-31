@@ -44,6 +44,16 @@ Both GUI entry points install the diagnostics hooks:
 
 Installing again is harmless. Startup only creates or prunes files under the diagnostic folder, so the window looks the same as before. A panic or explicit fatal error records a crash file even when it happens before the window opens.
 
+## Unexpected exit prompt
+
+A GUI run writes `diagnostics/running.json` when it opens and removes it on a clean exit. If that marker is still there on the next start, or a newer crash record was never offered, the engine returns one prompt for the Blood window: **CleanSlate closed unexpectedly last time. Report it?** It appears as a dismissible banner over the normal screen, so it never blocks playback, project loading or the rest of the window.
+
+- **Report it** opens the report flow with **Actual behavior** prefilled from the redacted crash message and signature, and the newest crash included in the bundle.
+- **Dismiss** hides the banner. The engine remembers the crash signature and app version in `diagnostics/recovery.json`, so the same crash is offered at most once; a newer crash signature or app version prompts once again. Repeated unexpected exits without a crash record are also offered once per version.
+- Markers older than 30 days, crash records older than 30 days and crash records beyond the 20 newest are pruned.
+- Startup failures before the window opens (for example the installation lock failure or an engine open failure) write a startup crash record. The next successful launch offers it even when no running marker was written. When the window will not open at all, the `--diagnostic-bundle` CLI fallback below still works.
+- The shipped Blood window shows the prompt. The Iced window records the marker, startup failures and clean exits, but has no prompt dialog of its own.
+
 ## Diagnostic bundle
 
 The engine turns the local diagnostic record into one text-only zip. It never contains audio, screenshots, project files or raw paths, and it is only created when the user saves it or runs the CLI fallback. A plain-text preview of the exact same contents is available to the UI and printed by the CLI before anything is shared.

@@ -1,6 +1,7 @@
 //! C functions over `rust_app::app::engine` for the Blood interface.
 //! One engine, used from the window's thread only.
 use rust_app::app::engine::{Engine, Missing};
+use rust_app::support::RecoveryPrompt;
 use rust_app::support::report::{self, ReportForm};
 use std::cell::RefCell;
 use std::sync::mpsc;
@@ -8,6 +9,19 @@ use std::sync::mpsc;
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     static REPORT: RefCell<ReportState> = RefCell::new(ReportState::default());
+    static RECOVERY: RefCell<RecoveryState> = RefCell::new(RecoveryState::default());
+}
+
+#[derive(Default)]
+struct RecoveryState {
+    prompt: Option<RecoveryPrompt>,
+}
+
+fn with_recovery<T>(otherwise: T, work: impl FnOnce(&mut RecoveryState) -> T) -> T {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        RECOVERY.with_borrow_mut(work)
+    }));
+    outcome.unwrap_or(otherwise)
 }
 
 enum SaveOutcome {
@@ -90,13 +104,67 @@ pub unsafe extern "C" fn cs_open(path: *const u8, len: usize) -> i32 {
     rust_app::support::install();
     // SAFETY: same contract.
     let Ok(path) = std::str::from_utf8(unsafe { input(path, len) }) else {
+        rust_app::support::record_fatal("startup", "The project path was not valid text.");
         return 0;
     };
     let path = (!path.is_empty()).then(|| path.into());
     let opened = std::panic::catch_unwind(|| Engine::open(path));
     let Ok(engine) = opened else { return 0 };
     ENGINE.with_borrow_mut(|slot| *slot = Some(engine));
+    let prompt = std::panic::catch_unwind(rust_app::support::begin_run).unwrap_or(None);
+    RECOVERY.with_borrow_mut(|state| state.prompt = prompt);
     1
+}
+
+/// 1 when the next-launch crash recovery prompt is waiting to be shown.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_recovery_prompt() -> i32 {
+    with_recovery(0, |state| i32::from(state.prompt.is_some()))
+}
+
+/// UTF-8 recovery text. `what`: 0 prompt question, 1 prefilled report "Actual behavior".
+/// Returns the total byte length and writes as much as fits in `out`.
+///
+/// # Safety
+/// See [`output`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_recovery_text(what: i32, out: *mut u8, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let out = unsafe { output(out, len) };
+    let text = with_recovery(String::new(), |state| match state.prompt.as_ref() {
+        Some(prompt) => match what {
+            0 => prompt.message.to_owned(),
+            1 => prompt.actual.clone(),
+            _ => String::new(),
+        },
+        None => String::new(),
+    });
+    let fits = text.floor_char_boundary(out.len());
+    out[..fits].copy_from_slice(&text.as_bytes()[..fits]);
+    text.len() as i32
+}
+
+/// Answer the recovery prompt. 0 opens the report flow preloaded with the crash and clears the
+/// prompt (returns 1); 1 dismisses it (returns 0). Dismissal is already saved for the same
+/// crash signature/version.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_recovery_act(what: i32) -> i32 {
+    with_recovery(0, |state| {
+        let Some(prompt) = state.prompt.take() else {
+            return 0;
+        };
+        if what != 0 {
+            return 0;
+        }
+        let stage = prompt.report_stage();
+        let actual = prompt.actual;
+        REPORT.with_borrow_mut(|report| {
+            *report = ReportState::default();
+            report.form.actual = actual;
+            report.form.stage = stage;
+        });
+        1
+    })
 }
 
 /// Collect background work and return the stage (`Stage` as a number).
@@ -494,7 +562,11 @@ pub extern "C" fn cs_start_over() -> i32 {
 /// Finish saving before the program ends. Returns 0 when the latest changes were not saved.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_close() -> i32 {
-    with(1, |engine| i32::from(engine.close()))
+    let closed = with(0, |engine| i32::from(engine.close()));
+    if closed == 1 {
+        rust_app::support::finish_clean();
+    }
+    closed
 }
 
 #[cfg(test)]
@@ -515,6 +587,19 @@ mod tests {
         let mut buffer = vec![0u8; needed as usize];
         // SAFETY: the buffer is writable and has the reported length.
         let written = unsafe { cs_report_text(what, buffer.as_mut_ptr(), buffer.len()) };
+        assert_eq!(written, needed);
+        String::from_utf8(buffer).unwrap()
+    }
+
+    fn recovery_text(what: i32) -> String {
+        // SAFETY: a null buffer with length 0 asks for the required size.
+        let needed = unsafe { cs_recovery_text(what, std::ptr::null_mut(), 0) };
+        if needed <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u8; needed as usize];
+        // SAFETY: the buffer is writable and has the reported length.
+        let written = unsafe { cs_recovery_text(what, buffer.as_mut_ptr(), buffer.len()) };
         assert_eq!(written, needed);
         String::from_utf8(buffer).unwrap()
     }
@@ -560,6 +645,25 @@ mod tests {
         save_report_bundle(&zip_path).unwrap();
         assert!(fs::metadata(&zip_path).unwrap().len() > 0);
         assert!(save_report_bundle(&zip_path).is_err());
+
+        // Recovery prompt FFI: preloads the report with the crash text and clears the prompt.
+        assert_eq!(cs_recovery_prompt(), 0);
+        RECOVERY.with_borrow_mut(|state| {
+            state.prompt = Some(RecoveryPrompt {
+                message: rust_app::support::PROMPT_MESSAGE,
+                signature: Some("a".repeat(64)),
+                actual: "CleanSlate closed unexpectedly last time.\nCrash signature: [crash:aaa]"
+                    .into(),
+            })
+        });
+        assert_eq!(cs_recovery_prompt(), 1);
+        assert!(recovery_text(0).contains("closed unexpectedly"));
+        assert!(recovery_text(1).contains("[crash:aaa]"));
+        assert_eq!(cs_recovery_act(0), 1);
+        assert_eq!(cs_recovery_prompt(), 0);
+        assert_eq!(cs_report_missing(), 3, "steps and expected are still empty");
+        assert_eq!(cs_report_set_stage(8), 8);
+        assert!(report_text(0).contains("CleanSlate closed unexpectedly last time."));
 
         let _ = fs::remove_dir_all(&dir);
     }

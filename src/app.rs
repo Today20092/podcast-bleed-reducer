@@ -2654,6 +2654,7 @@ impl CleanSlateApp {
             }
         }
         self.stop_audition();
+        crate::support::finish_clean();
         iced::exit()
     }
     fn update_action(&mut self, command: Command) -> Task<Message> {
@@ -2871,6 +2872,7 @@ impl CleanSlateApp {
         }
         if let Message::UpdateHealthChecked(result) = message {
             if let Err(error) = result {
+                crate::support::record_fatal("startup", &error);
                 self.messages.push(error);
                 return iced::exit();
             }

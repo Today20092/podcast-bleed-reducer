@@ -372,6 +372,56 @@ test "Report a problem is reachable from the import and listening screens" {
     }
 }
 
+test "the crash recovery prompt is a dismissible banner over the normal screen" {
+    let sample_state = sample("recovery")
+    assert sample_state.recovery_prompt && sample_state.recovery_text.contains("closed unexpectedly")
+    assert sample_state.recovery_actual.contains("Crash signature")
+    for screen in ["import", "listen"] {
+        for size in 0..3 {
+            let w: f32 = if size == 0 { 1280.0 } else if size == 1 { 1920.0 } else { 2560.0 }
+            let h: f32 = if size == 0 { 680.0 } else if size == 1 { 1040.0 } else { 1400.0 }
+            let s = sample(screen)
+            s.recovery_prompt = true
+            s.recovery_text = "CleanSlate closed unexpectedly last time. Report it?"
+            let scene = ui.Scene.open<Msg>(2048, w, h)
+            let shell = ui.Window.headless(.Dark)
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            let page = ui.Id.root().child("page")
+            let banner = page.child("recovery").child("body")
+            assert scene.rect_of(banner.child("question")).is_some()
+            for key in ["report", "dismiss"] {
+                let button = banner.child(key).child("action")
+                assert scene.rect_of(button) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+            }
+            // The normal screen stays drawn and usable under the banner.
+            let under = if screen == "import" { page.child("centre") } else { page.child("work") }
+            assert scene.rect_of(under).is_some()
+            // Dismissing hides the banner and leaves the screen in place.
+            s.recovery_prompt = false
+            let gone = ui.Scene.open<Msg>(2048, w, h)
+            let _ = gone.step_with(s, mut shell, ui.OutlineText {}, draw)
+            assert gone.rect_of(page.child("recovery")).is_none()
+            assert gone.rect_of(under).is_some()
+        }
+    }
+}
+
+test "Report it preloads the report form with the crash text and stage" {
+    let s = sample("recovery")
+    let actual = s.recovery_actual.clone()
+    preload_report(mut s, actual, "preview text")
+    assert !s.recovery_prompt && s.report_open
+    assert s.report_stage == 8 && s.report_stages.len() == 9
+    assert s.report_actual.contains("Crash signature")
+    assert s.report_preview == "preview text"
+    let scene = ui.Scene.open<Msg>(2048, 1440.0, 860.0)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let report = ui.Id.root().child("page").child("report")
+    assert scene.rect_of(report.child("body").child("form-side").child("form").child("actual")).is_some()
+    assert scene.rect_of(report.child("body").child("preview").child("preview-scroll").child("preview-text")).is_some()
+}
+
 test "play brings the play line back into sight and leaves the view alone otherwise" {
     let s = sample("listen")
     s.view = Spot { start: 100.0, end: 200.0 }

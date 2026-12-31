@@ -19,6 +19,9 @@ extern service Engine {
     fn report_missing() -> i32 = "cs_report_missing"
     fn report_text(what: i32, mut out: [u8]) -> i32 = "cs_report_text"
     fn report_act(what: i32) -> i32 = "cs_report_act"
+    fn recovery_prompt() -> i32 = "cs_recovery_prompt"
+    fn recovery_text(what: i32, mut out: [u8]) -> i32 = "cs_recovery_text"
+    fn recovery_act(what: i32) -> i32 = "cs_recovery_act"
 }
 
 /// What `tick` returns.
@@ -63,6 +66,17 @@ pub fn engine_report(what: i32) -> str needs { Engine } {
     if needed <= 0 { return "" }
     let bytes = Vec.filled<u8>(needed.to_u64(), 0)
     let got = Engine.report_text(what, mut bytes)
+    if got <= 0 { return "" }
+    try { std.text.from_utf8(bytes.slice(0, got.to_u64()))? } catch { std.Malformed { .. } => "" }
+}
+
+/// Crash recovery text: 0 prompt question, 1 prefilled "Actual behavior".
+pub fn engine_recovery(what: i32) -> str needs { Engine } {
+    let probe = Vec.filled<u8>(1, 0)
+    let needed = Engine.recovery_text(what, mut probe)
+    if needed <= 0 { return "" }
+    let bytes = Vec.filled<u8>(needed.to_u64(), 0)
+    let got = Engine.recovery_text(what, mut bytes)
     if got <= 0 { return "" }
     try { std.text.from_utf8(bytes.slice(0, got.to_u64()))? } catch { std.Malformed { .. } => "" }
 }

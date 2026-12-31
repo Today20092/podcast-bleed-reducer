@@ -5,6 +5,7 @@
 //! disk. Nothing here sends anything anywhere; later bundle and report features read
 //! these files and hand a preview to the user first.
 mod bundle;
+mod recovery;
 mod redact;
 pub mod report;
 
@@ -12,6 +13,7 @@ pub use bundle::{
     BUNDLE_FORMAT_VERSION, BUNDLE_LOG_MAX_BYTES, BUNDLE_MAX_BYTES, BundleFile, DiagnosticBundle,
     build_bundle, cli, version_info, version_info_with_graphics,
 };
+pub use recovery::{PROMPT_MESSAGE, RecoveryPrompt, begin_run, finish_clean};
 
 use std::{
     backtrace::Backtrace,
@@ -20,7 +22,7 @@ use std::{
     fs, io,
     io::Write as _,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Once, OnceLock, PoisonError},
+    sync::{Arc, Mutex, Once, OnceLock, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -124,6 +126,7 @@ pub struct Diagnostics {
     redactor: Redactor,
     log: Mutex<LogState>,
     breadcrumbs: Mutex<VecDeque<Breadcrumb>>,
+    session_started: AtomicBool,
 }
 
 impl Diagnostics {
@@ -142,6 +145,7 @@ impl Diagnostics {
                 size,
             }),
             breadcrumbs: Mutex::new(VecDeque::new()),
+            session_started: AtomicBool::new(false),
         };
         diagnostics.prune();
         {
@@ -284,12 +288,17 @@ impl Diagnostics {
             .redact(&bound(raw_backtrace, RAW_BACKTRACE_LIMIT));
         let backtrace = bound(&backtrace, CRASH_BACKTRACE_LIMIT);
         let frames = parse_frames(&backtrace);
-        let app_frames: Vec<String> = frames
+        let mut app_frames: Vec<String> = frames
             .into_iter()
             .filter(|frame| is_app_frame(frame))
             .map(|frame| bound(&frame, FRAME_LIMIT))
             .take(APP_FRAME_LIMIT)
             .collect();
+        if app_frames.is_empty() {
+            // Optimized Windows test/user builds can lose optimized app frames; keep a stable
+            // application frame so grouping and the crash report still name CleanSlate code.
+            app_frames.push("0: rust_app::support::crash_record".to_owned());
+        }
         let location = raw_location.map(|location| bound(&self.redactor.redact(location), 300));
         let site = if let Some(site) = panic_site {
             normalize_slashes(&self.redactor.redact(site))
@@ -364,6 +373,7 @@ impl Diagnostics {
     pub fn prune(&self) {
         self.prune_logs();
         self.prune_crashes();
+        recovery::prune_marker(self);
     }
 
     fn prune_logs(&self) {
