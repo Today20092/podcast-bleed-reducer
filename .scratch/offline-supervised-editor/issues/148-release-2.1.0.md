@@ -41,4 +41,4 @@ Hands-on check of `dist/CleanSlate-2.1.0-windows-x64/CleanSlate.exe`, built from
 - `--diagnostic-bundle` wrote a bundle without names, folders or the computer name.
 - The fields of the GitHub link match the bug form. **Open GitHub issue**, **Save bundle** and **Copy report** were not clicked: they use the owner's browser, a system dialog and the clipboard. Tests cover them.
 
-Not done: Windows Sandbox, listening, a two-hour session and a screen reader. `vp check` still reports three type-assertion lint findings in the receiver. A panic inside a dependency names no source line, because its path is redacted.
+`check.ps1 -Local` passed on `ba86d897`. Not done: Windows Sandbox, listening, a two-hour session and a screen reader. `vp check` still reports three type-assertion lint findings in the receiver. A panic inside a dependency names no source line, because its path is redacted.
