@@ -17,7 +17,7 @@ const FIELDS = new Set([
 type Report = {
 	error_class: string;
 	signature: string;
-	app_frames: string[];
+	app_frames: Array<string>;
 	app_version: string;
 	commit: string | null;
 	os: string;
@@ -25,11 +25,11 @@ type Report = {
 };
 
 function text(value: unknown, max: number): string | null {
-	if (typeof value !== "string") return null;
+	if (typeof value !== "string") {return null;}
 	const trimmed = value.trim();
-	if (trimmed.length === 0 || trimmed.length > max) return null;
+	if (trimmed.length === 0 || trimmed.length > max) {return null;}
 	// Keep stored reports to printable text.
-	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+	if (/[\u0000-\u001f\u007f]/.test(trimmed)) {return null;}
 	return trimmed;
 }
 
@@ -39,34 +39,32 @@ function parseReport(body: unknown): Report | string {
 	}
 	const record = body as Record<string, unknown>;
 	for (const key of Object.keys(record)) {
-		if (!FIELDS.has(key)) return `unexpected field: ${key}`;
+		if (!FIELDS.has(key)) {return `unexpected field: ${key}`;}
 	}
 	const error_class = text(record.error_class, 64);
-	if (error_class === null) return "error_class is required";
+	if (error_class === null) {return "error_class is required";}
 	const signature = text(record.signature, 64);
 	if (signature === null || !SIGNATURE.test(signature)) {
 		return "signature must be 64 lowercase hex characters";
 	}
 	const app_version = text(record.app_version, 40);
-	if (app_version === null) return "app_version is required";
+	if (app_version === null) {return "app_version is required";}
 	const os = text(record.os, 40);
-	if (os === null) return "os is required";
+	if (os === null) {return "os is required";}
 	const arch = text(record.arch, 40);
-	if (arch === null) return "arch is required";
+	if (arch === null) {return "arch is required";}
 	const commit =
-		record.commit === undefined || record.commit === null
-			? null
-			: text(record.commit, 80);
+		record.commit === undefined || record.commit === null ? null : text(record.commit, 80);
 	if (record.commit !== undefined && record.commit !== null && commit === null) {
 		return "commit must be a short string or null";
 	}
 	if (!Array.isArray(record.app_frames) || record.app_frames.length > 20) {
 		return "app_frames must be an array of at most 20 frames";
 	}
-	const app_frames: string[] = [];
+	const app_frames: Array<string> = [];
 	for (const frame of record.app_frames) {
 		const line = text(frame, 512);
-		if (line === null) return "app_frames entries must be short strings";
+		if (line === null) {return "app_frames entries must be short strings";}
 		app_frames.push(line);
 	}
 	return {
@@ -120,11 +118,9 @@ export default {
 		const now = new Date().toISOString();
 		const suffix = crypto.randomUUID().slice(0, 8);
 		const key = `report:${now}:${report.signature.slice(0, 16)}:${suffix}`;
-		await env.REPORTS.put(
-			key,
-			JSON.stringify({ received_at: now, ...report }),
-			{ expirationTtl: RETENTION_SECONDS },
-		);
+		await env.REPORTS.put(key, JSON.stringify({ received_at: now, ...report }), {
+			expirationTtl: RETENTION_SECONDS,
+		});
 		return json({ ok: true }, 202);
 	},
 } satisfies ExportedHandler<Env>;

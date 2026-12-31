@@ -14,9 +14,9 @@ This page is the public overview, last reviewed on 2026-12-31. The [active map](
 
 The owner paused both plugins on 2026-12-14 to rethink them. [Paused plugins](docs/product-workspaces.md) says where their source and tickets are.
 
-## Now: 2.0
+## Now: 2.1
 
-2.0 replaces the desktop window with a simpler one in four steps, and the app finds the example moments by itself. The [release notes](docs/release-notes.md) list the changes. [Ticket 129](.scratch/offline-supervised-editor/issues/129-next-stable-release.md) tracks the release.
+2.0 replaced the desktop window with a simpler one in four steps, and the app finds the example moments by itself ([2.0.0 notes](docs/release-notes-2.0.md)). 2.1 adds problem reports from inside the app and a reminder after a crash ([2.1.0 notes](docs/release-notes.md)). [Ticket 148](.scratch/offline-supervised-editor/issues/148-release-2.1.0.md) tracks the release.
 
 ## Next for the new window
 
