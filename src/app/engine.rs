@@ -400,10 +400,12 @@ impl Engine {
         self.settle_sound();
     }
 
-    /// Return every sound setting to its normal value.
+    /// Return every sound setting to its normal value, as one undo step.
     pub fn reset_sound(&mut self) {
+        // `Message::ResetSound` saves each setting as its own step.
         for setting in SOUND {
-            self.send(Message::ResetSound(setting));
+            let normal = setting.value(Default::default());
+            setting.set(&mut self.0.preview_parameters, normal);
         }
         self.settle_sound();
     }
@@ -590,6 +592,8 @@ fn ticks(seconds: f64) -> crate::TimePosition {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    mod sequences;
 
     mod fixture {
         use crate as rust_app;
