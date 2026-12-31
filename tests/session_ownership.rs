@@ -1,6 +1,8 @@
 use rust_app::{OwnershipTrainingSettings, SessionOwnershipCache, TICKS_PER_SECOND, TimeRange};
 #[path = "common/supervised_fixture.rs"]
 mod fixture;
+#[path = "common/reply_guard.rs"]
+mod quiet_reply_trial;
 use fixture::{session, session_gain};
 
 #[test]

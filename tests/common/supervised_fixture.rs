@@ -704,10 +704,24 @@ pub fn short_reply_session() -> RoomFixture {
             evaluation_only: false,
         },
         TruthInterval {
+            label: "bleed_before_reply",
+            start: ticks_ms(3424),
+            end: ticks_ms(3776),
+            active: vec![0],
+            evaluation_only: true,
+        },
+        TruthInterval {
             label: "heldout_short_reply",
             start: ticks_ms(3800),
             end: ticks_ms(4080),
             active: vec![0, 1],
+            evaluation_only: true,
+        },
+        TruthInterval {
+            label: "bleed_after_reply",
+            start: ticks_ms(4096),
+            end: ticks_ms(4576),
+            active: vec![0],
             evaluation_only: true,
         },
         TruthInterval {
@@ -745,6 +759,10 @@ pub fn measure_delay_samples(
     let end = (end_ms * 16) as usize;
     let sa = a.read_frames(start..end).unwrap();
     let sb = b.read_frames(start..end).unwrap();
+    best_delay(&sa, &sb, max_lag)
+}
+
+pub(super) fn best_delay(sa: &[f32], sb: &[f32], max_lag: isize) -> (isize, f32) {
     let mut best = (0_isize, 0.0_f32);
     for lag in -max_lag..=max_lag {
         let s = (-lag).max(0) as usize;
@@ -766,4 +784,86 @@ pub fn measure_delay_samples(
         }
     }
     best
+}
+
+/// Host bleeds loudly into mic 1 while a brief quiet guest reply is local to mic 1.
+#[allow(dead_code)]
+pub fn reply_challenge_session() -> RoomFixture {
+    let rate = 16_000_u32;
+    let len = rate as usize * 8;
+    let s0 = active_envelope(
+        len,
+        rate,
+        &[
+            (600, 1600, 1.0),
+            (3400, 4400, 1.0),
+            (5100, 6000, 1.0),
+            (6500, 7600, 1.0),
+        ],
+        &seeded_noise(len, 313131, 0.30),
+    );
+    let s1 = active_envelope(
+        len,
+        rate,
+        &[(2000, 3000, 0.55), (5300, 5800, 0.55), (7000, 7320, 0.55)],
+        &seeded_noise(len, 424242, 0.16),
+    );
+    let rir10 = room_impulse_response(rate, 180, 32, 0.14);
+    let rir01 = room_impulse_response(rate, 220, 26, 0.45);
+    let mut t0 = s0.clone();
+    let mut t1 = s1.clone();
+    convolve_into(&s1, &rir10, &mut t0);
+    convolve_into(&s0, &rir01, &mut t1);
+    let truth = vec![
+        TruthInterval {
+            label: "room",
+            start: ticks_ms(0),
+            end: ticks_ms(450),
+            active: vec![],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "solo0",
+            start: ticks_ms(600),
+            end: ticks_ms(1600),
+            active: vec![0],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "solo1",
+            start: ticks_ms(2000),
+            end: ticks_ms(3000),
+            active: vec![1],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "heldout_bleed_alone",
+            start: ticks_ms(3400),
+            end: ticks_ms(4400),
+            active: vec![0],
+            evaluation_only: true,
+        },
+        TruthInterval {
+            label: "reflection_tail",
+            start: ticks_ms(4440),
+            end: ticks_ms(4620),
+            active: vec![],
+            evaluation_only: true,
+        },
+        TruthInterval {
+            label: "heldout_overlap",
+            start: ticks_ms(5300),
+            end: ticks_ms(5800),
+            active: vec![0, 1],
+            evaluation_only: true,
+        },
+        TruthInterval {
+            label: "challenge_reply",
+            start: ticks_ms(7000),
+            end: ticks_ms(7320),
+            active: vec![0, 1],
+            evaluation_only: true,
+        },
+    ];
+    write_room_fixture(rate, vec![t0, t1], truth)
 }
