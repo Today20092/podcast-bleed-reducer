@@ -28,7 +28,7 @@ These were in the 1.0.0 window: your own shortcuts, a light theme, Save as, one 
 
 ## What was checked
 
-Automated tests passed on Windows, and the packaged app checked itself: analysis, saving and opening a project, and export. The window was tested with real mouse and keyboard messages. Not done: a listening test by several people, a two-hour recording in the new window, a test on a clean computer, and a test with a screen reader.
+Automated tests passed on Windows, and the packaged app checked itself: analysis, saving and opening a project, and export. It did the same in Windows Sandbox, a clean Windows without a network, where its window also opened. The window was tested with real mouse and keyboard messages. Not done: a listening test by several people, a two-hour recording in the new window, choosing files through the real Windows file window with this exact package, and a test with a screen reader.
 
 The Windows package is not signed, so Windows may show a warning. Quiet speech under another voice can be taken for bleed: listen to **Removed** before you export.
 
