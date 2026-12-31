@@ -1,4 +1,5 @@
 ---
+import Icon from '@/components/ui/Icon.astro';
 import { buildLanes, COLUMNS, SECONDS } from '@/lib/demo-lanes';
 import type { Download, Release } from '@/lib/releases';
 import { site } from '@/data/site';
@@ -25,7 +26,12 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
     <h1 id="hero-title">Turn down microphone bleed.</h1>
-    <p class="lede">Free, offline app for multitrack podcasts. Import your tracks, check a few moments, export.</p>
+    <div class="lede">
+      <p>Free, offline app for multitrack podcasts. Import your tracks, check a few moments, export.</p>
+      <p class="star">
+        Open source. <a href={site.repoUrl}><Icon name="star" />Star on GitHub</a>
+      </p>
+    </div>
   </div>
 
   <div class="wrap console" data-mode="original">
@@ -84,7 +90,6 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           data-hero-download
           data-downloads={JSON.stringify(direct)}
           data-version={version}
-          data-repo={site.repoUrl}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
           <span data-label>Download CleanSlate {version}</span>
@@ -93,9 +98,13 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l13-8Z"></path></svg>
           Watch the 7-minute demo
         </a>
-        <a class="star" href={site.repoUrl}>☆ Star on GitHub</a>
-        <p class="thanks" role="status" data-thanks></p>
       </div>
+    </div>
+    <div class="thanks" role="status">
+      <p class="star" data-star-thanks hidden>
+        Your download has started. If CleanSlate helps you,
+        <a href={site.repoUrl}><Icon name="star" />star it on GitHub</a>
+      </p>
     </div>
   </div>
 </section>
@@ -209,20 +218,6 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     button.href = match.url;
     button.querySelector('[data-label]')!.textContent = `Download for ${match.platform} · ${button.dataset.version}`;
   }
-
-  // After a download starts, ask for a star beside the button that was used.
-  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-hero-download], .downloads .button')) {
-    link.addEventListener('click', () => {
-      if (!/\.(zip|dmg|AppImage)$/.test(link.pathname)) return;
-      const star = Object.assign(document.createElement('a'), {
-        href: button.dataset.repo,
-        textContent: 'star it on GitHub',
-      });
-      link.parentElement!
-        .querySelector('[data-thanks]')!
-        .replaceChildren('Your download has started. If CleanSlate helps you, ', star, '.');
-    });
-  }
 </script>
 
 <style>
@@ -252,6 +247,34 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
     margin: 0;
     font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
     color: var(--muted-foreground);
+  }
+  .lede p {
+    margin: 0;
+  }
+  .star:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.4rem;
+    font-size: 1rem;
+  }
+  .star a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.75rem;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .star :global(.icon) {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+  .thanks p {
+    justify-content: flex-end;
+    margin: 0;
+    padding: 0 1rem 0.75rem;
+    background: var(--surface-raised);
   }
   .console {
     margin-top: clamp(2rem, 4vw, 2.75rem);
