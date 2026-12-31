@@ -48,6 +48,8 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32
 [dev-dependencies]
 iced_test = "=0.14.0"
 iced_tiny_skia = "=0.14.1"
+# Random action sequences. Tests only; not on crates.io.
+tear-pbt = { git = "https://github.com/anomalyco/tear", tag = "v0.4.0" }
 
 [[example]]
 name = "pan-drawing-probe"
