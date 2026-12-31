@@ -144,10 +144,92 @@ test "a track and its examples share a colour" {
 
 test "a short example is wide enough for its icon and stays inside the lane" {
     let all = Spot { start: 0.0, end: 600.0 }
-    let first = mark(all, Example { id: 1.0, start: 0.0, end: 1.0, talking: 1, origin: 1 }, 600.0)
+    let first = mark(all, Example { id: 1.0, start: 0.0, end: 1.0, talking: 1, origin: 1 }, 600.0, 1.0)
     assert first.x == 0.0 && first.w == STRIP - 2.0
-    let last = mark(all, Example { id: 1.0, start: 599.0, end: 600.0, talking: 1, origin: 1 }, 600.0)
+    let last = mark(all, Example { id: 1.0, start: 599.0, end: 600.0, talking: 1, origin: 1 }, 600.0, 1.0)
     assert last.x + last.w == 600.0
-    let long = mark(all, Example { id: 1.0, start: 100.0, end: 200.0, talking: 1, origin: 0 }, 600.0)
+    let long = mark(all, Example { id: 1.0, start: 100.0, end: 200.0, talking: 1, origin: 0 }, 600.0, 1.0)
     assert long.x == 100.0 && long.w == 100.0
+}
+
+test "the page grows with the window and shrinks before a control is cut off" {
+    assert fit(1440.0, 860.0) == 1.0 && fit(1300.0, 700.0) == 1.0
+    assert std.f32.abs(fit(2560.0, 1400.0) - 1.3) < 0.001 && fit(2880.0, 1720.0) == 1.5
+    // A very wide window shows more sound, not larger letters.
+    assert fit(3440.0, 860.0) == 1.0
+    for w in 10..40 { for h in 6..22 {
+        let (a, b) = (w.to_f32() * 100.0, h.to_f32() * 100.0)
+        assert a / fit(a, b) >= LEAST_W - 0.1 && b / fit(a, b) >= LEAST_H - 0.1
+    } }
+}
+
+/// How many play lines are drawn: white, narrow and as tall as a track.
+fn play_lines(s: State, w: f32, h: f32) -> u64 {
+    let scene = ui.Scene.open<Msg>(2048, w, h)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let z = fit(w, h)
+    let count: u64 = 0
+    for q in shell.core.fb.quads {
+        let (at, ink) = (std.simd.f32x4.to_array(q.rect), std.simd.f16x4.to_array(q.fill))
+        let white = ink[0].to_f32() == 1.0 && ink[1].to_f32() == 1.0
+        if white && std.f32.abs(at[2] - 2.0 * z) < 0.01 && at[3] > STRIP * z { count += 1 }
+    }
+    count
+}
+
+test "the play line is on every track, also beside an example, at any window size" {
+    let s = sample("check")
+    s.position = 390.0
+    assert play_lines(s, 1440.0, 860.0) == 2
+    assert play_lines(s, 2560.0, 1400.0) == 2
+    assert play_lines(s, 960.0, 540.0) == 2
+    let many = sample("many")
+    assert play_lines(many, 2560.0, 1800.0) == 8
+}
+
+/// Keeps what a pointer did, without the engine.
+fn noted(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Seek { seconds } => s.position = seconds
+        .Edit { example } => s.editing = example.id
+        .Hold { at } => s.hold = at
+        .Select { start, end, .. } => s.spot = .Some(Spot { start, end })
+        _ => {}
+    }
+    cmds
+}
+
+fn pull(mut scene: ui.Scene<Msg>, mut s: State, from: f32, to: f32, y: f32) {
+    scene.input_with(mut s, .Down { x: from, y }, draw, noted)
+    for i in 1..=10 { scene.input_with(mut s, .Move { x: from + (to - from) * i.to_f32() / 10.0, y }, draw, noted) }
+    scene.input_with(mut s, .Up { x: to, y }, draw, noted)
+}
+
+test "a click jumps, a drag selects and a mark opens on a track that shows examples" {
+    for large in [false, true] {
+        let w: f32 = if large { 2560.0 } else { 1440.0 }
+        let h: f32 = if large { 1400.0 } else { 860.0 }
+        let z = fit(w, h)
+        let s = sample("listen")
+        let scene = ui.Scene.open<Msg>(2048, w, h)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let half = 24.0 * z + (w - 348.0 * z) / 2.0
+        scene.input_with(mut s, .Down { x: half, y: 330.0 * z }, draw, noted)
+        scene.input_with(mut s, .Up { x: half, y: 330.0 * z }, draw, noted)
+        assert std.f64.abs(s.position - 300.0) < 1.0
+        // The first example of the first track, from 0:20 to 0:48.
+        let first = 24.0 * z + (w - 348.0 * z) * 34.0 / 600.0
+        scene.input_with(mut s, .Down { x: first, y: 242.0 * z }, draw, noted)
+        scene.input_with(mut s, .Up { x: first, y: 242.0 * z }, draw, noted)
+        assert s.editing == 1.0
+        // One second of the recording in points. Many small moves, as a hand makes.
+        let second = (w - 348.0 * z) / 600.0
+        pull(mut scene, mut s, half, half + 60.0 * second, 330.0 * z)
+        assert s.spot is .Some(spot) && std.f64.abs(spot.start - 300.0) < 1.0 && std.f64.abs(spot.end - 360.0) < 1.0
+        // Its first edge, dragged past the other one.
+        pull(mut scene, mut s, half + second, half + 100.0 * second, 330.0 * z)
+        assert s.spot is .Some(spot) && std.f64.abs(spot.start - 360.0) < 1.0 && std.f64.abs(spot.end - 400.0) < 1.0
+    }
 }

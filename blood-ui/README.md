@@ -9,6 +9,11 @@ its examples and its name. Grey is nobody. The only other colours are blue (the 
 finished step), red (turned down) and yellow (the volume). An icon says **what**: a star was found by
 the app, a person was marked by you, a warning triangle is not usable.
 
+`zoom` sizes everything to the window (`fit` holds the rule): larger letters and more waveform on a large
+monitor, smaller letters when the controls would not fit. Multiply every size you add by `z`; `words` and
+`icon` do it themselves. Sizes in this page are at `z` = 1. Look at a change at 1280 x 680, 1920 x 1040 and
+2560 x 1400.
+
 `press` draws every button, 40 points high or 32 beside what it changes. Buttons of one group share a
 width. A setting that is on or off is a `switch_row`.
 
