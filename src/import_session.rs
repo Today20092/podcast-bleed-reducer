@@ -151,10 +151,11 @@ impl ImportSession {
 
     pub(crate) fn is_busy(&self) -> bool {
         self.loading.is_some()
+            // An accepted recording only saves its waveform for a later opening.
             || self
                 .jobs
                 .iter()
-                .any(|job| job.events.is_some() || (!job.accepted && job.error.is_none()))
+                .any(|job| !job.accepted && (job.events.is_some() || job.error.is_none()))
             || self.inspection.is_some()
             || !self.pending.is_empty()
             || !self.choices.is_empty()
@@ -222,6 +223,13 @@ impl ImportSession {
         true
     }
 
+    /// Skip the wait that collects one multi-file drop: these files were chosen together.
+    pub(crate) fn inspect_now(&mut self) {
+        if self.due.is_some() {
+            self.due = Some(Instant::now());
+        }
+    }
+
     pub(crate) fn selected_channels<'a>(
         &'a self,
         project: Option<&'a Project>,
@@ -255,7 +263,7 @@ impl ImportSession {
         Ok(self.reserve(additions, project))
     }
 
-    /// Give each recording a provisional row and start validating the first one.
+    /// Give each recording a provisional row and start validating them all.
     pub(crate) fn reserve(
         &mut self,
         additions: Vec<AudioSource>,
@@ -291,13 +299,14 @@ impl ImportSession {
                 .collect::<Result<Vec<_>, _>>();
             let job = match metadata {
                 Ok(metadata) => {
-                    let job = Job::from_metadata(self.next_id, recording, metadata);
+                    let mut job = Job::from_metadata(self.next_id, recording, metadata);
                     if let Some(waveform) = job.waveforms.first() {
                         updates.push(ImportUpdate::Extent {
                             duration: waveform.duration(),
                             first: project.is_none() && self.jobs.is_empty(),
                         });
                     }
+                    job.start();
                     job
                 }
                 Err(error) => Job::failed(self.next_id, recording, error.to_string()),
@@ -305,7 +314,6 @@ impl ImportSession {
             self.jobs.push(job);
         }
         updates.push(ImportUpdate::CloseDialog);
-        self.start_next();
         updates
     }
 
@@ -331,22 +339,8 @@ impl ImportSession {
                 .any(|job| !job.accepted && job.error.is_none() && job.ready.is_none())
     }
 
-    fn start_next(&mut self) {
-        if self.jobs.iter().any(|job| job.events.is_some()) {
-            return;
-        }
-        if let Some(job) = self
-            .jobs
-            .iter_mut()
-            .find(|job| !job.accepted && job.error.is_none() && job.ready.is_none())
-        {
-            job.start();
-        }
-    }
-
     pub(crate) fn remove(&mut self, id: u64) {
         self.jobs.retain(|job| job.id != id || job.accepted);
-        self.start_next();
     }
 
     pub(crate) fn retry(&mut self, id: u64) {
@@ -356,7 +350,7 @@ impl ImportSession {
             .find(|job| job.id == id && !job.accepted && job.error.is_some())
         {
             job.retry();
-            self.start_next();
+            job.start();
         }
     }
 
@@ -466,67 +460,65 @@ impl ImportSession {
         updates: &mut Vec<ImportUpdate>,
     ) {
         // Bounded event work keeps navigation responsive even when a worker is faster than drawing.
-        for _ in 0..4 {
-            let Some((job, event)) = self.jobs.iter_mut().find_map(|job| {
-                let event = job.events.as_ref()?.try_recv();
-                Some((job, event))
-            }) else {
-                break;
-            };
-            match event {
-                Ok(Event::Metadata(waveforms)) => {
-                    if let Some(waveform) = waveforms.first() {
-                        updates.push(ImportUpdate::Extent {
-                            duration: waveform.duration(),
-                            first: false,
-                        });
+        for job in &mut self.jobs {
+            for _ in 0..4 {
+                let Some(event) = job.events.as_ref().map(mpsc::Receiver::try_recv) else {
+                    break;
+                };
+                match event {
+                    Ok(Event::Metadata(waveforms)) => {
+                        if let Some(waveform) = waveforms.first() {
+                            updates.push(ImportUpdate::Extent {
+                                duration: waveform.duration(),
+                                first: false,
+                            });
+                        }
+                        updates.push(ImportUpdate::Redraw);
+                        job.waveforms = waveforms;
                     }
-                    updates.push(ImportUpdate::Redraw);
-                    job.waveforms = waveforms;
-                }
-                Ok(Event::Preview(waveforms)) => {
-                    updates.push(ImportUpdate::Redraw);
-                    job.waveforms = waveforms;
-                    job.stage_percent = None;
-                    job.status = "Coarse preview · not yet validated".into();
-                }
-                Ok(Event::Progress(stage, done, total)) => {
-                    job.status = stage.into();
-                    job.stage_percent = (total > 0)
-                        .then(|| (100.0 * done.min(total) as f64 / total as f64).round() as u8);
-                }
-                Ok(Event::Ready(identities, waveforms)) => {
-                    job.stage_percent = None;
-                    job.waveforms = waveforms;
-                    job.ready = Some(identities);
-                    job.status = "Validated · waiting for remaining tracks".into();
-                    updates.push(ImportUpdate::Redraw);
-                }
-                Ok(Event::Finished(result)) => {
-                    job.events = None;
-                    if job.accepted {
-                        job.status = "Ready".into();
-                    } else if job.ready.is_some() {
+                    Ok(Event::Preview(waveforms)) => {
+                        updates.push(ImportUpdate::Redraw);
+                        job.waveforms = waveforms;
+                        job.stage_percent = None;
+                        job.status = "Coarse preview · not yet validated".into();
+                    }
+                    Ok(Event::Progress(stage, done, total)) => {
+                        job.status = stage.into();
+                        job.stage_percent = (total > 0)
+                            .then(|| (100.0 * done.min(total) as f64 / total as f64).round() as u8);
+                    }
+                    Ok(Event::Ready(identities, waveforms)) => {
+                        job.stage_percent = None;
+                        job.waveforms = waveforms;
+                        job.ready = Some(identities);
                         job.status = "Validated · waiting for remaining tracks".into();
-                    } else {
-                        let error = result
-                            .err()
-                            .unwrap_or_else(|| "Import finished without validated audio".into());
-                        updates.push(ImportUpdate::Notice(format!("Import blocked: {error}")));
-                        job.error = Some(error);
-                        job.status = "Failed · Retry or Remove".into();
+                        updates.push(ImportUpdate::Redraw);
                     }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    job.events = None;
-                    if !job.accepted && job.ready.is_none() {
-                        job.error = Some("Import worker stopped unexpectedly; Retry.".into());
+                    Ok(Event::Finished(result)) => {
+                        job.events = None;
+                        if job.accepted {
+                            job.status = "Ready".into();
+                        } else if job.ready.is_some() {
+                            job.status = "Validated · waiting for remaining tracks".into();
+                        } else {
+                            let error = result.err().unwrap_or_else(|| {
+                                "Import finished without validated audio".into()
+                            });
+                            updates.push(ImportUpdate::Notice(format!("Import blocked: {error}")));
+                            job.error = Some(error);
+                            job.status = "Failed · Retry or Remove".into();
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        job.events = None;
+                        if !job.accepted && job.ready.is_none() {
+                            job.error = Some("Import worker stopped unexpectedly; Retry.".into());
+                        }
                     }
                 }
             }
         }
-        self.start_next();
         self.accept_ready_jobs(project, parameters, updates);
     }
 
@@ -912,6 +904,11 @@ impl LoadProbe {
 
 #[cfg(test)]
 impl ImportSession {
+    /// Hold one recording's events so its peers can finish first on any machine.
+    pub(crate) fn hold_events(&mut self, index: usize) -> mpsc::Receiver<Event> {
+        self.jobs[index].events.take().expect("recording started")
+    }
+
     pub(crate) fn stall_loading(&mut self, timeline: TimelineViewport) -> LoadProbe {
         let (events, receiver) = mpsc::channel();
         let (publish, published) = mpsc::channel();
@@ -935,12 +932,6 @@ impl ImportSession {
             cancelled: Arc::default(),
         });
         sender
-    }
-    /// Skip the wait that collects one multi-file drop.
-    pub(crate) fn inspect_now(&mut self) {
-        if self.due.is_some() {
-            self.due = Some(Instant::now());
-        }
     }
     pub(crate) fn pending(&self) -> &[PathBuf] {
         &self.pending
@@ -1061,7 +1052,8 @@ mod tests {
             None,
         );
         let deadline = Instant::now() + Duration::from_secs(20);
-        let mut saw_waiting = false;
+        assert!(session.jobs().iter().all(|job| job.events.is_some()));
+        let mut first = Some(session.hold_events(0));
         let mut accepted_counts = vec![];
         while session.is_busy() {
             for update in session.poll(&mut project, AutomixParameters::default()) {
@@ -1069,15 +1061,14 @@ mod tests {
                     accepted_counts.push(waveforms.len());
                 }
             }
-            if !saw_waiting && session.jobs()[0].ready.is_some() {
-                saw_waiting = true;
-                assert!(!session.jobs()[0].accepted);
+            if first.is_some() && session.jobs()[1..].iter().all(|job| job.ready.is_some()) {
                 assert!(project.is_none());
+                session.jobs[0].events = first.take();
             }
             assert!(Instant::now() < deadline, "import did not finish");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(saw_waiting, "first job never waited for remaining tracks");
+        assert!(first.is_none());
         assert_eq!(accepted_counts, [3]);
         assert_eq!(project.as_ref().unwrap().source_paths(), [a, b, c]);
         std::fs::remove_dir_all(root).unwrap();
@@ -1097,6 +1088,7 @@ mod tests {
             None,
         );
         let deadline = Instant::now() + Duration::from_secs(20);
+        let second = session.hold_events(1);
         while session.jobs()[0].ready.is_none() {
             let _ = session.poll(&mut project, AutomixParameters::default());
             assert!(Instant::now() < deadline, "first job did not validate");
@@ -1105,6 +1097,7 @@ mod tests {
         assert!(project.is_none());
         let second_id = session.jobs()[1].id;
         session.remove(second_id);
+        drop(second);
         let updates = session.poll(&mut project, AutomixParameters::default());
         assert!(
             updates

@@ -198,8 +198,6 @@ impl Engine {
 
     /// Collect background work and the playback position. Call it several times a second.
     pub fn tick(&mut self) {
-        self.send(Message::Tick);
-        self.send(Message::PlaybackFrame);
         match self.1.as_ref().map(mpsc::Receiver::try_recv) {
             None | Some(Err(mpsc::TryRecvError::Empty)) => {}
             Some(answer) => {
@@ -209,6 +207,8 @@ impl Engine {
                 }
             }
         }
+        self.send(Message::Tick);
+        self.send(Message::PlaybackFrame);
         // Tracks chosen together come from one recording: use all their channels, on one clock.
         if !self.0.imports.choices.is_empty() {
             self.send(Message::ConfirmChannels);

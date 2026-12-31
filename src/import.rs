@@ -154,66 +154,54 @@ fn prepare(
         send(sender, Event::Preview(overview.clone()))?;
     }
     let preview_ms = started.elapsed().as_millis();
-    let mut last = Instant::now() - Duration::from_secs(1);
-    let fingerprint =
-        crate::storage::fingerprint_progress(&container.path, Some(cancelled), |done, total| {
-            if last.elapsed() >= Duration::from_millis(100) || done == total {
-                let _ = sender.try_send(Event::Progress("Checking source identity", done, total));
-                last = Instant::now();
-            }
-        })?;
-    let hash_ms = started.elapsed().as_millis();
-    let fingerprints = sources
-        .iter()
-        .map(|s| s.fingerprint_from_container(&fingerprint))
-        .collect::<Vec<_>>();
-    let cached = fingerprints
-        .iter()
-        .zip(&metadata)
-        .map(|(h, m)| crate::waveform_cache::import_cache(h, *m))
-        .collect::<Option<Vec<_>>>();
-    if let Some(cached) = &cached {
-        send(sender, Event::Preview(cached.clone()))?;
-    }
+    let started_validation = Instant::now();
+    let mut last = started_validation;
     let mut builders: Vec<_> = sources
         .iter()
         .map(|_| crate::waveform_cache::WaveformBuilder::default())
         .collect();
     let mut counts = vec![0_u64; sources.len()];
     let mut last_refinement = Instant::now();
-    let decoded =
-        crate::audio_io::decode_recording_chunks(sources, Some(cancelled), |_, channels| {
-            for (index, samples) in channels.iter().enumerate() {
-                counts[index] += samples.len() as u64;
-                if cached.is_none() {
+    // The identity and the audio check read the file side by side; both must agree with it.
+    let (decoded, fingerprint) = std::thread::scope(|scope| {
+        let hashing = scope.spawn(|| {
+            crate::storage::fingerprint_cancellable(&container.path, Some(cancelled))
+                .map_err(RenderBlocker::from)
+        });
+        let decoded =
+            crate::audio_io::decode_recording_chunks(sources, Some(cancelled), |_, channels| {
+                for (index, samples) in channels.iter().enumerate() {
+                    counts[index] += samples.len() as u64;
                     builders[index].push(samples);
                 }
-            }
-            if cached.is_none() && last_refinement.elapsed() >= Duration::from_millis(500) {
-                if let Some(overview) = &mut overview {
-                    for (waveform, builder) in overview.iter_mut().zip(&builders) {
-                        builder.refine_preview(waveform);
+                if last_refinement.elapsed() >= Duration::from_millis(500) {
+                    if let Some(overview) = &mut overview {
+                        for (waveform, builder) in overview.iter_mut().zip(&builders) {
+                            builder.refine_preview(waveform);
+                        }
+                        let _ = sender.try_send(Event::Preview(overview.clone()));
                     }
-                    let _ = sender.try_send(Event::Preview(overview.clone()));
+                    last_refinement = Instant::now();
                 }
-                last_refinement = Instant::now();
-            }
-            if last.elapsed() >= Duration::from_millis(100) {
-                let done = counts.iter().sum();
-                let total = metadata.iter().map(|m| m.grid.frame_count).sum();
-                let _ = sender.try_send(Event::Progress(
-                    if cached.is_some() {
-                        "Validating audio · cached detail"
-                    } else {
-                        "Validating audio · refining detail"
-                    },
-                    done,
-                    total,
-                ));
-                last = Instant::now();
-            }
-            Ok(())
-        })?;
+                if last.elapsed() >= Duration::from_millis(100) {
+                    let done = counts.iter().sum();
+                    let total = metadata.iter().map(|m| m.grid.frame_count).sum();
+                    let _ = sender.try_send(Event::Progress(
+                        "Validating audio · refining detail",
+                        done,
+                        total,
+                    ));
+                    last = Instant::now();
+                }
+                Ok(())
+            });
+        let fingerprint = crate::parallel::finish(hashing);
+        Ok::<_, RenderBlocker>((decoded?, fingerprint?))
+    })?;
+    let fingerprints = sources
+        .iter()
+        .map(|s| s.fingerprint_from_container(&fingerprint))
+        .collect::<Vec<_>>();
     if metadata.iter().any(|m| *m != decoded.metadata)
         || counts
             .iter()
@@ -224,14 +212,11 @@ fn prepare(
             "Decoded source disagrees with its native metadata".into(),
         ));
     }
-    let waveforms = cached.unwrap_or_else(|| {
-        builders
-            .into_iter()
-            .zip(&metadata)
-            .map(|(builder, metadata)| builder.finish(metadata.grid.sample_rate))
-            .collect()
-    });
-    let validation_ms = started.elapsed().as_millis();
+    let waveforms: Vec<_> = builders
+        .into_iter()
+        .zip(&metadata)
+        .map(|(builder, metadata)| builder.finish(metadata.grid.sample_rate))
+        .collect();
     let current = sources
         .iter()
         .map(SourceStamp::read_source)
@@ -250,18 +235,18 @@ fn prepare(
         .zip(stamps)
         .map(|(((s, m), h), stamp)| SourceIdentity::prepared(s, *m, h.clone(), stamp))
         .collect();
+    // Only a later opening needs the saved waveforms, so nobody waits for them here.
+    send(sender, Event::Ready(identities, waveforms.clone()))?;
+    eprintln!(
+        "IMPORT_STAGES preview_ms={preview_ms} validation_ms={} total_ms={} container_hashes=1 selected_channels={}",
+        started_validation.elapsed().as_millis(),
+        started.elapsed().as_millis(),
+        sources.len()
+    );
     for ((fingerprint, metadata), waveform) in fingerprints.iter().zip(&metadata).zip(&waveforms) {
         crate::storage::check_cancelled(Some(cancelled))?;
         crate::waveform_cache::save_import_cache(fingerprint, *metadata, waveform);
     }
-    send(sender, Event::Ready(identities, waveforms))?;
-    eprintln!(
-        "IMPORT_STAGES preview_ms={preview_ms} hash_ms={} validation_ms={} total_ms={} container_hashes=1 selected_channels={}",
-        hash_ms - preview_ms,
-        validation_ms - hash_ms,
-        started.elapsed().as_millis(),
-        sources.len()
-    );
     Ok(())
 }
 

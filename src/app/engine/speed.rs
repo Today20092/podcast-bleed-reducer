@@ -62,8 +62,13 @@ fn time_every_wait() {
     let mut results = serde_json::Map::new();
 
     let mut engine = open();
+    // The file dialog answers between two ticks.
+    let (answer, answers) = mpsc::channel();
+    engine.1 = Some(answers);
     let started = Instant::now();
-    engine.answered(DialogAnswer::Import(paths.clone()));
+    answer
+        .send(Some(DialogAnswer::Import(paths.clone())))
+        .unwrap();
     let mut loaded = 0.0;
     let (stage, draft) = loop {
         std::thread::sleep(tick);

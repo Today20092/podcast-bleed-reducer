@@ -1418,7 +1418,10 @@ impl CleanSlateApp {
         self.dialog_open = false;
         match answer {
             None => {}
-            Some(DialogAnswer::Import(paths)) => self.add_stems(paths),
+            Some(DialogAnswer::Import(paths)) => {
+                self.add_stems(paths);
+                self.imports.inspect_now();
+            }
             Some(DialogAnswer::Open(path)) => {
                 self.begin_source_loading(SourceRequest::Open(path));
             }
