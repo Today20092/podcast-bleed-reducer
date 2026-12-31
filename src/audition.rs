@@ -194,6 +194,7 @@ impl PreparedAudio {
                     &cache,
                     rate,
                     Some(cancelled),
+                    &|| Ok(()),
                     &mut |_, _| {},
                 )
             },

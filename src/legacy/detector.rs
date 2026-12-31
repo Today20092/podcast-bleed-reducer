@@ -3,7 +3,7 @@ use super::{Decision, Region};
 use crate::{
     RenderBlocker,
     storage::check_cancelled,
-    vad::{DetectorFacts, SOURCE_FRAME, noise_floors, silero_frames},
+    vad::{DetectorFacts, MODEL_FRAME, SOURCE_FRAME, Silero, noise_floors},
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -197,14 +197,13 @@ fn silero(
     samples: &[f32],
     frame_count: usize,
     preprocessing: Preprocessing,
-    mut checkpoint: impl FnMut(usize) -> Result<(), RenderBlocker>,
+    checkpoint: impl Fn(usize) -> Result<(), RenderBlocker> + Sync,
 ) -> Result<Vec<f32>, RenderBlocker> {
     let filter = (preprocessing == Preprocessing::AntiAlias).then(AntiAlias::new);
-    silero_frames(frame_count, |frame, into| {
-        checkpoint(frame)?;
-        let offset = frame * SOURCE_FRAME;
-        for (index, sample) in into.iter_mut().enumerate() {
-            let center = offset + index * 3;
+    let read = |_, range: std::ops::Range<usize>, into: &mut [f32]| {
+        checkpoint(range.start / MODEL_FRAME)?;
+        for (sample, index) in into.iter_mut().zip(range) {
+            let center = index * 3;
             *sample = if let Some(filter) = &filter {
                 filter.sample(samples, center)
             } else {
@@ -212,7 +211,10 @@ fn silero(
             };
         }
         Ok(())
-    })
+    };
+    Ok(Silero::default()
+        .probabilities(1, frame_count, read)?
+        .remove(0))
 }
 
 #[cfg(test)]

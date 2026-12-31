@@ -3,6 +3,44 @@ use rust_app::{EditorAnalysisIdentity, Project, TICKS_PER_SECOND, TimeRange};
 mod fixture;
 
 #[test]
+fn analysis_rechecks_source_bytes_even_when_the_stamp_is_unchanged() {
+    use std::sync::atomic::{AtomicBool, AtomicU8};
+    let (root, project, _) = fixture::session();
+    let path = &project.source_paths()[0];
+    let stamp = rust_app::SourceStamp::read(path).unwrap();
+    let mut worker = rust_app::EditorAnalysisWorker::default();
+    let result = worker.analyze_with_feedback(
+        &project,
+        &root.join("copies"),
+        &AtomicU8::new(0),
+        &AtomicBool::new(false),
+        &|message| {
+            if message == "Checking whole-recording speaker activity" {
+                let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+                let mut bytes = std::fs::read(path).unwrap();
+                bytes[1024] ^= 1;
+                std::fs::write(path, bytes).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(modified)
+                    .unwrap();
+                assert_eq!(rust_app::SourceStamp::read(path).unwrap(), stamp);
+            }
+        },
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("Source audio changed")
+    );
+    assert!(worker.last_completed().is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn analysis_feedback_reaches_inside_preparation_and_speech_detection() {
     use std::sync::{
         Mutex,

@@ -3751,7 +3751,7 @@ fn provisional_reservations_limit_cancel_and_new_project_reject_late_results() {
 }
 
 #[test]
-fn overall_import_status_names_active_work_and_queued_recordings() {
+fn overall_import_status_counts_concurrent_recordings() {
     let root = crate::audio_io::multichannel_tests::root();
     let inputs = ["first.wav", "second.wav"].map(|name| {
         let path = root.join(name);
@@ -3762,7 +3762,7 @@ fn overall_import_status_names_active_work_and_queued_recordings() {
     reserve(&mut app, inputs.to_vec());
     let status = app.workspace_status();
     assert!(status.contains("2 pending"));
-    assert!(status.contains("1 queued"));
+    assert!(status.contains("0 queued"));
     assert!(status.contains("Sampling whole-recording preview"));
     app.cancel_pending_imports();
     std::fs::remove_dir_all(root).unwrap();
@@ -4781,6 +4781,7 @@ fn beta_error_and_pending_import_screens_render_without_clipping() {
     let mut app = CleanSlateApp::default();
     reserve(&mut app, inputs.to_vec());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let _pending = app.imports.hold_events(1);
     while app.imports.jobs()[0].ready.is_none() {
         app.poll_sources();
         assert!(

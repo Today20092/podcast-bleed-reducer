@@ -1,7 +1,7 @@
 //! Bounded native decoding into verified, disk-backed analysis-only copies.
 use crate::{
-    LoudnessProfile, RenderBlocker, SourceMetadata, speech_level::LoudnessMeter,
-    storage::check_cancelled,
+    LoudnessProfile, RenderBlocker, SourceMetadata, audio_io::DecodedMetadata, parallel::finish,
+    speech_level::StepMeter, storage::check_cancelled,
 };
 use rubato::{
     Fft, FixedSync, Resampler, WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
@@ -9,13 +9,15 @@ use rubato::{
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{BufWriter, Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{Receiver, SyncSender, sync_channel},
     },
+    thread::{Scope, ScopedJoinHandle},
 };
 
 pub const ANALYSIS_SAMPLE_RATE: u32 = 16_000;
@@ -189,18 +191,21 @@ pub(crate) fn prepare_source_at_rate_in(
         cache,
         output_rate,
         cancelled,
+        &|| Ok(()),
         &mut |_, _| {},
     )
 }
 
 /// `identity` is the source's fingerprint and a stamp read before the bytes were hashed, so an
-/// unchanged stamp after decoding means the decoded audio has that fingerprint.
+/// unchanged stamp after decoding means the decoded audio has that fingerprint. The caller may
+/// still be hashing: nothing is saved under the fingerprint before `confirmed` returns.
 pub(crate) fn prepare_fingerprinted_source_in(
     source: &crate::AudioSource,
     identity: (&str, &crate::SourceStamp),
     cache: &Path,
     output_rate: u32,
     cancelled: Option<&AtomicBool>,
+    confirmed: &dyn Fn() -> Result<(), RenderBlocker>,
     decoded_frames: &mut dyn FnMut(u32, u64),
 ) -> Result<PreparedAnalysisAudio, RenderBlocker> {
     let (fingerprint, source_stamp) = identity;
@@ -224,6 +229,7 @@ pub(crate) fn prepare_fingerprinted_source_in(
         if output_rate == ANALYSIS_SAMPLE_RATE && audio.loudness.is_none() {
             // Copies made before level matching have no profile. Decode once more, then keep it.
             let profile = measure_source(source, identity, cancelled, decoded_frames)?;
+            confirmed()?;
             let _ =
                 crate::storage::atomic_save(&destination.join(LOUDNESS_FILE), &profile.to_bytes());
             audio.loudness = Some(Arc::new(profile));
@@ -239,39 +245,37 @@ pub(crate) fn prepare_fingerprinted_source_in(
         .as_nanos();
     let staging = Staging(cache.join(format!(".audio-{}-{stamp}-{nonce}.tmp", std::process::id())));
     fs::create_dir(&staging.0)?;
-    let mut writer = Some(BufWriter::new(File::create(staging.0.join("audio.f32"))?));
-    let mut converter = None;
-    let mut meter = None;
-    let decoded = crate::audio_io::decode_source_chunks(source, cancelled, |rate, packet| {
-        if output_rate == ANALYSIS_SAMPLE_RATE {
-            meter
-                .get_or_insert_with(|| LoudnessMeter::new(rate))
-                .feed(packet)?;
-        }
-        if converter.is_none() {
-            converter = Some(StreamResampler::new(
-                rate,
-                output_rate,
-                writer.take().unwrap(),
-            )?);
-        }
-        let converter = converter.as_mut().unwrap();
-        converter.feed(packet, cancelled)?;
-        decoded_frames(rate, converter.native_count);
-        Ok(())
+    let file = File::create(staging.0.join("audio.f32"))?;
+    let (decoded, copy, steps) = std::thread::scope(|scope| {
+        let (decoded, stages) = decode_through(source, cancelled, decoded_frames, |rate| {
+            let (input, copy) = stage(scope, move |blocks| {
+                write_copy(scope, blocks, rate, output_rate, file, cancelled)
+            });
+            let mut inputs = vec![input];
+            let meters = (output_rate == ANALYSIS_SAMPLE_RATE).then(|| {
+                let (meters, workers) = loudness_stages(scope, rate);
+                inputs.extend(meters);
+                workers
+            });
+            (inputs, (copy, meters))
+        });
+        let Some((copy, meters)) = stages else {
+            return Err(no_audio(decoded));
+        };
+        // A stage that failed also stopped the decoder, so its error comes first.
+        let copy = finish(copy)?;
+        let steps = meters.map(finish_loudness).transpose()?;
+        Ok((decoded?, copy, steps))
     })?;
-    let mut converter =
-        converter.ok_or_else(|| RenderBlocker("source contains no audio".into()))?;
-    converter.finish(cancelled)?;
-    if converter.native_count != decoded.metadata.grid.frame_count {
+    if copy.native_count != decoded.metadata.grid.frame_count {
         return Err(RenderBlocker(
             "decoded source count changed during analysis preparation".into(),
         ));
     }
-    let loudness = meter
-        .map(|meter: LoudnessMeter| meter.finish(fingerprint, decoded.metadata.grid))
-        .transpose()?
-        .map(Arc::new);
+    let loudness = steps.map(|(energies, peaks)| {
+        let grid = decoded.metadata.grid;
+        Arc::new(LoudnessProfile::new(fingerprint, grid, energies, peaks))
+    });
     if let Some(profile) = &loudness {
         fs::write(staging.0.join(LOUDNESS_FILE), profile.to_bytes())?;
     }
@@ -289,10 +293,8 @@ pub(crate) fn prepare_fingerprinted_source_in(
         decoder_recipe: AUDIO_DECODER_RECIPE.into(),
         resampler_recipe: ANALYSIS_RESAMPLER_RECIPE.into(),
         sample_rate: output_rate,
-        frame_count: converter.written,
+        frame_count: copy.written,
     };
-    let audio_sha256 = crate::storage::hex(converter.hash.finalize());
-    drop(converter.writer);
     check_cancelled(cancelled)?;
     if crate::SourceStamp::read_source(source)? != *source_stamp {
         return Err(RenderBlocker(
@@ -301,7 +303,7 @@ pub(crate) fn prepare_fingerprinted_source_in(
     }
     let manifest = Manifest {
         identity,
-        audio_sha256,
+        audio_sha256: copy.sha256,
     };
     let bytes = serde_json::to_vec(&manifest).map_err(|error| RenderBlocker(error.to_string()))?;
     let mut metadata = File::create(staging.0.join("identity.json"))?;
@@ -309,6 +311,7 @@ pub(crate) fn prepare_fingerprinted_source_in(
     metadata.sync_all()?;
     drop(metadata);
     check_cancelled(cancelled)?;
+    confirmed()?;
     // Install only a complete directory. A cancelled/failed job never replaces accepted evidence.
     if destination.exists() {
         if let Some(audio) = read_cached(&destination, fingerprint, output_rate, cancelled)? {
@@ -331,24 +334,169 @@ fn measure_source(
     cancelled: Option<&AtomicBool>,
     decoded_frames: &mut dyn FnMut(u32, u64),
 ) -> Result<LoudnessProfile, RenderBlocker> {
-    let mut meter = None;
-    let mut frames = 0;
-    let decoded = crate::audio_io::decode_source_chunks(source, cancelled, |rate, packet| {
-        meter
-            .get_or_insert_with(|| LoudnessMeter::new(rate))
-            .feed(packet)?;
-        frames += packet.len() as u64;
-        decoded_frames(rate, frames);
-        Ok(())
+    let (decoded, (energies, peaks)) = std::thread::scope(|scope| {
+        let (decoded, stages) = decode_through(source, cancelled, decoded_frames, |rate| {
+            loudness_stages(scope, rate)
+        });
+        let Some(meters) = stages else {
+            return Err(no_audio(decoded));
+        };
+        let steps = finish_loudness(meters)?;
+        Ok((decoded?, steps))
     })?;
     if crate::SourceStamp::read_source(source)? != *stamp {
         return Err(RenderBlocker(
             "source changed during loudness measurement".into(),
         ));
     }
-    meter
-        .ok_or_else(|| RenderBlocker("source contains no audio".into()))?
-        .finish(fingerprint, decoded.metadata.grid)
+    let grid = decoded.metadata.grid;
+    Ok(LoudnessProfile::new(fingerprint, grid, energies, peaks))
+}
+
+/// Native samples that several stages read.
+type Block = Arc<[f32]>;
+/// Compressed packets are collected to about this many frames before the stages see them.
+const BLOCK_FRAMES: usize = 32_768;
+/// Blocks that may wait for a stage. A slower stage then holds back the ones before it.
+const WAITING_BLOCKS: usize = 4;
+
+type Worker<'scope, T> = ScopedJoinHandle<'scope, Result<T, RenderBlocker>>;
+
+/// Runs one consumer of blocks on its own thread until every sender is gone.
+fn stage<'scope, B: Send + 'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    work: impl FnOnce(Receiver<B>) -> Result<T, RenderBlocker> + Send + 'scope,
+) -> (SyncSender<B>, Worker<'scope, T>) {
+    let (input, blocks) = sync_channel(WAITING_BLOCKS);
+    (input, scope.spawn(move || work(blocks)))
+}
+
+fn stopped<T>(_: T) -> RenderBlocker {
+    RenderBlocker("analysis audio preparation stopped".into())
+}
+
+fn no_audio<T>(decoded: Result<T, RenderBlocker>) -> RenderBlocker {
+    decoded
+        .err()
+        .unwrap_or_else(|| RenderBlocker("source contains no audio".into()))
+}
+
+/// Decodes `source` once for all the stages that `start` opens at its native rate.
+fn decode_through<W>(
+    source: &crate::AudioSource,
+    cancelled: Option<&AtomicBool>,
+    decoded_frames: &mut dyn FnMut(u32, u64),
+    start: impl FnOnce(u32) -> (Vec<SyncSender<Block>>, W),
+) -> (Result<DecodedMetadata, RenderBlocker>, Option<W>) {
+    let mut start = Some(start);
+    let mut inputs = vec![];
+    let mut workers = None;
+    let mut waiting: Vec<f32> = vec![];
+    let mut frames = 0;
+    let send = |inputs: &[SyncSender<Block>], samples: &[f32]| {
+        let block = Block::from(samples);
+        inputs
+            .iter()
+            .try_for_each(|input| input.send(block.clone()).map_err(stopped))
+    };
+    let decoded = crate::audio_io::decode_source_chunks(source, cancelled, |rate, packet| {
+        if let Some(start) = start.take() {
+            let (opened, started) = start(rate);
+            (inputs, workers) = (opened, Some(started));
+        }
+        frames += packet.len() as u64;
+        decoded_frames(rate, frames);
+        if waiting.is_empty() && packet.len() >= BLOCK_FRAMES {
+            return send(&inputs, packet);
+        }
+        waiting.extend_from_slice(packet);
+        if waiting.len() >= BLOCK_FRAMES {
+            send(&inputs, &waiting)?;
+            waiting.clear();
+        }
+        Ok(())
+    })
+    .and_then(|decoded| {
+        if !waiting.is_empty() {
+            send(&inputs, &waiting)?;
+        }
+        Ok(decoded)
+    });
+    // Returning drops the inputs, which ends the stages.
+    (decoded, workers)
+}
+
+type LoudnessWorkers<'scope> = [Worker<'scope, Vec<f32>>; 2];
+
+fn loudness_stages<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    rate: u32,
+) -> (Vec<SyncSender<Block>>, LoudnessWorkers<'scope>) {
+    let [energy, peak] = [StepMeter::energy, StepMeter::true_peak].map(|meter| {
+        stage(scope, move |blocks: Receiver<Block>| {
+            let mut meter = meter(rate);
+            for block in blocks {
+                meter.feed(&block)?;
+            }
+            meter.finish()
+        })
+    });
+    (vec![energy.0, peak.0], [energy.1, peak.1])
+}
+
+fn finish_loudness(
+    [energies, peaks]: LoudnessWorkers<'_>,
+) -> Result<(Vec<f32>, Vec<f32>), RenderBlocker> {
+    Ok((finish(energies)?, finish(peaks)?))
+}
+
+struct WrittenCopy {
+    native_count: u64,
+    written: u64,
+    sha256: String,
+}
+
+/// Converts blocks to `output_rate` while another thread hashes and writes the result.
+fn write_copy<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    blocks: Receiver<Block>,
+    rate: u32,
+    output_rate: u32,
+    mut file: File,
+    cancelled: Option<&'scope AtomicBool>,
+) -> Result<WrittenCopy, RenderBlocker> {
+    let (output, writer) = stage(scope, move |blocks: Receiver<Vec<f32>>| {
+        let mut hash = Sha256::new();
+        let mut bytes = vec![];
+        for samples in blocks {
+            if samples.iter().any(|sample| !sample.is_finite()) {
+                return Err(RenderBlocker(
+                    "analysis resampling produced invalid samples".into(),
+                ));
+            }
+            bytes.clear();
+            bytes.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+            file.write_all(&bytes)?;
+            hash.update(&bytes);
+        }
+        check_cancelled(cancelled)?;
+        file.sync_all()?;
+        Ok(crate::storage::hex(hash.finalize()))
+    });
+    let converted = StreamResampler::new(rate, output_rate, output).and_then(|mut converter| {
+        for block in blocks {
+            converter.feed(&block, cancelled)?;
+        }
+        converter.finish(cancelled)
+    });
+    // The writer's own error explains why the converter stopped.
+    let sha256 = finish(writer)?;
+    let (native_count, written) = converted?;
+    Ok(WrittenCopy {
+        native_count,
+        written,
+        sha256,
+    })
 }
 
 /// The staged samples were hashed as they were written and synced, so they are not read back.
@@ -517,11 +665,16 @@ struct StreamResampler {
     skip: usize,
     native_count: u64,
     written: u64,
-    writer: BufWriter<File>,
-    hash: Sha256,
+    /// Converted samples not yet sent on.
+    ready: Vec<f32>,
+    converted: SyncSender<Vec<f32>>,
 }
 impl StreamResampler {
-    fn new(rate: u32, output_rate: u32, writer: BufWriter<File>) -> Result<Self, RenderBlocker> {
+    fn new(
+        rate: u32,
+        output_rate: u32,
+        converted: SyncSender<Vec<f32>>,
+    ) -> Result<Self, RenderBlocker> {
         analysis_length(1, rate, output_rate)?;
         let converter = if rate == output_rate {
             None
@@ -560,8 +713,8 @@ impl StreamResampler {
             skip,
             native_count: 0,
             written: 0,
-            writer,
-            hash: Sha256::new(),
+            ready: vec![],
+            converted,
         })
     }
     fn feed(
@@ -608,20 +761,24 @@ impl StreamResampler {
         self.skip -= skip;
         let count = (produced - skip)
             .min(usize::try_from(limit.saturating_sub(self.written)).unwrap_or(usize::MAX));
-        write_samples(
-            &mut self.writer,
-            &mut self.hash,
-            &self.output[skip..skip + count],
-        )?;
-        self.written += count as u64;
-        Ok(())
+        self.ready
+            .extend_from_slice(&self.output[skip..skip + count]);
+        self.send(count)
     }
     fn write(&mut self, samples: &[f32]) -> Result<(), RenderBlocker> {
-        write_samples(&mut self.writer, &mut self.hash, samples)?;
-        self.written += samples.len() as u64;
-        Ok(())
+        self.ready.extend_from_slice(samples);
+        self.send(samples.len())
     }
-    fn finish(&mut self, cancelled: Option<&AtomicBool>) -> Result<(), RenderBlocker> {
+    fn send(&mut self, added: usize) -> Result<(), RenderBlocker> {
+        self.written += added as u64;
+        if self.ready.len() < BLOCK_FRAMES {
+            return Ok(());
+        }
+        let block = std::mem::replace(&mut self.ready, Vec::with_capacity(2 * BLOCK_FRAMES));
+        self.converted.send(block).map_err(stopped)
+    }
+    /// The native and the converted frame count, once the tail is flushed.
+    fn finish(mut self, cancelled: Option<&AtomicBool>) -> Result<(u64, u64), RenderBlocker> {
         let length = analysis_length(self.native_count, self.rate, self.output_rate)?;
         while self.written < length {
             check_cancelled(cancelled)?;
@@ -634,38 +791,47 @@ impl StreamResampler {
                 "resampler produced inconsistent analysis duration".into(),
             ));
         }
-        self.writer.flush()?;
-        self.writer.get_ref().sync_all()?;
-        check_cancelled(cancelled)
+        self.converted.send(self.ready).map_err(stopped)?;
+        check_cancelled(cancelled)?;
+        Ok((self.native_count, self.written))
     }
-}
-
-fn write_samples(
-    writer: &mut BufWriter<File>,
-    hash: &mut Sha256,
-    samples: &[f32],
-) -> Result<(), RenderBlocker> {
-    // Fixed 16 KiB encoding buffer; hash/write in bounded blocks even for two-hour sources.
-    let mut bytes = [0_u8; 4096 * 4];
-    for chunk in samples.chunks(4096) {
-        for (index, sample) in chunk.iter().enumerate() {
-            if !sample.is_finite() {
-                return Err(RenderBlocker(
-                    "analysis resampling produced invalid samples".into(),
-                ));
-            }
-            bytes[index * 4..index * 4 + 4].copy_from_slice(&sample.to_le_bytes());
-        }
-        let encoded = &bytes[..chunk.len() * 4];
-        writer.write_all(encoded)?;
-        hash.update(encoded);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod publication_tests {
     use super::*;
+
+    #[test]
+    fn one_decode_feeds_the_copy_and_both_meters_and_a_cache_hit_skips_it() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let path = root.join("source.wav");
+        crate::audio_io::multichannel_tests::write_poly(&path, 1, 16, 100_003);
+        let source = crate::wav_channel_sources(&path).unwrap().remove(0);
+        let fingerprint = crate::AudioSource::fingerprints(std::slice::from_ref(&source), None)
+            .remove(0)
+            .unwrap();
+        let stamp = crate::SourceStamp::read_source(&source).unwrap();
+        let cache = root.join("cache");
+        for expected in [100_003, 0] {
+            let mut decoded = 0;
+            let audio = prepare_fingerprinted_source_in(
+                &source,
+                (&fingerprint, &stamp),
+                &cache,
+                ANALYSIS_SAMPLE_RATE,
+                None,
+                &|| Ok(()),
+                &mut |_, frames| {
+                    assert!(frames > decoded, "a second decode started");
+                    decoded = frames;
+                },
+            )
+            .unwrap();
+            assert_eq!(decoded, expected);
+            assert!(audio.loudness.is_some());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn concurrent_publication_accepts_only_a_verified_winner() {

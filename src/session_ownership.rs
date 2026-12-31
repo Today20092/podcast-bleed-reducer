@@ -4,7 +4,7 @@ use crate::{
     OwnershipTrainingExample, OwnershipTrainingSettings, PreparedAnalysisAudio, Project,
     RenderBlocker, SpeakerId, SpeakerMapping, TICKS_PER_SECOND, TrackId, TransferStatus,
     acoustics::{SessionAcoustics, verify_payloads},
-    parallel::try_map,
+    parallel::{finish, try_map},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -243,6 +243,7 @@ impl SessionOwnership {
             .collect())
     }
 }
+type Verification<'scope> = std::thread::ScopedJoinHandle<'scope, Result<(), RenderBlocker>>;
 struct FixedVad {
     key: String,
     probabilities: Vec<Vec<f32>>,
@@ -263,20 +264,28 @@ impl SessionOwnershipCache {
         }
     }
     /// Reads the label-independent evidence of `audio` ahead of Analyze. Evidence is installed
-    /// only after the payloads verify again, so a cancelled or failed run leaves the cache as it was.
+    /// only after the payloads verify again and the caller accepts it, so a cancelled or failed
+    /// run leaves the cache as it was.
     pub(crate) fn prepare_fixed(
         &mut self,
         project: &Project,
         audio: &[PreparedAnalysisAudio],
         cancelled: Option<&AtomicBool>,
         feedback: &(dyn Fn(&str) + Sync),
+        accept: impl FnOnce() -> Result<(), RenderBlocker>,
     ) -> Result<(), RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
-        verify_payloads(audio, cancelled)?;
         feedback("Measuring acoustic relationships between tracks");
-        let acoustics = self.acoustics.fixed_evidence(project, audio, cancelled)?;
-        let vad = self.fixed_vad(audio, cancelled, feedback)?;
+        let (acoustics, vad) = std::thread::scope(|scope| {
+            let intact = scope.spawn(|| verify_payloads(audio, cancelled));
+            let acoustics =
+                scope.spawn(|| self.acoustics.fixed_evidence(project, audio, cancelled));
+            let vad = self.fixed_vad(audio, cancelled, feedback);
+            finish(intact)?;
+            Ok::<_, RenderBlocker>((finish(acoustics)?, vad?))
+        })?;
         verify_payloads(audio, cancelled)?;
+        accept()?;
         crate::storage::check_cancelled(cancelled)?;
         self.acoustics.install_fixed(acoustics);
         self.install_vad(vad);
@@ -299,7 +308,7 @@ impl SessionOwnershipCache {
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<FixedVad>, RenderBlocker> {
         let key = crate::storage::json_sha256(
-            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
+            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::vad::MODEL_SHA256,"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
         );
         if let Some(vad) = &self.vad
             && vad.key == key
@@ -314,15 +323,9 @@ impl SessionOwnershipCache {
             .checked_mul(3)
             .and_then(|count| usize::try_from(count).ok())
             .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
-        let facts = crate::vad::prepare_analysis_tracks(
-            audio,
-            count,
-            &AtomicU8::new(0),
-            cancelled,
-            feedback,
-        )?;
-        if facts
-            .probabilities
+        let probabilities =
+            crate::vad::speech_probabilities(audio, count, &AtomicU8::new(0), cancelled, feedback)?;
+        if probabilities
             .iter()
             .flatten()
             .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
@@ -331,10 +334,7 @@ impl SessionOwnershipCache {
                 "Fixed VAD contains invalid probability evidence.".into(),
             ));
         }
-        Ok(Arc::new(FixedVad {
-            key,
-            probabilities: facts.probabilities,
-        }))
+        Ok(Arc::new(FixedVad { key, probabilities }))
     }
     fn install_vad(&mut self, vad: Arc<FixedVad>) {
         if self.vad.as_ref().is_none_or(|old| old.key != vad.key) {
@@ -371,7 +371,40 @@ impl SessionOwnershipCache {
     ) -> Result<Arc<SessionOwnership>, RenderBlocker> {
         crate::storage::check_cancelled(cancelled)?;
         feedback("Measuring acoustic relationships between tracks");
-        verify_payloads(audio, cancelled)?;
+        // The payloads are hashed before and after they are read; learning runs beside both.
+        std::thread::scope(|scope| {
+            let intact = scope.spawn(|| verify_payloads(audio, cancelled));
+            let result =
+                self.analyze_payloads((project, audio), settings, cancelled, feedback, || {
+                    scope.spawn(|| verify_payloads(audio, cancelled))
+                });
+            if let Err(error) = finish(intact) {
+                self.discard_evidence(cancelled);
+                return Err(error);
+            }
+            result
+        })
+    }
+
+    /// Drops evidence read from payloads that failed their check. A check that was only
+    /// cancelled says nothing against evidence that earlier runs verified.
+    fn discard_evidence(&mut self, cancelled: Option<&AtomicBool>) {
+        if crate::storage::check_cancelled(cancelled).is_ok() {
+            self.acoustics.discard();
+            self.vad = None;
+            self.accepted = None;
+        }
+    }
+
+    /// `verify_again` hashes the payloads once more, after everything here has read them.
+    fn analyze_payloads<'scope>(
+        &mut self,
+        (project, audio): (&Project, &[PreparedAnalysisAudio]),
+        settings: OwnershipTrainingSettings,
+        cancelled: Option<&AtomicBool>,
+        feedback: &(dyn Fn(&str) + Sync),
+        verify_again: impl FnOnce() -> Verification<'scope>,
+    ) -> Result<Arc<SessionOwnership>, RenderBlocker> {
         let (acoustics, _) = self.acoustics.derive(project, audio, cancelled)?;
         let mapping = SpeakerMapping {
             channels: project
@@ -409,6 +442,8 @@ impl SessionOwnershipCache {
         }
         let vad = self.fixed_vad(audio, cancelled, feedback)?;
         self.install_vad(vad.clone());
+        // Every read is complete, so one check proves all evidence came from verified audio.
+        let intact = verify_again();
         let vad_key = vad.key.clone();
         feedback("Learning speaker activity from your examples");
         let (truth, anchors) = truth_frames(project)?;
@@ -589,11 +624,9 @@ impl SessionOwnershipCache {
             &result.raw_speech,
             &labeled,
         );
-        // Every read is complete, so one check proves all evidence came from verified audio.
         feedback("Verifying analysis audio before accepting speaker activity");
-        if let Err(error) = verify_payloads(audio, cancelled) {
-            self.acoustics.discard();
-            self.vad = None;
+        if let Err(error) = finish(intact) {
+            self.discard_evidence(cancelled);
             return Err(error);
         }
         crate::storage::check_cancelled(cancelled)?;
