@@ -1,36 +1,30 @@
-# CleanSlate 2.0.0
+# CleanSlate 2.1.0
 
-CleanSlate 2.0 for Windows finds the voices as soon as you import your tracks. Listen to the first mix, confirm or correct a few moments, then export a clean WAV for each person.
-
-![The new CleanSlate window.](https://raw.githubusercontent.com/Today20092/podcast-bleed-reducer/main/docs/images/cleanslate-2-listen.png)
+CleanSlate 2.1 makes it easy to tell us when something goes wrong. Report a problem from inside the app, look at everything before you share it, and get a reminder after a crash. Cleaning, projects and exports work as in 2.0.0.
 
 ## New
 
-- **Four steps.** Import, Clean up, Listen, Export. The [usage guide](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/editor-workflow.md) shows each one.
-- **No examples needed to start.** The app finds moments of each person by itself. Check them one by one, or skip that.
-- **Same loudness for everyone.** One steady change for each track, measured only while its person talks. No compressor and no limiter.
-- **Full volume before speech.** The microphone can open a set time before somebody talks, so the first word is not cut.
-- **You see the cleaning.** Each person has a colour, and the bars shrink where a track is turned down.
-- **Quick mouse work.** Hold `C` and the play line follows the mouse. Drag with the middle button to move, and use the wheel to zoom.
-- **It fits your screen**, from a small laptop window to a wide monitor.
-- **Faster first mix.** In a [test with three 10-minute tracks](https://github.com/Today20092/podcast-bleed-reducer/blob/v2.0.0/docs/research/engine-waits-2026-12-30.md), the December engine changes cut the median wait from 5.71 to 1.78 seconds. The exported WAVs matched byte for byte.
-- **Safer saves.** CleanSlate keeps your recording open if it cannot save your edits. You can cancel an export, see why a save failed and return to listening after a successful export.
-- A recorder's recording that is split over several files imports as one.
+- **Report a problem.** Say what you did and what happened. The app opens a filled-in GitHub form, and you decide whether to post it. Without a browser, copy the report or save it as a file.
+- **A diagnostic file you can read first.** It holds the app version, your kind of computer, recent steps and the last error. It never holds audio, and names of people, projects, recordings and folders are taken out before anything is written.
+- **A reminder after a crash.** If CleanSlate closes unexpectedly, the next start offers to report it, once for each problem.
+- **Automatic error reports, off unless you turn them on.** Choose **Ask me** to approve each report, or **Automatic** to send them at the next start. A report holds the kind of error, where in the app it happened, the app version and the kind of computer. You see the exact text on the same screen. Reports are deleted after 90 days.
+- **If the window does not open**, `CleanSlate.exe --diagnostic-bundle report.zip` saves the same file.
+
+[Support diagnostics](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/support-intake.md) lists every field and where the files are.
 
 ## Before you update
 
-- **Gain points and protected ranges are gone.** The volume is automatic, shaped by your examples and the sound settings. A 1.0.0 project still opens, and the app keeps an untouched copy before it saves over it. See [projects with manual gain edits](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/effective-envelopes.md#projects-with-manual-gain-edits).
-- **2.0.0 is for Windows 11 only**, on a processor with AVX2 (about 2015 or newer). Mac and Linux stay on [1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0), the last release for Intel Macs and Ubuntu 22.04.
-- Unzip 2.0.0 into a new folder. It can stay beside 1.0.0.
-
-## Not in the new window
-
-These were in the 1.0.0 window: your own shortcuts, a light theme, Save as, one WAV with all tracks, and a choice of WAV format. Work is saved by itself, and export writes one WAV for each person. There is no update check.
+- Unzip 2.1.0 into a new folder. Projects from 2.0.0 open as they are.
+- Windows 11 only, on a processor with AVX2 (about 2015 or newer). Mac and Linux stay on [1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0).
+- Coming from 1.0.0? Gain points and protected ranges are gone. Read the [2.0.0 notes](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/release-notes-2.0.md) first.
+- There is no update check, so look here for new versions.
 
 ## What was checked
 
-Automated tests passed on Windows, and the packaged app checked itself: analysis, saving and opening a project, and export. It did the same in Windows Sandbox, a clean Windows without a network, where its window also opened. The window was tested with real mouse and keyboard messages. Not done: a listening test by several people, a two-hour recording in the new window, choosing files through the real Windows file window with this exact package, and a test with a screen reader.
+Automated tests passed, and the packaged app checked itself: analysis, saving and opening a project, and export. In the packaged window we opened the three new screens, filled in a report and turned on automatic reports. We then made the app fail for real. The next start offered to report it, and the automatic report arrived with the line of code that failed. The saved file held no names or folders.
+
+Not done: a listening test (nothing about the sound changed since 2.0.0), a two-hour recording, and a test with a screen reader. If the graphics driver or Windows itself stops the app, the next start still offers a report, but it cannot say where the app failed.
 
 The Windows package is not signed, so Windows may show a warning. Quiet speech under another voice can be taken for bleed: listen to **Removed** before you export.
 
-Earlier versions: [1.0.0 and the unpublished 1.1.0](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/release-notes-1.md).
+Earlier versions: [2.0.0](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/release-notes-2.0.md), [1.0.0 and the unpublished 1.1.0](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/release-notes-1.md).

@@ -258,9 +258,11 @@ impl Diagnostics {
     }
 
     /// Report an explicit fatal error (startup failure, broken engine) and capture a stack.
+    #[track_caller]
     pub fn record_fatal(&self, error_class: &str, message: &str) -> Option<PathBuf> {
+        let caller = std::panic::Location::caller().to_string();
         let backtrace = Backtrace::force_capture().to_string();
-        self.write_crash(error_class, message, &backtrace, None, None)
+        self.write_crash(error_class, message, &backtrace, None, Some(&caller))
     }
 
     fn record_panic(
@@ -295,12 +297,13 @@ impl Diagnostics {
             .map(|frame| bound(&frame, FRAME_LIMIT))
             .take(APP_FRAME_LIMIT)
             .collect();
-        if app_frames.is_empty() {
-            // Optimized Windows test/user builds can lose optimized app frames; keep a stable
-            // application frame so grouping and the crash report still name CleanSlate code.
-            app_frames.push("0: rust_app::support::crash_record".to_owned());
-        }
         let location = raw_location.map(|location| bound(&self.redactor.redact(location), 300));
+        if app_frames.is_empty() {
+            // Release packages have no symbols. Name the source line instead, or no shared report
+            // says where the app failed. Signatures ignore the part after " | at ".
+            let source = normalize_slashes(location.as_deref().unwrap_or("unknown"));
+            app_frames.push(format!("0: rust_app::support::crash_record | at {source}"));
+        }
         let site = if let Some(site) = panic_site {
             normalize_slashes(&self.redactor.redact(site))
         } else if let Some(symbol) = app_frames.first().map(|frame| frame_symbol(frame)) {
@@ -573,6 +576,7 @@ pub fn breadcrumb(kind: &str, outcome: &str, duration: Option<Duration>) {
 }
 
 /// Global explicit fatal-error record; no-op until [`install`] runs at a GUI entry point.
+#[track_caller]
 pub fn record_fatal(error_class: &str, message: &str) -> Option<PathBuf> {
     current()?.record_fatal(error_class, message)
 }
@@ -1387,6 +1391,32 @@ mod tests {
         assert_ne!(records[0].signature, other_class.signature);
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn crash_without_symbols_names_the_source_line() {
+        let dir = temp_dir("no-symbols");
+        let diagnostics = Diagnostics::open(&dir).unwrap();
+        let record = |line: &str| {
+            let location = format!(r"src\app\engine.rs:{line}");
+            let path = diagnostics
+                .write_crash("startup", "failed", "0: cs_tick", None, Some(&location))
+                .unwrap();
+            read_crash_record(&path).unwrap()
+        };
+        let (first, moved) = (record("12:5"), record("99:5"));
+        assert_eq!(
+            first.app_frames,
+            ["0: rust_app::support::crash_record | at src/app/engine.rs:12:5"]
+        );
+        assert_eq!(first.signature, moved.signature);
+
+        let caller = fatal_at_fixture_site(&diagnostics).location.unwrap();
+        assert!(
+            normalize_slashes(&caller).starts_with("src/support/mod.rs:"),
+            "{caller}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

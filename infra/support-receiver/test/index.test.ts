@@ -42,14 +42,16 @@ it("rejects unknown fields and bad signatures", async () => {
 it("rejects other methods and large bodies", async () => {
 	const get = await exports.default.fetch("https://example.com/v1/reports");
 	expect(get.status).toBe(405);
-	const large = await post({ ...valid, app_frames: ["x".repeat(300)] });
+	// The longest report the app sends: 20 frames of 512 characters.
+	const large = await post({
+		...valid,
+		error_class: "x".repeat(64),
+		app_frames: Array.from({ length: 20 }, () => "x".repeat(512)),
+	});
 	expect(large.status).toBe(202);
-	const tooLarge = await exports.default.fetch(
-		"https://example.com/v1/reports",
-		{
-			method: "POST",
-			body: "x".repeat(17 * 1024),
-		},
-	);
+	const tooLarge = await exports.default.fetch("https://example.com/v1/reports", {
+		method: "POST",
+		body: "x".repeat(17 * 1024),
+	});
 	expect(tooLarge.status).toBe(413);
 });

@@ -116,7 +116,10 @@ fn form_validation_and_issue_url_follow_the_bug_form() {
     );
     assert!(link.url.contains("expected=The%20tracks%20load"));
     assert!(link.url.contains("actual=The%20window%20closes"));
-    assert!(link.url.contains("version=2.0.0"));
+    assert!(
+        link.url
+            .contains(concat!("version=", env!("CARGO_PKG_VERSION")))
+    );
     assert!(link.url.contains("platform="));
     assert!(link.url.contains("installation="));
     assert!(link.url.contains("stage=Playback"));

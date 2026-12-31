@@ -547,7 +547,7 @@ fn import_screen(s: State, mut v: ui.View<Msg>) {
         press(mut v, "choose", Look { label: "Choose tracks", icon: "plus", w: .Fixed { pt: 280.0 * z }, main: true }, .ChooseTracks)
         if s.can_continue { press(mut v, "continue", Look { label: "Continue last recording", icon: "clock.arrow.circlepath", w: .Fixed { pt: 280.0 * z } }, .Continue) }
         press(mut v, "open", Look { label: "Open a project", icon: "tray", w: .Fixed { pt: 280.0 * z } }, .ChooseProject)
-        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
+        press(mut v, "report", Look { label: "Report a problem", icon: "bubble.left", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
         quiet(mut v, "safe", "Your original files are never changed.")
     }
 }
@@ -561,7 +561,7 @@ fn recovery_banner(s: State, mut v: ui.View<Msg>) {
             let question = if s.recovery_text.len() > 0 { s.recovery_text.clone() } else { "CleanSlate closed unexpectedly last time. Report it?" }
             words(mut v, "question", question, 16.0, ui.FACE_SEMIBOLD, INK)
             v.space()
-            press(mut v, "report", Look { label: "Report it", icon: "exclamationmark.bubble", main: true, w: .Fixed { pt: 140.0 * z }, small: true }, .RecoveryReport)
+            press(mut v, "report", Look { label: "Report it", icon: "bubble.left", main: true, w: .Fixed { pt: 140.0 * z }, small: true }, .RecoveryReport)
             press(mut v, "dismiss", Look { label: "Dismiss", icon: "xmark", w: .Fixed { pt: 120.0 * z }, small: true }, .RecoveryDismiss)
         }
     }
@@ -686,7 +686,7 @@ fn error_reports_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                     if s.error_report_mode == 2 && !s.error_report_endpoint {
                         quiet(mut v, "local-only", "No receiver endpoint is configured, so Automatic behaves like Ask me and stays local only.")
                     }
-                    quiet(mut v, "privacy", "Reports never include panic message text, full stacks, paths, usernames, project or recording names, or what you typed in the report form.")
+                    quiet(mut v, "privacy", "Reports never include panic message text, full stacks, folders or files on this computer, usernames, project or recording names, or what you typed in the report form.")
                 }
             }
             v.col("preview-card", ui.Box { w: .Fill, h: .Fill, gap: 10.0 * z, style: card }) { mut v =>
@@ -738,7 +738,7 @@ fn problem(s: State, mut v: ui.View<Msg>) {
         quiet(mut v, "why", s.status)
         if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
         press(mut v, "restart", Look { label: "Choose other tracks", icon: "plus", w: .Fixed { pt: 280.0 * z }, main: true }, .StartOver)
-        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
+        press(mut v, "report", Look { label: "Report a problem", icon: "bubble.left", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
     }
 }
 
@@ -819,7 +819,7 @@ fn marking(s: State, mut v: ui.View<Msg>) {
     v.row("marking", ui.Box { gap: 12.0 * z, justify: .End }) { mut v =>
         if s.can_undo { press(mut v, "undo", Look { label: "Undo mark", icon: "arrow.uturn.backward", name: "Undo the last mark", w: .Fixed { pt: 136.0 * z } }, .Undo) }
         if has_result(s) && s.spot.is_none() { press(mut v, "spot", Look { label: "Mark a spot", icon: "pencil", w: .Fixed { pt: 136.0 * z } }, .FixHere) }
-        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 152.0 * z }, small: true }, .Report)
+        press(mut v, "report", Look { label: "Report a problem", icon: "bubble.left", w: .Fixed { pt: 152.0 * z }, small: true }, .Report)
     }
 }
 

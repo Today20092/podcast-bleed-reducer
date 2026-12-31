@@ -17,7 +17,7 @@ The folder holds:
 - `clean.log`, `clean.log.1`, `clean.log.2`: the current and two rotated logs. Each file is capped at 256 KiB; older rotated files are deleted at startup and on rotation.
 - `crashes/crash-<timestamp>-<pid>-<attempt>-<signature>.json`: one record per Rust panic or explicit fatal error. At most 20 records are kept, and records older than 30 days are deleted at startup.
 
-A crash record contains the app version, version family, OS and architecture, commit or tag when available, error class, redacted message, redacted panic location, a stable crash signature, application stack frames, the full redacted backtrace and a copy of the latest 64 breadcrumbs. The signature is a SHA-256 hash of the version family (major.minor), error class, crash site, application stack frames and normalized message kind (digits, timestamps, memory addresses and symbol hashes are normalized out). The same crash keeps the same signature across repeated runs and patch releases, different crash sites differ, and addresses or timestamps never change it. Reports show the signature as `[crash:<signature>]`; the engine exposes that tag and the prefilled issue title/body helper (`crash_tag`, `issue_prefill`).
+A crash record contains the app version, version family, OS and architecture, commit or tag when available, error class, redacted message, redacted source location, a stable crash signature, application stack frames, the full redacted backtrace and a copy of the latest 64 breadcrumbs. The signature is a SHA-256 hash of the version family (major.minor), error class, crash site, application stack frames and normalized message kind (digits, timestamps, memory addresses and symbol hashes are normalized out). The same crash keeps the same signature across repeated runs and patch releases, different crash sites differ, and addresses or timestamps never change it. Reports show the signature as `[crash:<signature>]`; the engine exposes that tag and the prefilled issue title/body helper (`crash_tag`, `issue_prefill`).
 
 The breadcrumb ring buffer keeps the latest 64 high-level actions with a time offset, kind, outcome and optional duration: import, analysis, export, project open/save and settings changed by name only. It never stores audio, file contents or free text the user typed.
 
@@ -108,13 +108,15 @@ The payload is strictly limited to the fields below. It never includes panic mes
 {
   "error_class": "panic",
   "signature": "<64 hex characters>",
-  "app_frames": ["0: rust_app::support::crash_record"],
+  "app_frames": ["0: rust_app::support::crash_record | at src/app.rs:2877:17"],
   "app_version": "2.0.0",
   "commit": "<build commit when known>",
   "os": "windows",
   "arch": "x86_64"
 }
 ```
+
+Release packages have no symbols, so the single frame names the line of CleanSlate source code that failed. Builds with symbols list the application functions.
 
 The exact JSON body is previewed in the setting and is the same body that approval or automatic delivery posts. Release packages carry `error_report_endpoint` in `package-manifest.json`, pointing at the owner's Cloudflare Worker receiver in [infra/support-receiver](../infra/support-receiver/README.md) (`https://support-receiver.ayoub-abedrabbo.workers.dev/v1/reports`), which validates the fields and stores each report in KV for 90 days. Source builds have no default endpoint; set `CLEANSLATE_ERROR_REPORT_ENDPOINT` at build time or runtime, edit `error_report_endpoint` in a local `package-manifest.json`, or use the `endpoint` field in `diagnostics/error-reports.json`. No third-party service is called and no endpoint is used unless one of these is set.
 
