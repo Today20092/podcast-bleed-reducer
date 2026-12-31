@@ -15,7 +15,7 @@ const names = ['Mic 1', 'Mic 2', 'Mic 3'];
 const ticks = Array.from({ length: SECONDS / 2 + 1 }, (_, i) => `0:${String(i * 2).padStart(2, '0')}`);
 const modes = [
   { value: 'original', label: 'Original', caption: 'Original: every mic also picks up the others. That is bleed.' },
-  { value: 'processed', label: 'Processed', caption: 'Processed: each mic is turned down while its person is quiet.' },
+  { value: 'processed', label: 'Cleaned', caption: 'Cleaned: each mic is turned down while its person is quiet.' },
   { value: 'removed', label: 'Removed', caption: 'Removed: only what CleanSlate took out.' },
 ];
 const clipBase = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}clip/`;
