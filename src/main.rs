@@ -2,6 +2,9 @@
 
 fn main() -> iced::Result {
     rust_app::support::install();
+    if let Some(code) = rust_app::support::cli() {
+        std::process::exit(code);
+    }
     if let Some(code) = rust_app::updater::cli() {
         std::process::exit(code);
     }

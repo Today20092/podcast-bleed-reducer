@@ -44,8 +44,30 @@ Both GUI entry points install the diagnostics hooks:
 
 Installing again is harmless. Startup only creates or prunes files under the diagnostic folder, so the window looks the same as before. A panic or explicit fatal error records a crash file even when it happens before the window opens.
 
-## Bundle and CLI fallback
+## Diagnostic bundle
 
-Later tickets add the text-only diagnostic bundle zip with a preview, exposed through **Help → Report a problem → Save bundle** and as the engine CLI fallback `rust-app --diagnostic-bundle <path>` for startup failures where the window cannot open. Bundles use the same redaction and caps, contain no audio or project files, and are only created when the user chooses to save or copy them.
+The engine turns the local diagnostic record into one text-only zip. It never contains audio, screenshots, project files or raw paths, and it is only created when the user saves it or runs the CLI fallback. A plain-text preview of the exact same contents is available to the UI and printed by the CLI before anything is shared.
 
-Until those flows land, the manual fallback is to open the diagnostic folder above and share only the text files you have checked. Do not attach recordings, `.cleanslate` projects or other personal files to a public issue.
+| Entry | Contents |
+| --- | --- |
+| `manifest.json` | `bundle_format_version` (`1`), `created_utc` (UTC ISO timestamp), `app_version`, `version_family`, `commit` and `tag` (or `null`), `os`, `arch`, `installation` (`release-package`, `built-from-source` or `unknown`), `crash_included`, `crash_signature` (or `null`), and the list of `files` in the zip. |
+| `environment.txt` | Version summary with build commit when known, platform (`os (arch)`), graphics backend and adapter, window scale, display refresh when available (otherwise `unavailable`), and installation type. |
+| `log.txt` | Tail of the current and rotated redacted logs, capped at 128 KiB. |
+| `breadcrumbs.txt` | Latest 64 redacted high-level actions with elapsed time, kind, outcome and optional duration. When the live buffer is empty or only has the startup marker (for example in the CLI fallback after a restart), the newest crash record's breadcrumb copy is used. |
+| `crash.txt` | Only the newest crash record, when one exists: timestamp, version, platform, error class, signature, redacted message and location, application frames and redacted backtrace. Omitted when there is no crash record. |
+| `timings.txt` | Recent `analysis` and `export` breadcrumbs that have a duration, with outcome and duration in milliseconds, or a line saying none were recorded. |
+
+The whole zip is capped at 512 KiB (each entry has its own smaller cap), and the bundle is built from the already-redacted files under the diagnostic folder, so the same privacy rules apply.
+
+## Bundle CLI fallback
+
+When the window cannot open, the engine binary creates the same bundle and prints its preview without starting the GUI:
+
+```powershell
+# Development binary; a packaged Windows build is CleanSlate.exe
+rust-app --diagnostic-bundle <path>
+```
+
+The preview goes to standard output and the zip is written to `<path>`. An existing file is never replaced; choose a new path. Exit codes are `0` for success, `2` when the path is missing, and `1` for any write or diagnostic-folder failure. The engine reads the diagnostic folder listed at the top of this page, so the same redaction and caps apply.
+
+The GUI flow (**Help → Report a problem → Save bundle**) uses this same bundle builder and preview once the report form lands (ticket 04). Until then, the CLI or the manual fallback of copying checked text files from the diagnostic folder works. Do not attach recordings, `.cleanslate` projects or other personal files to a public issue.

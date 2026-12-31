@@ -1,3 +1,4 @@
+use crate::support::{version_info, version_info_with_graphics};
 use crate::{
     AutomixParameters, Project, SpeakerId, TimeRange,
     analysis_session::{AnalysisSession, AnalysisUpdate},
@@ -334,49 +335,6 @@ fn menu_action(index: usize) -> Message {
         return Message::InvokeAction(Command::Support);
     }
     crate::gui_controls::message(legacy_menu_action(index))
-}
-
-fn version_info(version: &str, build: Option<&str>, os: &str, arch: &str) -> String {
-    let mut info = format!("CleanSlate {version}");
-    if let Some(build) = build {
-        info.push_str(&format!("\nBuild: {build}"));
-    }
-    info.push_str(&format!("\nPlatform: {os} ({arch})"));
-    info
-}
-
-fn version_info_with_graphics(
-    mut info: String,
-    backend: &str,
-    adapter: &str,
-    scale: Option<f32>,
-) -> String {
-    fn hardware_field(value: &str) -> String {
-        let value: String = value
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(160)
-            .collect();
-        let value = value.trim();
-        if value.is_empty()
-            || value.contains(":\\")
-            || value.contains(":/")
-            || value.starts_with('/')
-            || value.starts_with("\\\\")
-        {
-            return "unavailable".into();
-        }
-        value.to_owned()
-    }
-    let scale = scale
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-        .map_or_else(|| "unavailable".into(), |scale| format!("{scale:.2}x"));
-    info.push_str(&format!(
-        "\nGraphics backend: {}\nGraphics adapter: {}\nWindow scale: {scale}\nDisplay refresh: unavailable (current GUI API)",
-        hardware_field(backend),
-        hardware_field(adapter),
-    ));
-    info
 }
 
 fn open_app_link(link: AppLink) -> Result<(), String> {

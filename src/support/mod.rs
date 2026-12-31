@@ -4,7 +4,13 @@
 //! Everything is written under `<app data>/diagnostics/` and redacted before it reaches
 //! disk. Nothing here sends anything anywhere; later bundle and report features read
 //! these files and hand a preview to the user first.
+mod bundle;
 mod redact;
+
+pub use bundle::{
+    BUNDLE_FORMAT_VERSION, BUNDLE_LOG_MAX_BYTES, BUNDLE_MAX_BYTES, BundleFile, DiagnosticBundle,
+    build_bundle, cli, version_info, version_info_with_graphics,
+};
 
 use std::{
     backtrace::Backtrace,
@@ -650,14 +656,18 @@ fn build_identity() -> (Option<String>, Option<String>) {
 }
 
 fn package_manifest_commit() -> Option<String> {
+    let value = package_manifest()?;
+    value.get("commit")?.as_str().map(str::to_owned)
+}
+
+fn package_manifest() -> Option<serde_json::Value> {
     let exe = std::env::current_exe().ok()?;
     let manifest = exe.parent()?.join("package-manifest.json");
     let bytes = fs::read(manifest).ok()?;
     if bytes.len() > 512 * 1024 {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value.get("commit")?.as_str().map(str::to_owned)
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn identity_field(value: &str, limit: usize) -> Option<String> {
@@ -1125,5 +1135,156 @@ mod tests {
         let log_text = fs::read_to_string(dir.join(LOG_NAME)).unwrap_or_default();
         assert_no_private(&log_text);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostic_bundle_zip_is_redacted_text_with_manifest_fields_and_preview() {
+        use std::io::Read as _;
+
+        let base = temp_dir("bundle");
+        let dir = base.join("diagnostics");
+        let diagnostics = Diagnostics::open(&dir).unwrap();
+        diagnostics.register_name(NameKind::Recording, "The Secret Show");
+        let message = fixture_message();
+        diagnostics.log(LogLevel::Info, "import", &message);
+        diagnostics.log(LogLevel::Warn, "project", "user AliceW clicked Save");
+        diagnostics.breadcrumb("analysis", "finished", Some(Duration::from_millis(42)));
+        diagnostics.breadcrumb("export", "failed", Some(Duration::from_millis(9)));
+        diagnostics.breadcrumb("import", "finished", Some(Duration::from_millis(17)));
+        diagnostics
+            .record_fatal("offline-update", &message)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let fatal = diagnostics.record_fatal("startup", &message).unwrap();
+        let record = read_crash_record(&fatal).unwrap();
+
+        let bundle = build_bundle(&diagnostics, "Direct3D12", "Example Adapter", Some(1.25));
+        let path = base.join("bundle.zip");
+        bundle.write_zip(&path).unwrap();
+        let zip_bytes = fs::read(&path).unwrap();
+        assert!(
+            zip_bytes.len() <= BUNDLE_MAX_BYTES,
+            "{} bytes",
+            zip_bytes.len()
+        );
+
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
+        let mut entries = std::collections::BTreeMap::new();
+        for index in 0..archive.len() {
+            let mut file = archive.by_index(index).unwrap();
+            let name = file.name().unwrap().into_owned();
+            assert!(
+                matches!(
+                    name.as_str(),
+                    "manifest.json"
+                        | "environment.txt"
+                        | "log.txt"
+                        | "breadcrumbs.txt"
+                        | "crash.txt"
+                        | "timings.txt"
+                ),
+                "unexpected entry {name}"
+            );
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            assert_no_private(&text);
+            entries.insert(name, text);
+        }
+        for required in [
+            "manifest.json",
+            "environment.txt",
+            "log.txt",
+            "breadcrumbs.txt",
+            "crash.txt",
+            "timings.txt",
+        ] {
+            assert!(entries.contains_key(required), "missing {required}");
+        }
+
+        let manifest: serde_json::Value = serde_json::from_str(&entries["manifest.json"]).unwrap();
+        assert_eq!(manifest["bundle_format_version"], BUNDLE_FORMAT_VERSION);
+        assert_eq!(manifest["app_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            manifest["version_family"],
+            version_family(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(manifest["os"], std::env::consts::OS);
+        assert_eq!(manifest["arch"], std::env::consts::ARCH);
+        let created = manifest["created_utc"].as_str().unwrap();
+        assert!(
+            created.len() == 20 && created.ends_with('Z'),
+            "unexpected timestamp {created}"
+        );
+        let installation = manifest["installation"].as_str().unwrap();
+        assert!(matches!(
+            installation,
+            "release-package" | "built-from-source" | "unknown"
+        ));
+        assert!(manifest.get("commit").is_some());
+        assert_eq!(manifest["crash_included"], true);
+        assert_eq!(manifest["crash_signature"], record.signature.as_str());
+        let listed: Vec<&str> = manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|value| value.as_str())
+            .collect();
+        assert!(listed.contains(&"manifest.json"));
+        assert!(listed.contains(&"crash.txt"));
+
+        let environment = &entries["environment.txt"];
+        assert!(
+            environment.contains(env!("CARGO_PKG_VERSION")),
+            "{environment}"
+        );
+        assert!(environment.contains("Platform:"), "{environment}");
+        assert!(environment.contains("Graphics backend: Direct3D12"));
+        assert!(environment.contains("Graphics adapter: Example Adapter"));
+        assert!(environment.contains("Window scale: 1.25x"));
+        assert!(environment.contains("Display refresh: unavailable"));
+        assert!(environment.contains("Installation:"));
+
+        let log = &entries["log.txt"];
+        assert!(log.contains("[INFO] [import]"), "{log}");
+        assert!(log.contains("<recording>"), "{log}");
+        assert!(log.contains("<project>"), "{log}");
+        assert!(log.contains("<user>"), "{log}");
+        assert!(log.contains("<path>"), "{log}");
+
+        let breadcrumbs = &entries["breadcrumbs.txt"];
+        assert!(
+            breadcrumbs.contains("analysis finished 42ms"),
+            "{breadcrumbs}"
+        );
+        assert!(breadcrumbs.contains("export failed 9ms"), "{breadcrumbs}");
+
+        let timings = &entries["timings.txt"];
+        assert!(timings.contains("kind=analysis outcome=finished duration_ms=42"));
+        assert!(timings.contains("kind=export outcome=failed duration_ms=9"));
+        assert!(!timings.contains("import"), "{timings}");
+
+        // Only the newest crash is included.
+        let crash = &entries["crash.txt"];
+        assert!(crash.contains(&record.signature), "{crash}");
+        assert!(crash.contains("Error class: startup"), "{crash}");
+        assert!(!crash.contains("Error class: offline-update"), "{crash}");
+        assert_eq!(crash.matches("Signature:").count(), 1, "{crash}");
+        assert!(crash.contains("Application frames:"), "{crash}");
+
+        let preview = bundle.preview();
+        for (name, text) in &entries {
+            assert!(preview.contains(name), "{name} missing from preview");
+            assert!(
+                preview.contains(text.as_str()),
+                "{name} text differs from preview"
+            );
+        }
+        assert_no_private(&preview);
+
+        // An existing bundle file is never replaced.
+        let before = fs::read(&path).unwrap();
+        assert!(bundle.write_zip(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_dir_all(&base);
     }
 }
