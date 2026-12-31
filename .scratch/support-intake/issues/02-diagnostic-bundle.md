@@ -1,6 +1,7 @@
 # Diagnostic bundle zip with preview
 
-Status: open
+Status: claimed
+Assignee: t3/406caed8
 Readiness: ready-for-agent
 Type: feature
 Blocked by: 01

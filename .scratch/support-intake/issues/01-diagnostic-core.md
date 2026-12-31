@@ -1,6 +1,6 @@
 # Diagnostic core: redacted log, breadcrumbs and crash record
 
-Status: claimed
+Status: done
 Assignee: t3/406caed8
 Readiness: ready-for-agent
 Type: feature
