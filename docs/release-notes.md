@@ -21,7 +21,7 @@ CleanSlate 2.1 makes it easy to tell us when something goes wrong. Report a prob
 
 ## What was checked
 
-Automated tests passed, and the packaged app checked itself: analysis, saving and opening a project, and export. In the packaged window we opened the three new screens, filled in a report and turned on automatic reports. We then made the app fail for real. The next start offered to report it, and the automatic report arrived with the line of code that failed. The saved file held no names or folders.
+Automated tests passed, and the packaged app checked itself: analysis, saving and opening a project, and export. It did the same in Windows Sandbox, a clean Windows without a network, where its window also opened. In the packaged window we opened the three new screens, filled in a report and turned on automatic reports. We then made the app fail for real. The next start offered to report it, and the automatic report arrived with the line of code that failed. The saved file held no names or folders.
 
 Not done: a listening test (nothing about the sound changed since 2.0.0), a two-hour recording, and a test with a screen reader. If the graphics driver or Windows itself stops the app, the next start still offers a report, but it cannot say where the app failed.
 
