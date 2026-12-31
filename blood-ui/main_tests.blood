@@ -327,6 +327,51 @@ test "the volume line has no steps in a fade and few points on a level stretch" 
     assert line[1].y == 2.0 && std.f32.abs(line[2].y - 22.0) < 0.01
 }
 
+test "the report screen shows the form first, then actions and the exact preview" {
+    assert report_options().len() == 9
+    assert report_options()[7] == "Diagnostics, crash report or bundle"
+    for size in 0..3 {
+        let w: f32 = if size == 0 { 1280.0 } else if size == 1 { 1920.0 } else { 2560.0 }
+        let h: f32 = if size == 0 { 680.0 } else if size == 1 { 1040.0 } else { 1400.0 }
+        let s = sample("report")
+        let scene = ui.Scene.open<Msg>(2048, w, h)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let report = ui.Id.root().child("page").child("report")
+        let body = report.child("body")
+        let form = body.child("form-side").child("form")
+        assert scene.rect_of(form.child("steps")).is_some()
+        assert scene.rect_of(form.child("expected")).is_some()
+        assert scene.rect_of(form.child("actual")).is_some()
+        assert scene.rect_of(form.child("stages")).is_some()
+        let actions = body.child("form-side").child("actions")
+        assert scene.rect_of(actions.child("open").child("action")) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        for key in ["save", "copy"] {
+            let button = actions.child("fallback").child(key).child("action")
+            assert scene.rect_of(button) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        }
+        assert scene.rect_of(body.child("preview")).is_some()
+        assert scene.rect_of(body.child("preview").child("preview-scroll").child("preview-text")).is_some()
+        let close = report.child("head").child("close").child("action")
+        assert scene.rect_of(close) is .Some(r) && r.y >= 0.0 && r.y + r.h <= h
+    }
+}
+
+test "Report a problem is reachable from the import and listening screens" {
+    for screen in ["import", "listen"] {
+        let scene = ui.Scene.open<Msg>(2048, 1440.0, 860.0)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(sample(screen), mut shell, ui.OutlineText {}, draw)
+        let page = ui.Id.root().child("page")
+        let button = if screen == "import" {
+            page.child("centre").child("report").child("action")
+        } else {
+            page.child("work").child("left").child("listen").child("marking").child("report").child("action")
+        }
+        assert scene.rect_of(button) is .Some(r) && r.x >= 0.0 && r.x + r.w <= 1440.0 && r.y >= 0.0 && r.y + r.h <= 860.0
+    }
+}
+
 test "play brings the play line back into sight and leaves the view alone otherwise" {
     let s = sample("listen")
     s.view = Spot { start: 100.0, end: 200.0 }

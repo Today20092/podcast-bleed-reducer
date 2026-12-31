@@ -1,10 +1,54 @@
 //! C functions over `rust_app::app::engine` for the Blood interface.
 //! One engine, used from the window's thread only.
 use rust_app::app::engine::{Engine, Missing};
+use rust_app::support::report::{self, ReportForm};
 use std::cell::RefCell;
+use std::sync::mpsc;
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    static REPORT: RefCell<ReportState> = RefCell::new(ReportState::default());
+}
+
+enum SaveOutcome {
+    Saved(String),
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct ReportState {
+    form: ReportForm,
+    status: String,
+    saving: Option<mpsc::Receiver<SaveOutcome>>,
+}
+
+fn with_report<T>(otherwise: T, work: impl FnOnce(&mut ReportState) -> T) -> T {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        REPORT.with_borrow_mut(work)
+    }));
+    outcome.unwrap_or(otherwise)
+}
+
+fn poll_report() {
+    REPORT.with_borrow_mut(|state| {
+        let received = state
+            .saving
+            .as_ref()
+            .and_then(|receiver| match receiver.try_recv() {
+                Ok(outcome) => Some(Some(outcome)),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            });
+        let Some(outcome) = received else { return };
+        state.saving = None;
+        state.status = match outcome {
+            Some(SaveOutcome::Saved(path)) => format!("Diagnostic bundle saved to {path}."),
+            Some(SaveOutcome::Failed(error)) => format!("Could not save the bundle: {error}"),
+            Some(SaveOutcome::Cancelled) => "Save bundle cancelled.".into(),
+            None => "The save dialog closed unexpectedly.".into(),
+        };
+    });
 }
 
 /// Run `work` on the open engine. A panic must not cross into the caller.
@@ -58,6 +102,7 @@ pub unsafe extern "C" fn cs_open(path: *const u8, len: usize) -> i32 {
 /// Collect background work and return the stage (`Stage` as a number).
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_tick() -> i32 {
+    poll_report();
     with(5, |engine| {
         engine.tick();
         engine.stage() as i32
@@ -233,6 +278,213 @@ pub unsafe extern "C" fn cs_self_check(report: *const u8, len: usize) -> i32 {
     std::panic::catch_unwind(|| i32::from(rust_app::report_package_self_check(report))).unwrap_or(0)
 }
 
+/// Set one free-text report field: 0 steps, 1 expected, 2 actual. Kept in memory only.
+///
+/// # Safety
+/// See [`input`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_report_set(field: i32, data: *const u8, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let Ok(text) = std::str::from_utf8(unsafe { input(data, len) }) else {
+        return -1;
+    };
+    with_report(-1, |state| {
+        match field {
+            0 => state.form.steps = text.to_owned(),
+            1 => state.form.expected = text.to_owned(),
+            2 => state.form.actual = text.to_owned(),
+            _ => return -1,
+        }
+        0
+    })
+}
+
+/// Choose the stage index matching the issue form. Returns the stored index, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_report_set_stage(stage: i32) -> i32 {
+    with_report(-1, |state| {
+        let Ok(index) = usize::try_from(stage) else {
+            return -1;
+        };
+        if index >= report::REPORT_STAGES.len() {
+            return -1;
+        }
+        state.form.stage = index;
+        index as i32
+    })
+}
+
+/// Missing required fields as bits: 1 steps, 2 expected, 4 actual.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_report_missing() -> i32 {
+    with_report(-1, |state| state.form.missing_mask() as i32)
+}
+
+/// UTF-8 report text. `what`: 0 preview/copied report text, 1 last action status, 2 issue URL.
+/// Returns the total byte length and writes as much as fits in `out`.
+///
+/// # Safety
+/// See [`output`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_report_text(what: i32, out: *mut u8, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let out = unsafe { output(out, len) };
+    with_report(0, |state| {
+        let text = match what {
+            0 => {
+                let bundle = report::current_bundle();
+                report::report_text(&state.form, &bundle)
+            }
+            1 => state.status.clone(),
+            2 => {
+                let bundle = report::current_bundle();
+                report::issue_link(&state.form, &bundle).url
+            }
+            _ => String::new(),
+        };
+        let fits = text.floor_char_boundary(out.len());
+        out[..fits].copy_from_slice(&text.as_bytes()[..fits]);
+        text.len() as i32
+    })
+}
+
+/// Report actions. 0 open GitHub issue, 1 save bundle (dialog), 2 copy report to clipboard.
+/// Returns 1 opened, 2 fields missing, 3 opened with clipboard fallback, 4 opened but clipboard
+/// failed, 0 failed, 10 save dialog started, 11 copied, 12 clipboard failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_report_act(what: i32) -> i32 {
+    poll_report();
+    with_report(0, |state| match what {
+        0 => open_report_issue(state),
+        1 => start_save_bundle(state),
+        2 => copy_report(state),
+        _ => 0,
+    })
+}
+
+fn open_report_issue(state: &mut ReportState) -> i32 {
+    if state.form.missing_mask() != 0 {
+        state.status = "Fill in steps to reproduce, expected behavior and actual behavior.".into();
+        return 2;
+    }
+    let bundle = report::current_bundle();
+    let text = report::report_text(&state.form, &bundle);
+    let link = report::issue_link(&state.form, &bundle);
+    let mut copied = false;
+    let mut copy_failed = false;
+    if link.too_long {
+        match report::copy_to_clipboard(&text) {
+            Ok(()) => copied = true,
+            Err(_) => copy_failed = true,
+        }
+    }
+    match report::open_url(&link.url) {
+        Ok(()) => {
+            if link.too_long {
+                if copied {
+                    state.status = "The report was too long for the link, so its text was copied \
+                        to the clipboard. Paste it into the GitHub form and review it before \
+                        submitting."
+                        .into();
+                    return 3;
+                }
+                if copy_failed {
+                    state.status = format!(
+                        "Opened the GitHub form, but copying the too-long report to the clipboard \
+                         failed. Copy the report text from the preview manually. Form: {}",
+                        link.url
+                    );
+                    return 4;
+                }
+            }
+            state.status =
+                "Opened the GitHub issue form in your browser. Review it there; nothing \
+                is posted until you submit."
+                    .into();
+            1
+        }
+        Err(error) => {
+            let mut message = format!("Could not open the browser: {error} ");
+            if link.too_long {
+                if copied {
+                    message.push_str("The report text was copied to the clipboard. ");
+                } else if copy_failed {
+                    message.push_str(
+                        "Copying the report text to the clipboard failed; copy it from the preview \
+                         manually. ",
+                    );
+                }
+            }
+            if report::copy_to_clipboard(&link.url).is_ok() {
+                message.push_str(
+                    "The issue link was copied to the clipboard; paste it into a browser to open \
+                     the form. Nothing has been sent.",
+                );
+            } else {
+                message.push_str(&format!("Copy this link into a browser: {}", link.url));
+            }
+            state.status = message;
+            0
+        }
+    }
+}
+
+fn start_save_bundle(state: &mut ReportState) -> i32 {
+    if state.saving.is_some() {
+        state.status = "The save dialog is already open.".into();
+        return 0;
+    }
+    let (sender, receiver) = mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("cleanslate-report-save".into())
+        .spawn(move || {
+            let outcome = match report::choose_bundle_path() {
+                Some(path) => match save_report_bundle(&path) {
+                    Ok(()) => SaveOutcome::Saved(path.display().to_string()),
+                    Err(error) => SaveOutcome::Failed(error),
+                },
+                None => SaveOutcome::Cancelled,
+            };
+            let _ = sender.send(outcome);
+        });
+    match started {
+        Ok(_) => {
+            state.saving = Some(receiver);
+            state.status = "Choose where to save the diagnostic bundle.".into();
+            10
+        }
+        Err(error) => {
+            state.status = format!("Could not open the save dialog: {error}");
+            0
+        }
+    }
+}
+
+fn copy_report(state: &mut ReportState) -> i32 {
+    let bundle = report::current_bundle();
+    let text = report::report_text(&state.form, &bundle);
+    match report::copy_to_clipboard(&text) {
+        Ok(()) => {
+            state.status = "Copied the report text and diagnostic bundle preview to the \
+                clipboard. Nothing has been sent."
+                .into();
+            11
+        }
+        Err(error) => {
+            state.status = format!(
+                "Could not copy to the clipboard ({error}). Copy the report text from the preview \
+                 manually, or save the bundle and attach it to the issue yourself."
+            );
+            12
+        }
+    }
+}
+
+fn save_report_bundle(path: &std::path::Path) -> Result<(), String> {
+    let bundle = report::current_bundle();
+    report::save_bundle_at(&bundle, path)
+}
+
 /// Reset the window only when the engine has saved and closed the previous recording.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_start_over() -> i32 {
@@ -243,4 +495,72 @@ pub extern "C" fn cs_start_over() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_close() -> i32 {
     with(1, |engine| i32::from(engine.close()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn set_field(field: i32, text: &str) {
+        // SAFETY: the pointer and length describe a live UTF-8 buffer.
+        let code = unsafe { cs_report_set(field, text.as_ptr(), text.len()) };
+        assert_eq!(code, 0);
+    }
+
+    fn report_text(what: i32) -> String {
+        // SAFETY: a null buffer with length 0 asks for the required size.
+        let needed = unsafe { cs_report_text(what, std::ptr::null_mut(), 0) };
+        assert!(needed > 0, "expected text for {what}");
+        let mut buffer = vec![0u8; needed as usize];
+        // SAFETY: the buffer is writable and has the reported length.
+        let written = unsafe { cs_report_text(what, buffer.as_mut_ptr(), buffer.len()) };
+        assert_eq!(written, needed);
+        String::from_utf8(buffer).unwrap()
+    }
+
+    #[test]
+    fn report_ffi_keeps_text_in_memory_and_validates() {
+        let dir = std::env::temp_dir().join(format!(
+            "cleanslate-ffi-report-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        rust_app::support::install_in(&dir);
+        REPORT.with_borrow_mut(|state| *state = ReportState::default());
+
+        assert_eq!(cs_report_missing(), 7);
+        assert_eq!(cs_report_act(0), 2);
+        assert!(report_text(1).contains("Fill in"));
+
+        set_field(0, "Private steps marker");
+        set_field(1, "Private expected marker");
+        set_field(2, "Private actual marker");
+        assert_eq!(cs_report_missing(), 0);
+        assert_eq!(cs_report_set_stage(7), 7);
+        assert_eq!(cs_report_set_stage(99), -1);
+
+        let preview = report_text(0);
+        assert!(preview.contains("Private steps marker"));
+        assert!(preview.contains("manifest.json"));
+        let url = report_text(2);
+        assert!(url.contains("template=bug-report.yml"));
+        assert!(url.contains("stage=Diagnostics%2C%20crash%20report%20or%20bundle"));
+
+        let log = fs::read_to_string(dir.join("clean.log")).unwrap_or_default();
+        assert!(!log.contains("Private steps marker"));
+        assert!(!log.contains("Private expected marker"));
+
+        let zip_path = dir.join("bundle.zip");
+        save_report_bundle(&zip_path).unwrap();
+        assert!(fs::metadata(&zip_path).unwrap().len() > 0);
+        assert!(save_report_bundle(&zip_path).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

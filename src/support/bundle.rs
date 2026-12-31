@@ -214,6 +214,36 @@ pub fn build_bundle(
     }
 }
 
+/// Minimal manifest-only bundle used when even the temporary diagnostics folder is unavailable.
+pub(crate) fn unavailable_bundle() -> DiagnosticBundle {
+    let (commit, tag) = build_identity();
+    let version = env!("CARGO_PKG_VERSION");
+    let manifest = Manifest {
+        bundle_format_version: BUNDLE_FORMAT_VERSION,
+        created_utc: utc_iso_now(),
+        app_version: version.to_owned(),
+        version_family: version_family(version),
+        commit,
+        tag,
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+        installation: installation_kind(),
+        crash_included: false,
+        crash_signature: None,
+        crash_tag: None,
+        files: vec!["manifest.json"],
+    };
+    let text = serde_json::to_string_pretty(&manifest)
+        .unwrap_or_else(|_| "{\"bundle_format_version\":1}".to_owned());
+    DiagnosticBundle {
+        files: vec![BundleFile {
+            name: "manifest.json",
+            text: bound_head(&text, MANIFEST_MAX_BYTES),
+        }],
+        signature: None,
+    }
+}
+
 /// CLI entry point: `rust-app --diagnostic-bundle <path>` prints the preview and writes the zip.
 /// Exit codes: 0 success, 1 failure, 2 missing path.
 pub fn cli() -> Option<i32> {
@@ -327,7 +357,7 @@ fn environment_report(
     bound_head(&report, ENVIRONMENT_MAX_BYTES)
 }
 
-fn installation_kind() -> &'static str {
+pub(crate) fn installation_kind() -> &'static str {
     if let Some(kind) =
         package_manifest().and_then(|value| value.get("package_kind")?.as_str().map(str::to_owned))
     {

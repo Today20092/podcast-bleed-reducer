@@ -37,7 +37,7 @@ const REQUEST_TEXT = {
   expected: 'Expected behavior.',
   actual: 'Actual behavior, with private details removed.',
   bundle:
-    'Diagnostic bundle: attach the zip saved from Help → Report a problem → Save bundle, or say why you could not make one.',
+    'Diagnostic bundle: attach the zip saved from Report a problem → Save bundle, or say why you could not make one.',
 };
 
 function normalizeHeading(text) {

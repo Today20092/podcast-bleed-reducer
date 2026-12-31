@@ -6,6 +6,7 @@
 //! these files and hand a preview to the user first.
 mod bundle;
 mod redact;
+pub mod report;
 
 pub use bundle::{
     BUNDLE_FORMAT_VERSION, BUNDLE_LOG_MAX_BYTES, BUNDLE_MAX_BYTES, BundleFile, DiagnosticBundle,

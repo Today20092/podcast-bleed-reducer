@@ -71,7 +71,7 @@ body:
     id: bundle
     attributes:
       label: Diagnostic bundle
-      description: In the app, open Help → Report a problem → Save bundle, review the preview, then attach the saved zip to this issue. If the app will not start, follow the diagnostic folder or engine CLI fallback in docs/support-intake.md. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it.
+      description: In the 2.0 app window, open Report a problem → Save bundle (the Iced window links to this issue page from Help → Report a problem), review the preview, then attach the saved zip to this issue. If the app will not start, follow the diagnostic folder or engine CLI fallback in docs/support-intake.md. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it.
       options:
         - label: I attached the diagnostic bundle zip, or the app could not make one and I explained why under Recording context.
   - type: input

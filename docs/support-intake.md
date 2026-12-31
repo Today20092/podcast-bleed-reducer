@@ -70,4 +70,14 @@ rust-app --diagnostic-bundle <path>
 
 The preview goes to standard output and the zip is written to `<path>`. An existing file is never replaced; choose a new path. Exit codes are `0` for success, `2` when the path is missing, and `1` for any write or diagnostic-folder failure. The engine reads the diagnostic folder listed at the top of this page, so the same redaction and caps apply.
 
-The GUI flow (**Help → Report a problem → Save bundle**) uses this same bundle builder and preview once the report form lands (ticket 04). Until then, the CLI or the manual fallback of copying checked text files from the diagnostic folder works. Do not attach recordings, `.cleanslate` projects or other personal files to a public issue.
+## Report a problem in the app
+
+The Blood 2.0 window opens the flow from **Report a problem** on the import and listening screens, and from the problem screen. Steps to reproduce, Expected behavior and Actual behavior come first, followed by the same "Where does the problem occur?" choices as the bug form. All three text fields are required to open the GitHub issue; the optional email field of older issue forms is not collected or stored.
+
+Free text stays in memory only and is never written to logs, breadcrumbs, crash records or the bundle. The **Preview** shows exactly the report text and the redacted bundle files that will be copied or saved.
+
+- **Open GitHub issue** opens the public bug form with the fields prefilled from the issue template query. If the fields would make the URL longer than 6000 bytes, the app copies the report text to the clipboard and opens the form with a note to paste it into the fields instead.
+- **Save bundle** writes the zip through the same bundle builder and preview shown above using the system save dialog. An existing file is never replaced.
+- **Copy report** copies the form text, the bundle file list and the bundle preview. Both fallback actions work offline and without a browser.
+
+Nothing is sent automatically; the user still reviews and submits the GitHub form. If the clipboard cannot be written, the app keeps the report text in the Preview and shows the manual copy path. The Iced window keeps its existing **Help → Report a problem** link to the issue chooser, **GitHub** and **Copy version info**. Do not attach recordings, `.cleanslate` projects or other personal files to a public issue.
