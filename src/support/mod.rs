@@ -706,7 +706,12 @@ pub fn crash_signature(
 }
 
 fn normalize_signature_frame(frame: &str) -> String {
-    let text = normalize_slashes(frame.trim());
+    let symbol = frame.split(" | at ").next().unwrap_or(frame).trim();
+    let symbol = symbol
+        .split_once(':')
+        .filter(|(index, _)| index.chars().all(|ch| ch.is_ascii_digit()))
+        .map_or(symbol, |(_, rest)| rest.trim());
+    let text = normalize_slashes(symbol);
     let text = replace_timestamps(&text);
     let text = replace_hex_literals(&text);
     let text = strip_symbol_hash(&text);
