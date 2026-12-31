@@ -130,7 +130,7 @@ try {
     $inventory = @(Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
         @{ path = [IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); bytes = $_.Length }
     })
-    @{ schema = 1; product = 'CleanSlate'; package_kind = $(if ($IsWindows) { 'portable-zip' } else { $extension }); entrypoint = $executable; version = $Version; platform = $platform; commit = "$commit"; dirty = [bool]$dirty; rustc = "$rustc"; cargo_lock_sha256 = (Get-FileHash -LiteralPath (Join-Path $root 'Cargo.lock') -Algorithm SHA256).Hash.ToLowerInvariant(); files = $inventory } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'package-manifest.json') -Encoding utf8
+    @{ schema = 1; product = 'CleanSlate'; package_kind = $(if ($IsWindows) { 'portable-zip' } else { $extension }); entrypoint = $executable; version = $Version; platform = $platform; commit = "$commit"; dirty = [bool]$dirty; rustc = "$rustc"; error_report_endpoint = 'https://support-receiver.ayoub-abedrabbo.workers.dev/v1/reports'; cargo_lock_sha256 = (Get-FileHash -LiteralPath (Join-Path $root 'Cargo.lock') -Algorithm SHA256).Hash.ToLowerInvariant(); files = $inventory } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'package-manifest.json') -Encoding utf8
     & (Join-Path $PSScriptRoot 'check-package.ps1') -Package $stage
     $archive = Join-Path $stageRoot "$name.$extension"
     if ($IsWindows) {
