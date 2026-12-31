@@ -18,7 +18,9 @@ The app runs two models cut from it, so that most of the work can use every core
 - `silero_decoder.onnx` holds the LSTM that carries state from frame to frame.
 
 `uv run scripts/split-silero.py` writes both from the 16 kHz branch without changing a
-weight. A test in `src/vad.rs` checks that they return the same bits as the original, which
+weight. The test in `src/vad.rs` compares every frame with the original model. It requires
+identical bits except on Apple Silicon, where the absolute probability difference must be
+at most 0.000001 and both results must agree at the default speech threshold. The original
 stays here as the reference for that test and for the model identity in cache keys.
 
 ## CleanSlate identity

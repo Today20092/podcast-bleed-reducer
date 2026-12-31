@@ -1,6 +1,6 @@
 # CleanSlate 2.0.0
 
-A new, simpler window for Windows: import your tracks, and the app finds the voices by itself. You listen, say yes or fix a spot, and export.
+CleanSlate 2.0 for Windows finds the voices as soon as you import your tracks. Listen to the first mix, confirm or correct a few moments, then export a clean WAV for each person.
 
 ![The new CleanSlate window.](https://raw.githubusercontent.com/Today20092/podcast-bleed-reducer/main/docs/images/cleanslate-2-listen.png)
 
@@ -13,7 +13,8 @@ A new, simpler window for Windows: import your tracks, and the app finds the voi
 - **You see the cleaning.** Each person has a colour, and the bars shrink where a track is turned down.
 - **Quick mouse work.** Hold `C` and the play line follows the mouse. Drag with the middle button to move, and use the wheel to zoom.
 - **It fits your screen**, from a small laptop window to a wide monitor.
-- **Faster.** Analysis is about 2.7 times faster than 1.0.0, rendering 5 times and export 3.7 times, on the project's synthetic benchmark session.
+- **Faster first mix.** In a [test with three 10-minute tracks](https://github.com/Today20092/podcast-bleed-reducer/blob/v2.0.0/docs/research/engine-waits-2026-12-30.md), the December engine changes cut the median wait from 5.71 to 1.78 seconds. The exported WAVs matched byte for byte.
+- **Safer saves.** CleanSlate keeps your recording open if it cannot save your edits. You can cancel an export, see why a save failed and return to listening after a successful export.
 - A recorder's recording that is split over several files imports as one.
 
 ## Before you update

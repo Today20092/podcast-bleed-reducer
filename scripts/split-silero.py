@@ -6,7 +6,7 @@
 
 The encoder looks at one frame at a time, so frames can run in batches on every core. The
 decoder holds the LSTM that carries state from frame to frame, so it runs each track in order.
-The weights are copied unchanged; `src/vad.rs` tests that the pair returns the same bits.
+The weights are copied unchanged. `src/vad.rs` compares each probability with the original.
 
 The original runs each convolution on the 2 to 4 positions of one frame. ONNX Runtime computes
 a convolution as a matrix product, which is several times faster over the positions of many

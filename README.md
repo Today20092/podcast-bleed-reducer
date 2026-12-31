@@ -35,11 +35,13 @@ When several people record in one room, every microphone also picks up everyone 
 1. **Import.** Pick one audio file for each person. The files must already be in sync.
 2. **Clean up.** The app finds short moments where one person talks, and learns the voices from them.
 3. **Listen.** Compare the original with the cleaned sound. If you like, go through the moments and press **That is right**, or choose who is talking.
-4. **Export.** You get one WAV for each person, the same length as the original.
+4. **Export.** You get one WAV for each person, the same length as the original. You can cancel while saving or go back to listening after export.
 
 ![One moment is open. The app asks who is talking, with Host chosen, and a blue button says That is right.](docs/images/cleanslate-2-check.png)
 
 The [usage guide](docs/editor-workflow.md) explains every setting and shortcut. The pictures show a made-up podcast with computer voices.
+
+**Faster first mix in 2.0.** On a Windows PC with three 10-minute tracks, the [December engine changes](docs/research/engine-waits-2026-12-30.md) cut the median wait from 5.71 to 1.78 seconds. The exported WAVs matched byte for byte.
 
 ## Download
 
@@ -53,7 +55,8 @@ The [usage guide](docs/editor-workflow.md) explains every setting and shortcut. 
 
 - **2.0 and its new window are for Windows.** Mac and Linux stay on 1.0.0 for now, with the [earlier window](docs/editor-workflow-1.0.md).
 - Windows needs a processor with AVX2 (about 2015 or newer). It may show a blue warning, because the app is not signed: choose **More info**, then **Run anyway**.
-- Mac needs Apple silicon. If a Linux system cannot open the AppImage, run it with `--appimage-extract-and-run`.
+- Mac needs Apple silicon. [Report a Mac issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new?template=bug-report.yml) with your macOS version and what happened.
+- If a Linux system cannot open the AppImage, run it with `--appimage-extract-and-run`.
 - 2.0 has no update check yet. To update, download the new ZIP into a new folder. Your recordings and projects are not in that folder.
 
 ## What you can change
