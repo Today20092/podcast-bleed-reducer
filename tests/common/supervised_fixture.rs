@@ -659,6 +659,68 @@ pub fn quiet_overlap_session(quiet_gain: f32) -> RoomFixture {
     }
 }
 
+/// Loud speaker 0, quieter speaker 1, and short quiet replies under louder bleed.
+/// A short reply also appears while speaker 0 is silent so its copy on track 0 is leak-only.
+#[allow(dead_code)]
+pub fn short_reply_session() -> RoomFixture {
+    let rate = 16_000_u32;
+    let len = rate as usize * 8;
+    let s0 = active_envelope(
+        len,
+        rate,
+        &[(500, 1600, 1.0), (3400, 4600, 1.0)],
+        &seeded_noise(len, 121212, 0.30),
+    );
+    let s1 = active_envelope(
+        len,
+        rate,
+        &[(2000, 3000, 0.55), (3800, 4080, 0.55), (4800, 5080, 0.55)],
+        &seeded_noise(len, 232323, 0.16),
+    );
+    let mut t0 = s0.clone();
+    delay_into(&s1, 16, 0.15, &mut t0);
+    let mut t1 = s1.clone();
+    delay_into(&s0, 24, 0.40, &mut t1);
+    let truth = vec![
+        TruthInterval {
+            label: "room",
+            start: ticks_ms(0),
+            end: ticks_ms(450),
+            active: vec![],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "solo0",
+            start: ticks_ms(550),
+            end: ticks_ms(1450),
+            active: vec![0],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "solo1",
+            start: ticks_ms(2050),
+            end: ticks_ms(2950),
+            active: vec![1],
+            evaluation_only: false,
+        },
+        TruthInterval {
+            label: "heldout_short_reply",
+            start: ticks_ms(3800),
+            end: ticks_ms(4080),
+            active: vec![0, 1],
+            evaluation_only: true,
+        },
+        TruthInterval {
+            label: "heldout_leaked_reply",
+            start: ticks_ms(4800),
+            end: ticks_ms(5080),
+            active: vec![1],
+            evaluation_only: true,
+        },
+    ];
+    write_room_fixture(rate, vec![t0, t1], truth)
+}
+
 /// Sample-accurate RMS amplitude over a millisecond range of a prepared analysis track.
 #[allow(dead_code)]
 pub fn rms_over_ms(audio: &PreparedAnalysisAudio, start_ms: u64, end_ms: u64) -> f32 {
