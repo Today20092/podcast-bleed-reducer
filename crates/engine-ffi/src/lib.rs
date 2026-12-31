@@ -98,7 +98,7 @@ pub extern "C" fn cs_number(what: i32) -> f64 {
     })
 }
 
-/// UTF-8 text: -1 is the status, others a track name. Returns the length written.
+/// UTF-8 text: -1 status, -2 last action, -3 export error, nonnegative track name.
 ///
 /// # Safety
 /// See [`output`].
@@ -107,7 +107,12 @@ pub unsafe extern "C" fn cs_text(what: i32, out: *mut u8, len: usize) -> i32 {
     // SAFETY: same contract.
     let out = unsafe { output(out, len) };
     with(0, |engine| {
-        let text = usize::try_from(what).map_or_else(|_| engine.status(), |t| engine.track_name(t));
+        let text = match what {
+            -3 => engine.export_error().to_owned(),
+            -2 => engine.action_message().to_owned(),
+            -1 => engine.status(),
+            track => engine.track_name(track as usize),
+        };
         let fits = text.floor_char_boundary(out.len());
         out[..fits].copy_from_slice(&text.as_bytes()[..fits]);
         fits as i32
@@ -139,9 +144,10 @@ pub unsafe extern "C" fn cs_gains(t: i32, start: f64, end: f64, out: *mut f32, n
 /// 0 stop, 1 play, 2 seek (seconds), 3 hear (0 original, 1 cleaned, 2 removed), 4 save the turned
 /// sound settings, 5 accept, 6 undo an example change,
 /// 7 choose tracks, 8 choose a project, 9 continue the last one, 10 export, 11 show the export,
-/// 12 start over, 13 to 17 turn a sound setting (see `cs_number`), 18 silencing on or off,
+/// 13 to 17 turn a sound setting (see `cs_number`), 18 silencing on or off,
 /// 19 reset the sound, 20 undo a sound change, 21 solo a track on or off, 22 remove an example (id),
-/// 23 match the loudness of the tracks or not, 24 redo an example change.
+/// 23 match the loudness of the tracks or not, 24 redo an example change,
+/// 25 cancel export, 26 dismiss the export result.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_do(what: i32, value: f64) {
     with((), |engine| match what {
@@ -157,7 +163,6 @@ pub extern "C" fn cs_do(what: i32, value: f64) {
         9 => engine.continue_last(),
         10 => engine.export(),
         11 => engine.show_export(),
-        12 => engine.start_over(),
         13..=17 => engine.turn_sound(what as usize - 13, value as f32),
         18 => engine.toggle_silencing(),
         19 => engine.reset_sound(),
@@ -166,6 +171,8 @@ pub extern "C" fn cs_do(what: i32, value: f64) {
         22 => engine.remove_example(value as i64),
         23 => engine.toggle_level_match(),
         24 => engine.redo(),
+        25 => engine.cancel_export(),
+        26 => engine.dismiss_export(),
         _ => {}
     });
 }
@@ -223,6 +230,12 @@ pub unsafe extern "C" fn cs_self_check(report: *const u8, len: usize) -> i32 {
     };
     let report = (!report.is_empty()).then(|| std::path::Path::new(report));
     std::panic::catch_unwind(|| i32::from(rust_app::report_package_self_check(report))).unwrap_or(0)
+}
+
+/// Reset the window only when the engine has saved and closed the previous recording.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_start_over() -> i32 {
+    with(0, |engine| i32::from(engine.start_over()))
 }
 
 /// Finish saving before the program ends. Returns 0 when the latest changes were not saved.

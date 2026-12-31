@@ -89,6 +89,7 @@ pub struct State {
     /// The track still to mark by hand: -1 none, -2 a moment when nobody talks.
     pub missing: i32 = -1
     pub percent: u64 = 0
+    pub cancelling: bool = false
     pub can_continue: bool = false
     /// A result was shown, so later updates stay on the listening screen.
     pub heard: bool = false
@@ -164,6 +165,7 @@ pub enum Msg {
     Accept
     BackToListen
     Export
+    CancelExport
     ShowExport
 }
 
@@ -500,6 +502,7 @@ fn problem(s: State, mut v: ui.View<Msg>) {
     centred(mut v) { mut v =>
         title(mut v, "This did not work")
         quiet(mut v, "why", s.status)
+        if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
         press(mut v, "restart", Look { label: "Choose other tracks", icon: "plus", w: .Fixed { pt: 280.0 * z }, main: true }, .StartOver)
     }
 }
@@ -950,14 +953,17 @@ fn export_screen(s: State, mut v: ui.View<Msg>, width: f32) {
             .Exported => {
                 title(mut v, "Your clean tracks are saved")
                 quiet(mut v, "help", "One WAV file for each person.")
+                if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
                 press(mut v, "show", Look { label: "Open the folder", icon: "arrow.up.right.square", w: .Fixed { pt: 280.0 * z }, main: true }, .ShowExport)
                 press(mut v, "back", Look { label: "Back to listening", icon: "chevron.left", w: .Fixed { pt: 280.0 * z } }, .BackToListen)
                 press(mut v, "new", Look { label: "Start another recording", icon: "plus", w: .Fixed { pt: 280.0 * z } }, .StartOver)
             }
             .Exporting => {
-                title(mut v, "Saving your tracks")
+                title(mut v, if s.cancelling { "Cancelling export" } else { "Saving your tracks" })
                 progress(mut v, s.percent, std.num.min(width, 420.0 * z))
-                quiet(mut v, "help", "Keep this window open until it is done.")
+                if !s.cancelling {
+                    press(mut v, "cancel-export", Look { label: "Cancel export", icon: "xmark", w: .Fixed { pt: 280.0 * z } }, .CancelExport)
+                }
             }
             .Draft | .Ready => {
                 title(mut v, "Save your clean tracks")
@@ -1278,6 +1284,10 @@ fn refresh(mut s: State) needs { Engine } {
     let was = s.position
     s.stage = stage_of(Engine.tick())
     s.status = engine_text(-1)
+    if s.accepted && s.stage != .Exporting {
+        s.cancelling = false
+        if s.notice.len() == 0 { s.notice = engine_text(-3) }
+    }
     s.position = Engine.number(2)
     s.playing = Engine.number(3) > 0.0
     s.missing = Engine.number(6).to_i32()
@@ -1431,18 +1441,17 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         .Tick => refresh(mut s)
         .Close => {
             if s.stage == .Exporting { return }
-            if Engine.close() == 1 { c.quit() } else { s.notice = engine_text(-1) }
+            if Engine.close() == 1 { c.quit() } else { s.notice = engine_text(-2) }
         }
         .ChooseTracks => Engine.act(7, 0.0)
         .ChooseProject => Engine.act(8, 0.0)
         .Continue => Engine.act(9, 0.0)
         .StartOver => {
             // Never leave work that could not be saved.
-            if s.stage != .Problem && Engine.close() == 0 {
-                s.notice = engine_text(-1)
+            if Engine.start_over() == 0 {
+                s.notice = engine_text(-2)
                 return
             }
-            Engine.act(12, 0.0)
             s = State {}
             s.can_continue = Engine.number(8) > 0.0
         }
@@ -1564,13 +1573,29 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         }
         .Keys => s.keys = !s.keys
         .Accept => {
+            s.notice = ""
             Engine.act(0, 0.0)
             Engine.act(5, 0.0)
             s.accepted = true
         }
-        .BackToListen => s.accepted = false
-        .Export => Engine.act(10, 0.0)
-        .ShowExport => Engine.act(11, 0.0)
+        .BackToListen => {
+            Engine.act(26, 0.0)
+            s.accepted = false
+            s.notice = ""
+            refresh(mut s)
+        }
+        .Export => {
+            s.notice = ""
+            Engine.act(10, 0.0)
+        }
+        .CancelExport => {
+            Engine.act(25, 0.0)
+            s.cancelling = true
+        }
+        .ShowExport => {
+            Engine.act(11, 0.0)
+            s.notice = engine_text(-2)
+        }
     }
 }
 
@@ -1626,10 +1651,14 @@ pub fn sample(screen: str) -> State {
         "keys" => s.keys = true
         "export" => s.accepted = true
         "saving" => {
+            s.accepted = true
             s.stage = .Exporting
             s.percent = 40
         }
-        "saved" => s.stage = .Exported
+        "saved" => {
+            s.accepted = true
+            s.stage = .Exported
+        }
         "problem" => {
             s.stage = .Problem
             s.accepted = true

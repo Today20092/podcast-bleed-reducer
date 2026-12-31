@@ -136,33 +136,49 @@ impl Engine {
     }
 
     /// Close this recording and start with nothing open. Its saved copy stays.
-    pub fn start_over(&mut self) {
+    pub fn start_over(&mut self) -> bool {
+        if !self.0.can_start_new_project() || !self.close() {
+            return false;
+        }
         self.0.reset_project(true);
         self.0.playback_scroll = PlaybackScroll::Off;
         self.0.messages.clear();
+        true
     }
 
     /// Ask for a folder and write the cleaned tracks into a new folder inside it.
     pub fn export(&mut self) {
+        self.0.export.outcome = None;
         self.ask(|dialog| {
             let folder = dialog.pick_folder()?;
             Some(DialogAnswer::ExportDestination(available_export_path(
                 &folder,
             )))
         });
+        if self.1.is_none() {
+            self.0.export.outcome = Some(Err(format!(
+                "Could not open the folder picker: {}",
+                self.action_message()
+            )));
+        }
     }
 
     fn answered(&mut self, answer: DialogAnswer) {
         if let DialogAnswer::ExportDestination(folder) = answer {
+            self.0.messages.clear();
             self.send(Message::Export);
-            match &mut self.0.export.dialog {
-                Some(dialog) => dialog.destination = Some(folder),
-                None => {
-                    self.0.messages =
-                        vec!["The tracks are not ready to save yet. Try again in a moment.".into()];
-                }
+            if let Some(dialog) = &mut self.0.export.dialog {
+                dialog.destination = Some(folder);
+                self.send(Message::SubmitExport);
             }
-            self.send(Message::SubmitExport);
+            if !self.0.export.is_busy() {
+                // A rejected submission must not leave an invisible modal blocking input.
+                self.0.export.dialog = None;
+                let reason = self.0.messages.first().cloned().unwrap_or_else(|| {
+                    "The tracks are not ready to save yet. Try again in a moment.".into()
+                });
+                self.0.export.outcome = Some(Err(reason));
+            }
         } else {
             let _ = self.0.dialog_closed(Some(answer));
         }
@@ -170,16 +186,43 @@ impl Engine {
 
     /// Show the exported folder in the file manager.
     pub fn show_export(&mut self) {
+        self.0.messages.clear();
         let program = match std::env::consts::OS {
             "windows" => "explorer.exe",
             "macos" => "open",
             _ => "xdg-open",
         };
         if let Some(Ok(folder)) = &self.0.export.outcome
-            && let Err(error) = std::process::Command::new(program).arg(folder).spawn()
+            && let Err(error) = std::fs::read_dir(folder)
+                .and_then(|_| std::process::Command::new(program).arg(folder).spawn())
         {
-            self.0.messages = vec![format!("Could not open {}: {error}", folder.display())];
+            self.0.messages = vec![format!("Could not open the export folder: {error}")];
         }
+    }
+
+    pub fn cancel_export(&mut self) {
+        if self.0.export.is_busy() {
+            self.send(Message::Cancel);
+        }
+    }
+
+    /// The result belongs to the export screen, not to the next export attempt.
+    pub fn dismiss_export(&mut self) {
+        if !self.0.export.is_busy() {
+            self.0.export.outcome = None;
+        }
+    }
+
+    pub fn export_error(&self) -> &str {
+        match &self.0.export.outcome {
+            Some(Err(error)) => error,
+            _ => "",
+        }
+    }
+
+    /// Read immediately after an action, even when analysis has its own error.
+    pub fn action_message(&self) -> &str {
+        self.0.messages.first().map_or("", String::as_str)
     }
 
     /// Finish saving before the program ends. Returns false when work was not saved.
@@ -707,7 +750,37 @@ mod tests {
 
         let folder = root.join("out");
         engine.answered(DialogAnswer::ExportDestination(folder.clone()));
+        assert_eq!(engine.stage(), Stage::Exporting);
+        engine.cancel_export();
+        assert_eq!(rest(&mut engine), Stage::Ready);
+        assert!(!engine.export_error().is_empty());
+        assert!(!folder.exists());
+
+        let saving = engine.0.export.stall();
+        engine.cancel_export();
+        assert!(saving.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(engine.stage(), Stage::Exporting);
+        assert!(!engine.start_over());
+        engine.0.export.abandon();
+
+        let blocked = root.join("not-a-folder");
+        std::fs::write(&blocked, b"keep").unwrap();
+        engine.answered(DialogAnswer::ExportDestination(blocked.join("out")));
+        assert_eq!(rest(&mut engine), Stage::Ready);
+        assert!(!engine.export_error().is_empty());
+        assert_eq!(std::fs::read(blocked).unwrap(), b"keep");
+
+        engine.answered(DialogAnswer::ExportDestination(folder.clone()));
         assert_eq!(rest(&mut engine), Stage::Exported, "{}", engine.status());
+        assert!(engine.export_error().is_empty());
+        engine.dismiss_export();
+        assert_eq!(engine.stage(), Stage::Ready);
+        engine.answered(DialogAnswer::ExportDestination(root.join("again")));
+        assert_eq!(rest(&mut engine), Stage::Exported);
+        std::fs::rename(root.join("again"), root.join("moved")).unwrap();
+        engine.show_export();
+        assert!(engine.action_message().contains("Could not open"));
+        assert_eq!(engine.stage(), Stage::Exported);
         let files = std::fs::read_dir(&folder).unwrap().flatten();
         let wavs = files.filter(|f| f.path().extension().is_some_and(|e| e == "wav"));
         assert_eq!(wavs.count(), 2);
@@ -732,6 +805,34 @@ mod tests {
         }
         assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
         assert!(engine.close());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_recovery_blocks_start_over_even_with_an_analysis_error() {
+        let (root, mut project, _) = fixture::session();
+        let path = project.path().to_owned();
+        project.save_in_background();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut changed = project.parameters();
+        changed.level_match = !changed.level_match;
+        project.set_parameters(changed).unwrap();
+        let mut app = CleanSlateApp {
+            project: Some(project),
+            preview_parameters: changed,
+            ..Default::default()
+        };
+        app.analysis.error = Some("Analysis failed".into());
+        let mut engine = Engine(app, None);
+        assert_eq!(engine.stage(), Stage::Problem);
+        assert!(!engine.start_over());
+        assert!(engine.action_message().contains("could not be saved"));
+        assert_eq!(engine.is_matching_levels(), changed.level_match);
+        std::fs::remove_dir(&path).unwrap();
+        assert!(engine.start_over());
+        assert_eq!(engine.stage(), Stage::Empty);
+        assert_eq!(crate::Project::open(&path).unwrap().parameters(), changed);
         std::fs::remove_dir_all(root).unwrap();
     }
 

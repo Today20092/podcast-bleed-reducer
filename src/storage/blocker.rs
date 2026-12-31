@@ -32,7 +32,7 @@ impl From<bwavfile::Error> for RenderBlocker {
 
 pub(crate) fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), RenderBlocker> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        Err(RenderBlocker("preview cancelled".into()))
+        Err(RenderBlocker("Operation cancelled".into()))
     } else {
         Ok(())
     }

@@ -12,6 +12,7 @@ extern service Engine {
     fn example(index: i32, mut out: [f64]) -> i32 = "cs_example"
     fn say(start: f64, end: f64, tracks: u32, changed: f64) -> i32 = "cs_say"
     fn close() -> i32 = "cs_close"
+    fn start_over() -> i32 = "cs_start_over"
     fn self_check(report: [u8]) -> i32 = "cs_self_check"
 }
 
@@ -43,7 +44,7 @@ pub fn stage_of(code: i32) -> Stage {
     }
 }
 
-/// The engine's status, or a track's name.
+/// Status (-1), last action (-2), export error (-3), or a track's name.
 pub fn engine_text(what: i32) -> str needs { Engine } {
     let bytes = Vec.filled<u8>(400, 0)
     let len = Engine.text(what, mut bytes)

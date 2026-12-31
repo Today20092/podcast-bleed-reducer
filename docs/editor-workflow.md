@@ -54,6 +54,10 @@ The small picture beside a setting shows what it moves. **Undo** takes back the 
 
 Press **Sounds good**, then **Choose a folder**. The app makes a new folder in it with one WAV for each person. Each WAV has the sample rate and length of its original, so they line up in your editor. Existing files are never replaced.
 
+**Cancel export** asks the app to stop. Wait for the result before closing the window. If saving fails, the app shows the reason and you can choose another folder. After a successful export, **Back to listening** lets you check the same recording and export again without reopening it.
+
+If CleanSlate cannot save your latest edits, it keeps the recording open. Resolve the save error and try again before switching recordings.
+
 If the matched loudness would go past the limit of the file, the app lowers all tracks together.
 
 ## Mouse and keyboard

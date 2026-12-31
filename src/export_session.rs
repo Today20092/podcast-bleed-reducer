@@ -95,8 +95,7 @@ impl ExportSession {
 
     /// Ask both workers to stop. They still report, so the window learns the outcome.
     pub(crate) fn cancel(&mut self) {
-        if let Some(rendering) = &mut self.rendering {
-            rendering.then = None;
+        if let Some(rendering) = &self.rendering {
             rendering.cancelled.store(true, Ordering::Relaxed);
         }
         if let Some(saving) = &self.saving {
@@ -221,9 +220,9 @@ impl ExportSession {
         let mut deliver = None;
         let message = match completed {
             Err(error) => format!("WAV files could not be prepared: {error}"),
+            Ok(_) if rendering.cancelled.load(Ordering::Relaxed) => "Export cancelled.".into(),
             Ok(artifact) => match project.filter(|project| {
-                !rendering.cancelled.load(Ordering::Relaxed)
-                    && self.generation.current() == rendering.generation
+                self.generation.current() == rendering.generation
                     && rendering.snapshot.matches(project)
             }) {
                 None => {
@@ -364,6 +363,23 @@ mod tests {
         );
         assert!(destination.is_dir() && !session.is_busy());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelling_after_a_save_failure_keeps_the_reason() {
+        let (sender, result) = mpsc::channel();
+        let mut session = ExportSession {
+            saving: Some(Saving {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                result,
+            }),
+            ..Default::default()
+        };
+        sender.send(Err("Disk full".into())).unwrap();
+        session.cancel();
+        let update = session.poll(None).unwrap();
+        assert!(update.message.contains("Disk full"));
+        assert_eq!(session.outcome, Some(Err("Disk full".into())));
     }
 
     #[test]

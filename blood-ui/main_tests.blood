@@ -17,6 +17,33 @@ test "each stage leads to one step" {
     assert step_of(State { stage: .NeedsHelp, accepted: true }) == .Listen
 }
 
+test "a failed save is visible and export controls remain reachable" {
+    let centre = ui.Id.root().child("page").child("centre")
+    for screen in ["saving", "saved", "export", "problem"] {
+        let s = sample(screen)
+        let scene = ui.Scene.open<Msg>(2048, 960.0, 540.0)
+        let shell = ui.Window.headless(.Dark)
+        s.notice = "Could not save. Check the folder and try again."
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let key = match screen {
+            "saving" => "cancel-export"
+            "saved" => "back"
+            "problem" => "restart"
+            _ => "export"
+        }
+        let button = centre.child(key).child("action")
+        assert scene.rect_of(button) is .Some(r) && r.y >= 0.0 && r.y + r.h <= 540.0
+        if screen == "saving" {
+            s.cancelling = true
+            let stopping = ui.Scene.open<Msg>(2048, 960.0, 540.0)
+            let _ = stopping.step_with(s, mut shell, ui.OutlineText {}, draw)
+            assert stopping.rect_of(button).is_none()
+        } else {
+            assert scene.rect_of(centre.child("notice")).is_some()
+        }
+    }
+}
+
 test "a spot stays inside the recording" {
     let first = spot_at(0.0, 600.0)
     assert first.start == 0.0 && first.end == 3.0
