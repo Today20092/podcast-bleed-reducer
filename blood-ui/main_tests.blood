@@ -68,6 +68,16 @@ test "zooming holds the play line when it is in sight" {
     assert zoom_point(s) == 250.0
 }
 
+test "C finds the time under the mouse, also after the page turned" {
+    let s = sample("listen")
+    assert under_mouse(s).is_none()
+    s.view = Spot { start: 100.0, end: 200.0 }
+    s.mouse = .Some(0.25)
+    assert under_mouse(s) == .Some(125.0)
+    s.view = Spot { start: 200.0, end: 300.0 }
+    assert under_mouse(s) == .Some(225.0)
+}
+
 test "zooming keeps the time under the pointer" {
     let all = Spot { start: 0.0, end: 600.0 }
     let half = zoomed(all, 0.5, 150.0, 600.0)
@@ -270,7 +280,10 @@ test "the middle button keeps the sound under the pointer" {
     e.kind = .Move
     e.x = 250.0
     assert pointer(e, view, .Some(150.0), false) is .Send(.ShowFrom { start }) && start == 125.0
-    assert pointer(e, view, .None, false) is .Pass
+    // A free mouse only tells where it is, for the C key.
+    assert pointer(e, view, .None, false) is .Send(.MouseAt { part }) && part == 0.25
+    e.kind = .Leave
+    assert pointer(e, view, .None, false) is .Send(.MouseAway)
     e.kind = .Up { button: .Middle }
     assert pointer(e, view, .Some(150.0), false) is .Send(.LetGo)
     e.kind = .Down { button: .Left, clicks: 1 }

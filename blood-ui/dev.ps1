@@ -14,7 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-# Blood cannot write its program inside this Git worktree ("native link failed, errno 1").
+# On an exFAT drive Blood cannot write its program ("native link failed, errno 1").
 $out = Join-Path $env:LOCALAPPDATA 'CleanSlate/LocalBuilds/blood-ui'
 $exe = Join-Path $out 'cleanslate.exe'
 $library = Join-Path $PSScriptRoot 'engine'
@@ -47,6 +47,8 @@ if ($Engine -or -not (Test-Path "$library/cleanslate_engine.lib")) {
     Copy-Item "$($settings.TargetDir)/debug/cleanslate_engine.dll.lib" "$library/cleanslate_engine.lib"
     Copy-Item "$($settings.TargetDir)/debug/cleanslate_engine.dll" $library
 }
+# Blood takes the icon only from inside its own package.
+Copy-Item "$root/assets/cleanslate.ico" $library
 Close-App
 Copy-Item "$library/cleanslate_engine.dll" $out
 $built = Build-App

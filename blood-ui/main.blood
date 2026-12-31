@@ -70,6 +70,8 @@ pub struct State {
     pub fresh: bool = false
     /// The time the middle button took hold of, which stays under the pointer.
     pub grab: Option<f64> = .None
+    /// How far along the waveforms the mouse is, from 0 to 1.
+    pub mouse: Option<f64> = .None
     pub position: f64 = 0.0
     pub playing: bool = false
     /// 0 the original, 1 the cleaned sound, 2 only what was removed.
@@ -137,6 +139,11 @@ pub enum Msg {
     /// The middle button took hold of this time, or let go.
     Grab { at: f64 }
     LetGo
+    /// The mouse is this far along the waveforms, from 0 to 1, or left them.
+    MouseAt { part: f64 }
+    MouseAway
+    /// Put the play line under the mouse. A held key repeats it, so the line follows.
+    ToMouse
     /// A drag began; the spot reaches from here to the pointer.
     Hold { at: f64, fresh: bool }
     /// A drag on `track`.
@@ -380,7 +387,8 @@ pub fn shortcuts(s: State) -> Vec<Shortcut> {
         Shortcut { key: char_key('='), msg: .Zoom { by: 0.5, at } },
         Shortcut { key: char_key('-'), msg: .Zoom { by: 2.0, at }, shown: "−", does: "Zoom out" },
         Shortcut { key: char_key('f'), msg: .Zoom { by: 1e9, at }, shown: "F", does: "Show all" },
-        Shortcut { key: char_key('c'), msg: .ShowFrom { start: s.position - (s.view.end - s.view.start) / 2.0 }, shown: "C", does: "Centre the play line" },
+        Shortcut { key: char_key('c'), msg: .ShowFrom { start: s.position - (s.view.end - s.view.start) / 2.0 }, mods: shift, shown: "Shift + C", does: "Centre the play line" },
+        Shortcut { key: char_key('c'), msg: .ToMouse, works: s.mouse.is_some(), shown: "C", does: "Play line to the mouse (hold: follow)" },
         // The mouse works through `pointer`.
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Ctrl + wheel", does: "Zoom at the mouse" },
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Middle drag", does: "Move sideways" },
@@ -402,6 +410,12 @@ pub fn shortcuts(s: State) -> Vec<Shortcut> {
         list.push(Shortcut { key: .Char { ch: 0x31 + i.to_u32() }, msg: .Talks { track: i }, works: fixing })
     }
     list
+}
+
+/// The time under the mouse, also after the view moved below it.
+pub fn under_mouse(s: State) -> Option<f64> {
+    let .Some(part) = s.mouse else { return .None }
+    .Some(std.num.clamp(s.view.start + part * (s.view.end - s.view.start), 0.0, s.duration))
 }
 
 /// Zooming keeps the play line in place when it is in sight, and the middle otherwise.
@@ -1023,7 +1037,8 @@ fn pointer(e: ui.InputEvent, view: Spot, grab: Option<f64>, scrolls: bool) -> ui
     let along = (e.x / std.num.max(e.rect.w, 1.0)).to_f64() * (view.end - view.start)
     match e.kind {
         .Down { button, .. } => if button == .Middle { .Send(.Grab { at: view.start + along }) } else { .Pass }
-        .Move => if grab is .Some(at) { .Send(.ShowFrom { start: at - along }) } else { .Pass }
+        .Move => if grab is .Some(at) { .Send(.ShowFrom { start: at - along }) } else { .Send(.MouseAt { part: along / std.num.max(view.end - view.start, 0.001) }) }
+        .Leave => .Send(.MouseAway)
         .Up { .. } | .Cancel => if grab.is_some() { .Send(.LetGo) } else { .Pass }
         .Wheel { dx, dy, .. } => {
             if scrolls && !e.mods.ctrl { return .Pass }
@@ -1481,6 +1496,14 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         }
         .Grab { at } => s.grab = .Some(at)
         .LetGo => s.grab = .None
+        .MouseAt { part } => s.mouse = .Some(part)
+        .MouseAway => s.mouse = .None
+        .ToMouse => {
+            let .Some(at) = under_mouse(s) else { return }
+            Engine.act(2, at)
+            // At once, so the line keeps up with the mouse.
+            s.position = at
+        }
         .Seek { seconds } => Engine.act(2, seconds)
         .Skip { seconds } => Engine.act(2, std.num.clamp(s.position + seconds, 0.0, s.duration))
         .FixHere => {
@@ -1621,6 +1644,11 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "--screen" {
         return provide { ui.WindowHost } { ui.app.run("CleanSlate design", 1440.0, 860.0, sample(args[1]), draw) { mut _s, move _m, mut _c => } }
+    }
+    // The release checks run the shipped app like this: analysis, save, reopen and export.
+    if args.len() > 0 && args[0] == "--package-self-check" {
+        let report = if args.len() == 3 && args[1] == "--report" { args[2].clone() } else { "" }
+        return provide { Engine } { if Engine.self_check(std.bytes.of_str(report)) == 1 { 0 } else { 1 } }
     }
     provide { ui.WindowHost, Engine } { run(if args.len() > 0 { args[0].clone() } else { "" }) }
 }

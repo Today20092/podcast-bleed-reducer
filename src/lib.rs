@@ -103,7 +103,7 @@ pub use effective_envelope::{
     EffectiveEnvelopes, GainCursor, GainEnvelope, GainFadeSettings,
 };
 pub use legacy::Protection;
-pub use package_check::package_self_check;
+pub use package_check::{package_self_check, report_package_self_check};
 pub use project::{
     AnalysisRecipe, Project, ReferenceLabel, ReferenceReadiness, RenderState, ResultState,
     ReviewState, SourceBinding, SourceIdentity, SpeakerId, SpeakerMapping, TrackId, WorkflowStep,

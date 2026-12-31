@@ -14,7 +14,7 @@ try {
         $package = Join-Path $temporary $platform
         $resources = ''
         if ($platform -eq 'windows-x64') {
-            $files = @('CleanSlate.exe', 'concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+            $files = @('CleanSlate.exe', 'cleanslate_engine.dll', 'concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
         } elseif ($platform -like 'macos-*') {
             $resources = 'CleanSlate.app/Contents/Resources/'
             $files = @('CleanSlate.app/Contents/MacOS/CleanSlate', 'CleanSlate.app/Contents/Info.plist', 'CleanSlate.app/Contents/_CodeSignature/CodeResources', "${resources}cleanslate.icns")

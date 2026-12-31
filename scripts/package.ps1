@@ -1,4 +1,4 @@
-param([string]$Version = '2.0.0-beta.2', [string]$TargetDir = '')
+param([string]$Version = '2.0.0', [string]$TargetDir = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -21,12 +21,18 @@ $stageRoot = Join-Path $dist ('.staging-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $stageRoot $name
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
-    cargo build --manifest-path (Join-Path $root 'Cargo.toml') --release --locked --bin rust-app --target $target --config (Join-Path $PSScriptRoot 'release.toml') --target-dir $TargetDir
+    # Windows ships the Blood window over the engine library. The others still build the Iced window.
+    $product = if ($IsWindows) { @('--package', 'cleanslate-engine') } else { @('--bin', 'rust-app') }
+    cargo build --manifest-path (Join-Path $root 'Cargo.toml') --release --locked @product --target $target --config (Join-Path $PSScriptRoot 'release.toml') --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed; existing package retained' }
-    $binary = if ($IsWindows) { 'rust-app.exe' } else { 'rust-app' }
     $destination = Join-Path $stage $executable
     New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $TargetDir "$target/release/$binary") -Destination $destination
+    if ($IsWindows) {
+        & (Join-Path $root 'blood-ui/build.ps1') -Version $Version -EngineFolder (Join-Path $TargetDir "$target/release") -Output $destination
+        Copy-Item -LiteralPath (Join-Path $TargetDir "$target/release/cleanslate_engine.dll") -Destination $stage
+    } else {
+        Copy-Item -LiteralPath (Join-Path $TargetDir "$target/release/rust-app") -Destination $destination
+    }
     if ($IsWindows) {
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
         $installation = & $vswhere -latest -version '[17.0,19.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -56,6 +62,13 @@ try {
     $notices.Add('CleanSlate third-party dependency notices. See licenses/ for license texts and embedded model/runtime notices.')
     Copy-Item -LiteralPath (Join-Path $root 'assets/lucide/LICENSE') -Destination (Join-Path $resources 'licenses/lucide.txt')
     $notices.Add('Lucide outline icons: ISC; Feather-derived icons also carry MIT. License text: licenses/lucide.txt. Upstream revision: 20aef31db93fe4d9f398dbb15b120d99c48eef95.')
+    if ($IsWindows) {
+        $blood = Join-Path (Split-Path -Parent (Get-Command blood).Source) '..'
+        $bloodLicenses = Join-Path $resources 'licenses/blood'
+        New-Item -ItemType Directory -Path $bloodLicenses -Force | Out-Null
+        foreach ($file in @('LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt')) { Copy-Item -LiteralPath (Join-Path $blood $file) -Destination $bloodLicenses }
+        $notices.Add('Blood standard library and UI package: MIT. License texts: licenses/blood.')
+    }
     $bundled = Join-Path $root 'docs/licenses/bundled-dependencies.txt'
     $covered = @(Get-Content -LiteralPath $bundled | Where-Object { $_ -like 'Applies to:*' } | ForEach-Object { $_.Substring(11).Split(',').Trim() })
     foreach ($dependency in ($metadata.packages | Where-Object { $_.id -in $resolved -and $_.source } | Sort-Object name, version)) {
@@ -112,7 +125,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read build commit' }
     $rustc = & rustc --version
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read compiler version' }
-    $dirty = & git -C $root status --porcelain -- Cargo.toml Cargo.lock src assets scripts tests docs .github LICENSE README.md
+    $dirty = & git -C $root status --porcelain -- Cargo.toml Cargo.lock src crates blood-ui assets scripts tests docs .github LICENSE README.md
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read working-tree state' }
     $inventory = @(Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
         @{ path = [IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); bytes = $_.Length }

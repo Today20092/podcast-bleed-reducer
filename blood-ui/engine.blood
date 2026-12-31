@@ -12,6 +12,7 @@ extern service Engine {
     fn example(index: i32, mut out: [f64]) -> i32 = "cs_example"
     fn say(start: f64, end: f64, tracks: u32, changed: f64) -> i32 = "cs_say"
     fn close() -> i32 = "cs_close"
+    fn self_check(report: [u8]) -> i32 = "cs_self_check"
 }
 
 /// What `tick` returns.

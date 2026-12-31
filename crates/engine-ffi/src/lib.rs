@@ -210,6 +210,21 @@ pub extern "C" fn cs_say(start: f64, end: f64, tracks: u32, changed: f64) -> i32
     })
 }
 
+/// Check the shipped files with made-up sound and write the outcome to `report`, unless `len` is 0.
+/// Returns 1 when everything works.
+///
+/// # Safety
+/// See [`input`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_self_check(report: *const u8, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let Ok(report) = std::str::from_utf8(unsafe { input(report, len) }) else {
+        return 0;
+    };
+    let report = (!report.is_empty()).then(|| std::path::Path::new(report));
+    std::panic::catch_unwind(|| i32::from(rust_app::report_package_self_check(report))).unwrap_or(0)
+}
+
 /// Finish saving before the program ends. Returns 0 when the latest changes were not saved.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_close() -> i32 {

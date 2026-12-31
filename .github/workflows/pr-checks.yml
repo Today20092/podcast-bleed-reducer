@@ -86,6 +86,12 @@ jobs:
           ICED_TEST_BACKEND: tiny-skia
           CLEANSLATE_SCREENSHOTS: ${{ runner.os == 'Linux' && format('{0}/screenshots', runner.temp) || '' }}
         run: ./scripts/check.ps1
+      - name: Install pinned Blood
+        if: runner.os == 'Windows'
+        run: ./scripts/install-blood.ps1
+      - name: Check and test the window
+        if: runner.os == 'Windows'
+        run: ./blood-ui/check.ps1
       - name: Upload screenshots
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v7
