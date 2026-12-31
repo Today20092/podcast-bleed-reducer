@@ -2,7 +2,7 @@
 
 CleanSlate focuses on offline bleed reduction for podcasters with a dedicated microphone per speaker. Tracks must already be synchronized. The goal is a useful first pass by itself, then listening and small corrections before export.
 
-This page is the public overview, last reviewed on 2026-12-30. The [active map](.scratch/offline-supervised-migration/map.md), [accepted specification](.scratch/offline-supervised-migration/spec.md) and [implementation tracker](.scratch/offline-supervised-migration/implementation.md) remain authoritative for scope, dependencies and acceptance. Dates and ticket numbers do not imply delivery deadlines.
+This page is the public overview, last reviewed on 2026-12-31. The [active map](.scratch/offline-supervised-migration/map.md), [accepted specification](.scratch/offline-supervised-migration/spec.md) and [implementation tracker](.scratch/offline-supervised-migration/implementation.md) remain authoritative for scope, dependencies and acceptance. Dates and ticket numbers do not imply delivery deadlines.
 
 ## Products
 
@@ -28,8 +28,9 @@ These have no date:
 
 ## Planned after 2.0
 
-Our first priority is keeping the words people want to hear. The next is helping
-editors find the few places in an episode that deserve a second listen.
+Detector changes are paused. CleanSlate keeps the 2.0 algorithm. The
+[quiet-reply trial](docs/research/quiet-reply-trial-2026-12-31.md) explains
+why. The priorities below include ideas for later.
 
 | Priority | What you'll be able to do | Tickets |
 | --- | --- | --- |
