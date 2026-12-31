@@ -22,7 +22,12 @@ width. A setting that is on or off is a `switch_row`.
 The bars above a waveform are the examples the analysis learns from. A click on a bar opens
 and plays it for correction, and **Check the examples** goes through all of them. Pale bars behind a
 waveform are the recording, bright ones what is left. Heights use a square root, so quiet bleed stays
-visible. The Sound panel holds the settings of the Iced inspector and the loudness match.
+visible. A spot starts with the person of the track it was dragged on (`drag_spot`). The mouse works
+through `pointer`: the wheel zooms, the middle button drags the sound sideways.
+
+The Sound panel holds the settings of the Iced inspector and the loudness match. `drawing` shows what
+each setting does to the yellow volume line; the part it changes is yellow. Lines that are not straight
+up or level are strokes on a canvas (`volume_line`): blocks would look like steps.
 
 ```text
 blood-ui/main.blood          the screens: change this

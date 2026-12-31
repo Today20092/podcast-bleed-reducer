@@ -8,11 +8,13 @@ const ZOOM: f64 = 30.0
 const CLOSEST: f64 = 2.0
 /// Height above each waveform for what the analysis learns from.
 const STRIP: f32 = 22.0
-const PANEL: f32 = 280.0
+const PANEL: f32 = 336.0
+/// Room in the panel for the frame around the control that has the keyboard: a scroll cuts it off.
+const RING: f32 = 4.0
 /// The window the screens are designed for, and the least that holds every control at full size.
 const DESIGN_W: f32 = 1440.0
 const DESIGN_H: f32 = 860.0
-const LEAST_W: f32 = 1260.0
+const LEAST_W: f32 = 1316.0
 const LEAST_H: f32 = 640.0
 
 // A colour is one thing: a track (`track_color`), the next step (blue), a finished step (green), what
@@ -64,6 +66,10 @@ pub struct State {
     pub duration: f64 = 0.0
     /// Where the end of the spot that a drag leaves alone is.
     pub hold: f64 = 0.0
+    /// The drag marks a new spot; otherwise it moves an edge of the chosen one.
+    pub fresh: bool = false
+    /// The time the middle button took hold of, which stays under the pointer.
+    pub grab: Option<f64> = .None
     pub position: f64 = 0.0
     pub playing: bool = false
     /// 0 the original, 1 the cleaned sound, 2 only what was removed.
@@ -128,9 +134,13 @@ pub enum Msg {
     Seek { seconds: f64 }
     Skip { seconds: f64 }
     FixHere
+    /// The middle button took hold of this time, or let go.
+    Grab { at: f64 }
+    LetGo
     /// A drag began; the spot reaches from here to the pointer.
-    Hold { at: f64 }
-    Select { start: f64, end: f64, done: bool }
+    Hold { at: f64, fresh: bool }
+    /// A drag on `track`.
+    Select { start: f64, end: f64, track: u64, done: bool }
     Talks { track: u64 }
     Nobody
     /// Open an example to hear and correct it.
@@ -263,16 +273,18 @@ fn press(mut v: ui.View<Msg>, key: str, look: Look, msg: Msg) {
     }
 }
 
-/// A setting that is on or off, with the switch at the right edge.
-fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, msg: Msg) {
+/// A setting that is on or off: its drawing, its name and the switch at the right edge.
+fn switch_row(mut v: ui.View<Msg>, key: str, what: u64, label: str, on: bool, msg: Msg) {
     let z = zoom(mut v)
-    v.stack(key, ui.Box { h: .Fixed { pt: 32.0 * z } }) { mut v =>
+    v.stack(key, ui.Box { h: .Fixed { pt: TILE_H * z } }) { mut v =>
         let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), radius: 8.0 * z, focus_for: v.scope_id().child("action") })
         v.button_box("action", label, .Fill, .Fill, clear, msg)
         v.describe_switch(on)
-        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.row("face", ui.Box { h: .Fill, gap: 12.0 * z, align: .Center }) { mut v =>
             v.decorative()
+            drawing(mut v, what)
             words(mut v, "label", label, 14.0, ui.FACE_REGULAR, INK)
+            v.space()
             v.stack("switch", ui.Box { w: .Fixed { pt: 36.0 * z }, h: .Fixed { pt: 20.0 * z } }) { mut v =>
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 36.0 * z, 20.0 * z), fill: color(if on { INK } else { CARD }), radius: 10.0 * z, border_w: 1.5, border_color: color(if on { INK } else { QUIET }) })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((if on { 19.0 } else { 3.0 }) * z, 3.0 * z, 14.0 * z, 14.0 * z), fill: color(if on { CARD } else { QUIET }), radius: 7.0 * z })
@@ -367,8 +379,9 @@ pub fn shortcuts(s: State) -> Vec<Shortcut> {
         Shortcut { key: char_key('-'), msg: .Zoom { by: 2.0, at }, shown: "−", does: "Zoom out" },
         Shortcut { key: char_key('f'), msg: .Zoom { by: 1e9, at }, shown: "F", does: "Show all" },
         Shortcut { key: char_key('c'), msg: .ShowFrom { start: s.position - (s.view.end - s.view.start) / 2.0 }, shown: "C", does: "Centre the play line" },
-        // The wheel works through `wheel`.
+        // The mouse works through `pointer`.
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Ctrl + wheel", does: "Zoom at the mouse" },
+        Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Middle drag", does: "Move sideways" },
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Shift + wheel", does: "Move sideways" },
         Shortcut { group: "Who is talking", key: char_key('m'), msg: .FixHere, works: !fixing, shown: "M", does: "Mark a spot" },
         Shortcut { key: char_key('e'), msg: .Check, works: !fixing && s.examples.len() > 0, shown: "E", does: "Check the examples" },
@@ -396,10 +409,10 @@ pub fn zoom_point(s: State) -> f64 {
 
 fn keys_panel(s: State, mut v: ui.View<Msg>) {
     let z = zoom(mut v)
-    words(mut v, "keys", "Keyboard shortcuts (F1)", 18.0, ui.FACE_SEMIBOLD, INK)
+    part(mut v, "head") { mut v => words(mut v, "keys", "Keyboard shortcuts (F1)", 18.0, ui.FACE_SEMIBOLD, INK) }
     let cap = v.style(ui.Style { bg: .Some(color(PAGE)), border_w: 1.0, border: .Some(color(LINE)), radius: 5.0 * z, pad: ui.Insets.xy(7.0 * z, 2.0 * z) })
     let above = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0 * z, right: 0.0, bottom: 0.0 } })
-    v.scroll("list", ui.Box { h: .Fill, gap: 3.0 * z }) { mut v =>
+    scrolled(mut v, 3.0) { mut v =>
         let list = shortcuts(s)
         for i in 0..list.len() {
             if list[i].shown.len() > 0 {
@@ -413,7 +426,21 @@ fn keys_panel(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    press(mut v, "close", Look { label: "Close", icon: "xmark" }, .Keys)
+    part(mut v, "foot") { mut v => press(mut v, "close", Look { label: "Close", icon: "xmark" }, .Keys) }
+}
+
+/// What stays in place above or below the scrolled part of the panel.
+fn part(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let z = zoom(mut v)
+    let side = v.style(ui.Style.plain().with_pad_xy(RING * z, 0.0))
+    v.col(key, ui.Box { gap: 16.0 * z, style: side }) { mut v => body(mut v) }
+}
+
+/// What the panel scrolls.
+fn scrolled(mut v: ui.View<Msg>, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let z = zoom(mut v)
+    let side = v.style(ui.Style.plain().with_pad_all(RING * z))
+    v.scroll("scrolled", ui.Box { h: .Fill, gap: gap * z, style: side }) { mut v => body(mut v) }
 }
 
 /// A screen with a few centred words and one button.
@@ -501,7 +528,7 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                 marking(s, mut v)
             }
         }
-        let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0 * z).with_pad_all(20.0 * z))
+        let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0 * z).with_pad_xy((20.0 - RING) * z, 20.0 * z))
         v.col("panel", ui.Box { w: .Fixed { pt: PANEL * z }, h: .Fill, gap: 16.0 * z, style: card }) { mut v =>
             if s.keys {
                 keys_panel(s, mut v)
@@ -510,9 +537,11 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
             } else if has_result(s) {
                 sound_panel(s, mut v)
             } else {
-                words(mut v, "who", "The app needs an example", 18.0, ui.FACE_SEMIBOLD, INK)
-                quiet(mut v, "ask", ask_for(s))
-                press(mut v, "spot", Look { label: "Mark this spot", icon: "pencil", main: true }, .FixHere)
+                part(mut v, "help") { mut v =>
+                    words(mut v, "who", "The app needs an example", 18.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "ask", ask_for(s))
+                    press(mut v, "spot", Look { label: "Mark this spot", icon: "pencil", main: true }, .FixHere)
+                }
             }
         }
     }
@@ -629,34 +658,125 @@ pub fn turned(t: Setting, ratio: f64) -> f64 {
     std.num.clamp(t.low + steps * t.step, t.low, t.high)
 }
 
-fn sound_panel(s: State, mut v: ui.View<Msg>) {
+const TILE_W: f32 = 48.0
+const TILE_H: f32 = 36.0
+const MUTE: u64 = 5
+const MATCH: u64 = 6
+
+/// What a sound setting does to the volume line of a track: yellow is the part it changes, and
+/// the short upright lines are somebody talking.
+fn drawing(mut v: ui.View<Msg>, what: u64) {
     let z = zoom(mut v)
-    words(mut v, "sound", "Sound", 18.0, ui.FACE_SEMIBOLD, INK)
-    v.scroll("settings", ui.Box { h: .Fill, gap: 14.0 * z }) { mut v =>
-        for i in 0..s.sound.len() {
-            v.col_ix(i, ui.Box { gap: 2.0 * z }) { mut v => slider(mut v, i, s.sound[i], (PANEL - 40.0) * z) }
-        }
-        switch_row(mut v, "silent", "Mute turned-down parts", s.silent, .Silence)
-        v.col("match", ui.Box {}) { mut v =>
-            switch_row(mut v, "loudness", "Same loudness for everyone", s.matched, .MatchLoudness)
-            words(mut v, "how", "One fixed change for each whole track.", 13.0, ui.FACE_REGULAR, QUIET)
-        }
-        v.row("whole", ui.Box { gap: 8.0 * z }) { mut v =>
-            press(mut v, "reset", Look { label: "Reset", icon: "arrow.clockwise", name: "Reset the sound settings", small: true }, .ResetSound)
-            if s.can_undo_sound {
-                press(mut v, "undo", Look { label: "Undo", icon: "arrow.uturn.backward", name: "Undo the last sound change", small: true }, .UndoSound)
-            } else {
-                v.space()
+    let back = v.style(ui.Style.plain().with_bg(color(PAGE)).with_radius(6.0 * z))
+    v.stack("drawing", ui.Box { w: .Fixed { pt: TILE_W * z }, h: .Fixed { pt: TILE_H * z }, style: back }) { mut v =>
+        v.canvas_static("lines", ui.Size { w: TILE_W * z, h: TILE_H * z }) { mut c =>
+            let from: f32 = 9.0
+            let low: f32 = 28.0
+            match what {
+                // Down to the reduced volume, and how far.
+                0 => {
+                    path(mut c, z, QUIET, [6.0, from, 13.0, from, 19.0, low])
+                    path(mut c, z, VOLUME, [19.0, low, 42.0, low])
+                    path(mut c, z, VOLUME, [31.0, from, 31.0, 22.0])
+                    path(mut c, z, VOLUME, [27.0, 18.0, 31.0, 22.0, 35.0, 18.0])
+                }
+                1 => {
+                    voice(mut c, z, [32.0, 36.0, 40.0])
+                    path(mut c, z, QUIET, [6.0, low, 10.0, low, 14.0, from])
+                    path(mut c, z, QUIET, [28.0, from, 42.0, from])
+                    path(mut c, z, VOLUME, [14.0, from, 28.0, from])
+                }
+                2 => {
+                    voice(mut c, z, [34.0, 38.0, 42.0])
+                    path(mut c, z, QUIET, [6.0, low, 11.0, low])
+                    path(mut c, z, QUIET, [30.0, from, 42.0, from])
+                    path(mut c, z, VOLUME, [11.0, low, 30.0, from])
+                }
+                3 => {
+                    voice(mut c, z, [6.0, 10.0, 14.0])
+                    path(mut c, z, QUIET, [6.0, from, 18.0, from])
+                    path(mut c, z, QUIET, [37.0, low, 42.0, low])
+                    path(mut c, z, VOLUME, [18.0, from, 37.0, low])
+                }
+                // The line stays up over a short pause.
+                4 => {
+                    voice(mut c, z, [6.0, 10.0, 14.0, 34.0, 38.0, 42.0])
+                    path(mut c, z, QUIET, [6.0, from, 14.0, from])
+                    path(mut c, z, QUIET, [34.0, from, 42.0, from])
+                    path(mut c, z, VOLUME, [14.0, from, 34.0, from])
+                }
+                // Nothing is left between two people talking.
+                MUTE => {
+                    voice(mut c, z, [6.0, 10.0, 14.0])
+                    path(mut c, z, QUIET, [6.0, from, 18.0, from, 22.0, low])
+                    path(mut c, z, VOLUME, [22.0, low, 42.0, low])
+                    path(mut c, z, VOLUME, [28.0, 13.0, 36.0, 21.0])
+                    path(mut c, z, VOLUME, [36.0, 13.0, 28.0, 21.0])
+                }
+                // Every person as tall as the others.
+                _ => {
+                    path(mut c, z, VOLUME, [6.0, from, 42.0, from])
+                    for i in 0..3 {
+                        let x = (12.0 + i.to_f32() * 12.0) * z
+                        c.line(ui.canvas.Pt.new(x, 16.0 * z), ui.canvas.Pt.new(x, 27.0 * z), ui.canvas.StrokeStyle { width: 6.0 * z, ink: color(track_color(i)), caps: ui.CAP_ROUND })
+                    }
+                }
             }
         }
     }
-    if s.examples.len() > 0 {
-        v.col("learned", ui.Box { gap: 10.0 * z }) { mut v =>
-            quiet(mut v, "from", learned(s))
-            press(mut v, "check", Look { label: "Check the examples", icon: "magnifyingglass" }, .Check)
+}
+
+/// A line through `points`, given as x and y in turn.
+fn path(mut c: ui.canvas.Ctx, z: f32, rgb: u32, points: [f32]) {
+    let ink = ui.canvas.StrokeStyle { width: 2.0 * z, ink: color(rgb), caps: ui.CAP_ROUND }
+    for i in 1..points.len() / 2 {
+        c.line(ui.canvas.Pt.new(points[2 * i - 2] * z, points[2 * i - 1] * z), ui.canvas.Pt.new(points[2 * i] * z, points[2 * i + 1] * z), ink)
+    }
+}
+
+/// Somebody talking, one short upright line at each x.
+fn voice(mut c: ui.canvas.Ctx, z: f32, at: [f32]) {
+    for i in 0..at.len() {
+        let half: f32 = if i % 3 == 1 { 6.0 } else { 3.0 }
+        path(mut c, z, QUIET, [at[i], 22.0 - half, at[i], 22.0 + half])
+    }
+}
+
+fn sound_panel(s: State, mut v: ui.View<Msg>) {
+    let z = zoom(mut v)
+    part(mut v, "head") { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 32.0 * z }, gap: 8.0 * z, align: .Center }) { mut v =>
+            words(mut v, "sound", "Sound", 18.0, ui.FACE_SEMIBOLD, INK)
+            v.space()
+            if s.can_undo_sound { press(mut v, "undo", Look { label: "Undo", icon: "arrow.uturn.backward", name: "Undo the last sound change", w: .Fixed { pt: 84.0 * z }, small: true }, .UndoSound) }
+            press(mut v, "reset", Look { label: "Reset", icon: "arrow.clockwise", name: "Reset the sound settings", w: .Fixed { pt: 84.0 * z }, small: true }, .ResetSound)
         }
     }
-    if s.stage == .Draft || s.stage == .Ready { press(mut v, "good", Look { label: "Sounds good", icon: "checkmark", main: true }, .Accept) }
+    let split = v.style(ui.Style.plain().with_bg(color(LINE)))
+    scrolled(mut v, 8.0) { mut v =>
+        // How much, then when, then how loud everyone is.
+        for i in 0..s.sound.len() {
+            v.row_ix(i, ui.Box { gap: 12.0 * z, align: .Center }) { mut v =>
+                drawing(mut v, i)
+                v.col("turn", ui.Box { gap: 2.0 * z }) { mut v => slider(mut v, i, s.sound[i], (PANEL - 40.0 - TILE_W - 12.0) * z) }
+            }
+            if i == 0 {
+                switch_row(mut v, "silent", MUTE, "Mute turned-down parts", s.silent, .Silence)
+                v.rect("when", ui.Box { h: .Fixed { pt: 1.0 }, style: split })
+            }
+        }
+        v.rect("loud", ui.Box { h: .Fixed { pt: 1.0 }, style: split })
+        switch_row(mut v, "loudness", MATCH, "Same loudness for everyone", s.matched, .MatchLoudness)
+    }
+    part(mut v, "foot") { mut v =>
+        if s.examples.len() > 0 {
+            v.col("learned", ui.Box { gap: 10.0 * z }) { mut v =>
+                quiet(mut v, "from", learned(s))
+                press(mut v, "check", Look { label: "Check the examples", icon: "magnifyingglass" }, .Check)
+            }
+        }
+        if s.stage == .Draft || s.stage == .Ready { press(mut v, "good", Look { label: "Sounds good", icon: "checkmark", main: true }, .Accept) }
+    }
 }
 
 /// Where the voices were learned from, and who chose it.
@@ -664,9 +784,9 @@ pub fn learned(s: State) -> str {
     let found: u64 = 0
     for e in s.examples { if e.origin == 1 { found += 1 } }
     if found == 1 {
-        "The app picked 1 moment by itself to learn the voices."
+        "The app picked 1 moment to learn the voices. Checking it is optional."
     } else if found > 0 {
-        "The app picked $found moments by itself to learn the voices."
+        "The app picked $found moments to learn the voices, up to 4 for each person. Checking them is optional."
     } else {
         "The app learned the voices from ${s.examples.len()} moments."
     }
@@ -680,11 +800,11 @@ fn slider(mut v: ui.View<Msg>, what: u64, value: f64, width: f32) {
         words(mut v, "label", t.label, 14.0, ui.FACE_REGULAR, INK)
         words(mut v, "value", if what == 0 { "−$whole ${t.unit}" } else { "$whole ${t.unit}" }, 14.0, ui.FACE_SEMIBOLD, INK)
     }
-    v.stack("slider", ui.Box { h: .Fixed { pt: 26.0 * z } }) { mut v =>
+    v.stack("slider", ui.Box { h: .Fixed { pt: 24.0 * z } }) { mut v =>
         let x = ui.clamp01(((value - t.low) / (t.high - t.low)).to_f32()) * (width - 16.0 * z)
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 11.0 * z, width, 4.0 * z), fill: color(LINE), radius: 2.0 * z })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 11.0 * z, x + 8.0 * z, 4.0 * z), fill: color(QUIET), radius: 2.0 * z })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 5.0 * z, 16.0 * z, 16.0 * z), fill: color(INK), radius: 8.0 * z })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 10.0 * z, width, 4.0 * z), fill: color(LINE), radius: 2.0 * z })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 10.0 * z, x + 8.0 * z, 4.0 * z), fill: color(QUIET), radius: 2.0 * z })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 4.0 * z, 16.0 * z, 16.0 * z), fill: color(INK), radius: 8.0 * z })
         let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), radius: 8.0 * z, focus_for: v.scope_id().child("turn") })
         let more = Msg.Turn { what, to: std.num.min(value + t.step, t.high), done: true }
         let less = Msg.Turn { what, to: std.num.max(value - t.step, t.low), done: true }
@@ -715,36 +835,40 @@ fn picker(s: State, spot: Spot, mut v: ui.View<Msg>) {
     let z = zoom(mut v)
     let order = in_time(s.examples)
     let at = place(order, s.editing)
-    if at < order.len() {
-        // Both ends are always there, so the buttons stay under the pointer.
-        let last = order.len() - 1
-        v.row("steps", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-            press(mut v, "back", Look { label: "", icon: "chevron.left", name: "The example before", w: .Fixed { pt: 40.0 * z }, small: true }, .Edit { example: order[if at > 0 { at - 1 } else { last }] })
-            words(mut v, "place", "Example ${at + 1} of ${order.len()}", 14.0, ui.FACE_MEDIUM, INK)
-            press(mut v, "next", Look { label: "", icon: "chevron.right", name: "The next example", w: .Fixed { pt: 40.0 * z }, small: true }, .Edit { example: order[if at < last { at + 1 } else { 0 }] })
+    part(mut v, "head") { mut v =>
+        if at < order.len() {
+            // Both ends are always there, so the buttons stay under the pointer.
+            let last = order.len() - 1
+            v.row("steps", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                press(mut v, "back", Look { label: "", icon: "chevron.left", name: "The example before", w: .Fixed { pt: 40.0 * z }, small: true }, .Edit { example: order[if at > 0 { at - 1 } else { last }] })
+                words(mut v, "place", "Example ${at + 1} of ${order.len()}", 14.0, ui.FACE_MEDIUM, INK)
+                press(mut v, "next", Look { label: "", icon: "chevron.right", name: "The next example", w: .Fixed { pt: 40.0 * z }, small: true }, .Edit { example: order[if at < last { at + 1 } else { 0 }] })
+            }
+        }
+        v.col("ask", ui.Box { gap: 4.0 * z }) { mut v =>
+            words(mut v, "who", "Who is talking here?", 18.0, ui.FACE_SEMIBOLD, INK)
+            quiet(mut v, "range", "${clock(spot.start)} to ${clock(spot.end)}. Choose everyone you hear.")
+            for e in s.examples {
+                if e.id == s.editing && e.origin == 1 { quiet(mut v, "found", belief(s, e)) }
+                if e.id == s.editing && e.origin == 2 { quiet(mut v, "rejected", "The analysis cannot use this example. Correct it or remove it.") }
+            }
         }
     }
-    v.col("ask", ui.Box { gap: 4.0 * z }) { mut v =>
-        words(mut v, "who", "Who is talking here?", 18.0, ui.FACE_SEMIBOLD, INK)
-        quiet(mut v, "range", "${clock(spot.start)} to ${clock(spot.end)}. Choose everyone you hear.")
-        for e in s.examples {
-            if e.id == s.editing && e.origin == 1 { quiet(mut v, "found", belief(s, e)) }
-            if e.id == s.editing && e.origin == 2 { quiet(mut v, "rejected", "The analysis cannot use this example. Correct it or remove it.") }
-        }
-    }
-    v.scroll("people", ui.Box { h: .Fill, gap: 8.0 * z }) { mut v =>
+    scrolled(mut v, 8.0) { mut v =>
         for i in 0..s.tracks.len() {
             v.row_ix(i, ui.Box {}) { mut v => press(mut v, "person", Look { label: short(s.tracks[i].name), picks: true, on: talks(s.talking, i), listed: true, track: i.to_i32() }, .Talks { track: i }) }
         }
         press(mut v, "nobody", Look { label: "Nobody", icon: "speaker.slash", listed: true, picks: true, on: s.nobody }, .Nobody)
     }
     let same = at < order.len() && unchanged(s, order[at])
-    if answer(s) is .Some(msg) {
-        press(mut v, "answer", Look { label: if same { "That is right" } else { "Save" }, icon: "checkmark", main: true }, msg)
-    }
-    v.row("leave", ui.Box { gap: 8.0 * z }) { mut v =>
-        press(mut v, "cancel", Look { label: if same { "Close" } else { "Cancel" }, icon: "xmark" }, .CancelFix)
-        if s.editing != 0.0 { press(mut v, "remove", Look { label: "Do not use", icon: "trash" }, .Remove) }
+    part(mut v, "foot") { mut v =>
+        if answer(s) is .Some(msg) {
+            press(mut v, "answer", Look { label: if same { "That is right" } else { "Save" }, icon: "checkmark", main: true }, msg)
+        }
+        v.row("leave", ui.Box { gap: 8.0 * z }) { mut v =>
+            press(mut v, "cancel", Look { label: if same { "Close" } else { "Cancel" }, icon: "xmark" }, .CancelFix)
+            if s.editing != 0.0 { press(mut v, "remove", Look { label: "Do not use", icon: "trash" }, .Remove) }
+        }
     }
 }
 
@@ -874,7 +998,8 @@ fn lane_list(s: State, mut v: ui.View<Msg>, width: f32, height: f32, active: boo
                 lane(mut v, i, s, width, height, active)
                 // Where the page itself scrolls, zooming needs Ctrl.
                 let view = s.view
-                if active { v.on_input { move e => wheel(e, view, scrolls) } }
+                let grab = s.grab
+                if active { v.on_input { move e => pointer(e, view, grab, scrolls) } }
             }
         }
     }
@@ -886,17 +1011,21 @@ pub fn raise(db: f64) -> str {
     "${if db < 0.0 { "−" } else { "+" }}${tenths / 10}.${tenths % 10} dB"
 }
 
-fn wheel(e: ui.InputEvent, view: Spot, scrolls: bool) -> ui.Reply<Msg> {
+/// The wheel zooms or moves sideways, and the middle button drags the sound along.
+fn pointer(e: ui.InputEvent, view: Spot, grab: Option<f64>, scrolls: bool) -> ui.Reply<Msg> {
+    let along = (e.x / std.num.max(e.rect.w, 1.0)).to_f64() * (view.end - view.start)
     match e.kind {
+        .Down { button, .. } => if button == .Middle { .Send(.Grab { at: view.start + along }) } else { .Pass }
+        .Move => if grab is .Some(at) { .Send(.ShowFrom { start: at - along }) } else { .Pass }
+        .Up { .. } | .Cancel => if grab.is_some() { .Send(.LetGo) } else { .Pass }
         .Wheel { dx, dy, .. } => {
             if scrolls && !e.mods.ctrl { return .Pass }
             let seconds = view.end - view.start
             if e.mods.shift || std.f32.abs(dx) > std.f32.abs(dy) {
-                let along = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
-                return .Send(.ShowFrom { start: view.start + along.to_f64() / 600.0 * seconds })
+                let turn = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
+                return .Send(.ShowFrom { start: view.start + turn.to_f64() / 600.0 * seconds })
             }
-            let at = view.start + ui.clamp01(e.x / std.num.max(e.rect.w, 1.0)).to_f64() * seconds
-            .Send(.Zoom { by: wheel_zoom(dy.to_f64()), at })
+            .Send(.Zoom { by: wheel_zoom(dy.to_f64()), at: view.start + along })
         }
         _ => .Pass
     }
@@ -943,21 +1072,6 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
             let left = std.num.max(tall(t.levels[c] * t.gains[c] * lift, s.loudest) * (room - 6.0 * z), 1.0)
             block(mut v, x, strip + (room - left) / 2.0, step * 0.7, left, color(own))
         }
-        if active && has_result(s) {
-            // Level stretches are one block; fades are small steps.
-            let start: u64 = 0
-            let level = volume_y(t.gains[0], room, z)
-            for c in 1..=t.gains.len() {
-                let y = if c < t.gains.len() { volume_y(t.gains[c], room, z) } else { -9.0 }
-                if std.f32.abs(y - level) >= 2.0 {
-                    let x = c.to_f32() * step
-                    block(mut v, start.to_f32() * step, strip + level, x - start.to_f32() * step + 1.0, 2.0 * z, color(VOLUME))
-                    if y >= 0.0 { block(mut v, x, strip + std.num.min(y, level), 2.0 * z, std.f32.abs(y - level) + 2.0 * z, color(VOLUME)) }
-                    start = c
-                    level = y
-                }
-            }
-        }
         for e in s.examples {
             if shows(e, track) && e.end > view.start && e.start < view.end {
                 let at = mark(view, e, width, z)
@@ -991,6 +1105,18 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
                 }
             }
         }
+        if active && has_result(s) {
+            let line = volume_line(t.gains, step, strip, room, z)
+            let ink = ui.canvas.StrokeStyle { width: 2.0 * z, ink: color(VOLUME), caps: ui.CAP_ROUND }
+            let most = ui.canvas.CTX_STROKES
+            for part in 0..line.len() / most + 1 {
+                v.col_ix(1000 + part, ui.Box {}) { mut v =>
+                    v.canvas_static("volume", ui.Size { w: width, h: height }) { mut c =>
+                        for i in part * most + 1..std.num.min((part + 1) * most + 1, line.len()) { c.line(line[i - 1], line[i], ink) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1013,6 +1139,18 @@ fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
 
 /// How far down the volume line runs: at the top nothing changes, at the bottom it is silent.
 fn volume_y(gain: f32, room: f32, z: f32) -> f32 { 2.0 * z + (1.0 - gain) * (room - 6.0 * z) }
+
+/// The volume line: a point wherever it bends, so a level stretch is one line and a fade is smooth.
+pub fn volume_line(gains: [f32], step: f32, top: f32, room: f32, z: f32) -> Vec<ui.canvas.Pt> {
+    let line: Vec<ui.canvas.Pt> = []
+    let last = gains.len() - 1
+    for c in 0..=last {
+        let y = top + volume_y(gains[c], room, z)
+        let bends = c == 0 || c == last || gains[c] != gains[c - 1] || gains[c] != gains[c + 1]
+        if bends { line.push(ui.canvas.Pt.new(if c == 0 { 0.0 } else if c == last { (last + 1).to_f32() * step } else { (c.to_f32() + 0.5) * step }, y)) }
+    }
+    line
+}
 
 /// The colour of an example is that of its person; grey is nobody or several.
 fn kind(e: Example) -> u32 {
@@ -1049,9 +1187,12 @@ fn dragged(e: ui.DragEvent, s: State, track: u64, z: f32) -> Option<Msg> {
     let to = view.start + ui.clamp01((e.x - e.rect.x) / w).to_f64() * seconds
     let near = (8.0 * z / w).to_f64() * seconds
     // Decided once: the spot changes under the pointer during the drag.
-    if e.kind == .Start { return .Some(.Hold { at: if s.spot is .Some(spot) { held(spot, from, near) } else { from } }) }
+    if e.kind == .Start {
+        let at = if s.spot is .Some(spot) { held(spot, from, near) } else { from }
+        return .Some(.Hold { at, fresh: at == from })
+    }
     if std.f32.abs(e.x - e.start_x) >= 4.0 {
-        return .Some(.Select { start: std.num.min(s.hold, to), end: std.num.max(s.hold, to), done: e.kind == .End })
+        return .Some(.Select { start: std.num.min(s.hold, to), end: std.num.max(s.hold, to), track, done: e.kind == .End })
     }
     if e.kind != .End { return .None }
     if e.y - e.rect.y < STRIP * z && s.spot.is_none() {
@@ -1150,20 +1291,24 @@ fn refresh(mut s: State) needs { Engine } {
     // Waveforms sharpen while loading; curves change only with a new result.
     if s.reread > 0 || s.stage != before || s.ticks % 20 == 0 {
         s.reread = std.num.max(s.reread, 1) - 1
-        let tracks: Vec<Track> = []
-        let count = Engine.number(0).to_u64()
-        for i in 0..count {
-            let levels = Vec.filled<f32>(columns(count), 0.0)
-            let gains = Vec.filled<f32>(columns(count), 1.0)
-            let _ = Engine.levels(i.to_i32(), s.view.start, s.view.end, mut levels)
-            let _ = Engine.gains(i.to_i32(), s.view.start, s.view.end, mut gains)
-            for level in levels { s.loudest = std.num.max(s.loudest, level) }
-            tracks.push(Track { name: engine_text(i.to_i32()), levels, gains, raised: Engine.number(100 + i.to_i32()) })
-        }
-        s.tracks = tracks
+        read_tracks(mut s)
         read_examples(mut s)
     }
     s.ticks += 1
+}
+
+fn read_tracks(mut s: State) needs { Engine } {
+    let tracks: Vec<Track> = []
+    let count = Engine.number(0).to_u64()
+    for i in 0..count {
+        let levels = Vec.filled<f32>(columns(count), 0.0)
+        let gains = Vec.filled<f32>(columns(count), 1.0)
+        let _ = Engine.levels(i.to_i32(), s.view.start, s.view.end, mut levels)
+        let _ = Engine.gains(i.to_i32(), s.view.start, s.view.end, mut gains)
+        for level in levels { s.loudest = std.num.max(s.loudest, level) }
+        tracks.push(Track { name: engine_text(i.to_i32()), levels, gains, raised: Engine.number(100 + i.to_i32()) })
+    }
+    s.tracks = tracks
 }
 
 fn read_examples(mut s: State) needs { Engine } {
@@ -1211,13 +1356,14 @@ fn show(mut s: State, view: Spot) {
     s.reread = std.num.max(s.reread, 1)
 }
 
+/// Fill in the likely answer for a new spot; the owner can change it.
+pub fn expect(mut s: State, people: u32) {
+    s.nobody = s.stage == .NeedsHelp && s.missing == -2
+    s.talking = if s.nobody { 0 } else { people }
+}
+
 /// Choose a spot. `done` once the pointer is up: the view may only move then.
 fn select(mut s: State, spot: Spot, done: bool) {
-    if s.spot.is_none() {
-        // The person still missing is the likely answer; the owner can change it.
-        s.talking = if s.stage == .NeedsHelp && s.missing >= 0 { 1u32 << s.missing.to_u32() } else { 0 }
-        s.nobody = s.stage == .NeedsHelp && s.missing == -2
-    }
     s.spot = .Some(spot)
     s.notice = ""
     let length = s.view.end - s.view.start
@@ -1226,6 +1372,13 @@ fn select(mut s: State, spot: Spot, done: bool) {
         if s.back.is_none() { s.back = .Some(s.view) }
         show(mut s, around(spot, s.duration))
     }
+}
+
+/// A spot dragged on `track`: its person usually talks there. Moving an edge keeps the answer, and
+/// so does an example that is being corrected.
+pub fn drag_spot(mut s: State, spot: Spot, track: u64, done: bool) {
+    if s.fresh && s.editing == 0.0 { expect(mut s, 1u32 << track.to_u32()) }
+    select(mut s, spot, done)
 }
 
 fn leave_spot(mut s: State) needs { Engine } {
@@ -1301,13 +1454,23 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
             s.back = .None
             let view = from_start(start, s.view.end - s.view.start, s.duration)
             show(mut s, view)
+            // At once, so the sound moves with the pointer.
+            read_tracks(mut s)
         }
+        .Grab { at } => s.grab = .Some(at)
+        .LetGo => s.grab = .None
         .Seek { seconds } => Engine.act(2, seconds)
         .Skip { seconds } => Engine.act(2, std.num.clamp(s.position + seconds, 0.0, s.duration))
-        .FixHere => select(mut s, spot_at(s.position, s.duration), true)
-        .Hold { at } => s.hold = at
-        .Select { start, end, done } => {
-            select(mut s, Spot { start, end }, done)
+        .FixHere => {
+            expect(mut s, if s.stage == .NeedsHelp && s.missing >= 0 { 1u32 << s.missing.to_u32() } else { 0 })
+            select(mut s, spot_at(s.position, s.duration), true)
+        }
+        .Hold { at, fresh } => {
+            s.hold = at
+            s.fresh = fresh
+        }
+        .Select { start, end, track, done } => {
+            drag_spot(mut s, Spot { start, end }, track, done)
             if done { Engine.act(2, start) }
         }
         .Talks { track } => {

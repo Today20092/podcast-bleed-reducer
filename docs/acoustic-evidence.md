@@ -141,4 +141,14 @@ Primary solver references: [Nalgebra decompositions](https://github.com/dimforge
 
 Delays are compared with each other, never by sign, because a wireless link can shift a whole channel. When two people's delays overlap, neither gets an example where the other's microphone hears them. A microphone that hears only the room proves nothing and blocks nothing. An echoey room, or constant overlap, gives no example.
 
+A draft learns from up to four solos for each person and one moment of room tone. Fewer make the result depend on luck. Measured on 2026-12-30 on one real 10-minute, 3-track recording, against 18 ranges the owner labeled, with fades and gaps set to 0:
+
+| Automatic examples | Talker turned down (of 49 s) | Bleed left (of 88 s) |
+| --- | --- | --- |
+| All 10 | 4.8 s | 0.5 s |
+| 2 for each person, 6 different pairs | 4.0 to 4.7 s | 0.4 to 0.5 s, and 1.7 s for one pair |
+| 1 for each person, 4 different picks | 4.0 to 5.3 s | 0.4 to 1.7 s |
+
+Turned-down time includes the talker's own pauses. One person had a single solo, used in every row. Repeat this on more recordings before changing `MAX_SOLOS`.
+
 Limit: when a second person talks quietly through *every* solo of a speaker, no cleaner span exists to compare with.
