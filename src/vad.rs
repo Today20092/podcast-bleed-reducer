@@ -13,7 +13,12 @@ pub(crate) const ENERGY_MARGIN_DB: f32 = 6.0;
 pub(crate) const SOURCE_FRAME: usize = 1_536;
 pub(crate) const MODEL_FRAME: usize = 512;
 const CONTEXT: usize = 64;
-const INPUT: usize = CONTEXT + MODEL_FRAME;
+/// The encoder reads each frame, its context and a mirrored end through four windows.
+const WINDOWS: usize = 4;
+const WINDOW_SAMPLES: usize = 256;
+const WINDOW_STEP: usize = 128;
+/// The encoder computes this many frames in one matrix product; see `scripts/split-silero.py`.
+const GROUP: usize = 8;
 const HIDDEN: usize = 128;
 /// Identity of `assets/silero_vad.onnx`, whose weights the two models below share.
 pub(crate) const MODEL_SHA256: &str =
@@ -25,7 +30,7 @@ const DECODER: &[u8] = include_bytes!("../assets/silero_decoder.onnx");
 /// Frames in one encoder run: 2 s of audio, about 3 ms of work.
 const BATCH: usize = 64;
 /// Batches of each track encoded together; bounds the features held to about 2 MB per track.
-const WINDOW: usize = 64;
+const PASS: usize = 64;
 
 #[derive(Debug)]
 pub(crate) struct DetectorFacts {
@@ -171,9 +176,9 @@ impl Silero {
             .collect::<Result<Vec<_>, RenderBlocker>>()?;
         let mut encoded: Vec<Vec<Vec<f32>>> = vec![vec![]; tracks];
         // Every pass decodes what the previous one encoded, so the last pass only decodes.
-        for window in 0..=frame_count.div_ceil(BATCH * WINDOW) {
-            let start = window * BATCH * WINDOW;
-            let end = (start + BATCH * WINDOW).min(frame_count);
+        for pass in 0..=frame_count.div_ceil(BATCH * PASS) {
+            let start = pass * BATCH * PASS;
+            let end = (start + BATCH * PASS).min(frame_count);
             let decode = decoders
                 .iter_mut()
                 .zip(&mut encoded)
@@ -218,11 +223,21 @@ impl Silero {
             (frames.start - earlier) * MODEL_FRAME..frames.end * MODEL_FRAME,
             &mut samples[(1 - earlier) * MODEL_FRAME..],
         )?;
-        let mut input = Vec::with_capacity(count * INPUT);
+        let rows = count.next_multiple_of(GROUP) * WINDOWS;
+        let mut windows = Vec::with_capacity(rows * WINDOW_SAMPLES);
         for frame in 1..=count {
             let start = frame * MODEL_FRAME;
-            input.extend_from_slice(&samples[start - CONTEXT..start + MODEL_FRAME]);
+            let mut padded = [0.0; CONTEXT + MODEL_FRAME + CONTEXT];
+            let (frame, mirrored) = padded.split_at_mut(CONTEXT + MODEL_FRAME);
+            frame.copy_from_slice(&samples[start - CONTEXT..start + MODEL_FRAME]);
+            for (end, sample) in mirrored.iter_mut().zip(frame.iter().rev().skip(1)) {
+                *end = *sample;
+            }
+            for window in 0..WINDOWS {
+                windows.extend_from_slice(&padded[window * WINDOW_STEP..][..WINDOW_SAMPLES]);
+            }
         }
+        windows.resize(rows * WINDOW_SAMPLES, 0.0);
         let idle = || self.encoders.lock().unwrap_or_else(PoisonError::into_inner);
         let ready = idle().pop();
         let mut encoder = match ready {
@@ -232,20 +247,19 @@ impl Silero {
         self.encoder_runs.fetch_add(1, Ordering::Relaxed);
         let features = {
             let outputs = encoder
-                .run(inputs!["input" => tensor([count, INPUT], &input)?])
+                .run(inputs![
+                    "windows" => tensor([rows / WINDOWS, WINDOWS, WINDOW_SAMPLES], &windows)?
+                ])
                 .map_err(detector_error)?;
             let (_, features) = outputs["features"]
                 .try_extract_tensor::<f32>()
                 .map_err(detector_error)?;
-            features.to_vec()
+            features.get(..count * HIDDEN).map(<[f32]>::to_vec)
         };
         idle().push(encoder);
-        if features.len() != count * HIDDEN {
-            return Err(RenderBlocker(
-                "Silero detector returned an unexpected feature shape.".into(),
-            ));
-        }
-        Ok(features)
+        features.ok_or_else(|| {
+            RenderBlocker("Silero detector returned an unexpected feature shape.".into())
+        })
     }
 }
 
@@ -321,6 +335,7 @@ mod tests {
 
     /// The published model, run one frame at a time as its authors do.
     fn published(samples: &[f32], frame_count: usize) -> Vec<f32> {
+        const INPUT: usize = CONTEXT + MODEL_FRAME;
         let mut session = session(include_bytes!("../assets/silero_vad.onnx")).unwrap();
         let rate = ort::value::Tensor::from_array((
             Vec::<usize>::new(),
@@ -354,7 +369,7 @@ mod tests {
         let model = include_bytes!("../assets/silero_vad.onnx");
         assert_eq!(crate::storage::sha256_hex(model), MODEL_SHA256);
         // Voiced bursts, noise and silence across several windows; the last frame is partial.
-        let frame_count = BATCH * WINDOW + 3 * BATCH + 5;
+        let frame_count = BATCH * PASS + 3 * BATCH + 5;
         let tracks: Vec<Vec<f32>> = [110.0_f32, 190.0]
             .iter()
             .enumerate()
