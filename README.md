@@ -48,7 +48,7 @@ The [usage guide](docs/editor-workflow.md) explains every setting and shortcut. 
 <!-- downloads:start -->
 | Platform | Download | How to run |
 | --- | --- | --- |
-| Windows 11, 64-bit | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-windows-x64.zip) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-windows-x64.zip.sha256) | Extract the entire ZIP, then open `CleanSlate.exe`. Keep the support files together. |
+| Windows 11, 64-bit | [Download v2.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v2.0.0/CleanSlate-2.0.0-windows-x64.zip) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v2.0.0/CleanSlate-2.0.0-windows-x64.zip.sha256) | Extract the entire ZIP, then open `CleanSlate.exe`. Keep the support files together. |
 | Mac, Apple Silicon, macOS 13+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-arm64.dmg) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-macos-arm64.dmg.sha256) | Open the DMG and drag `CleanSlate.app` to Applications. |
 | Linux, 64-bit x86, glibc 2.39+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage.sha256) | Allow the AppImage to run as a program in its file properties, then open it. |
 <!-- downloads:end -->
