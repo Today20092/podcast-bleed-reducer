@@ -2090,6 +2090,9 @@ impl CleanSlateApp {
 
     fn mark_reference_edit(&mut self) {
         self.analysis.mark_stale();
+        if let Some(project) = &self.project {
+            self.analysis.check_examples(project);
+        }
         self.calibration_error = None;
     }
     /// The open suggestion for `speaker`, or for room tone, while that example is still needed.

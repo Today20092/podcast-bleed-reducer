@@ -119,8 +119,19 @@ pub struct EditorAnalysisWorker {
     rejected_examples: Vec<u64>,
     examples_rejected: bool,
     audio: Option<Arc<Vec<crate::PreparedAnalysisAudio>>>,
+    checked: Option<CheckedExamples>,
 }
+/// Examples and what the check against the analysis copies said about them.
+pub(crate) type CheckedExamples = (
+    Vec<crate::ReferenceLabel>,
+    Option<crate::ReferenceReadiness>,
+);
+
 impl EditorAnalysisWorker {
+    /// The check of the examples that preparation ends with.
+    pub(crate) fn take_checked(&mut self) -> Option<CheckedExamples> {
+        self.checked.take()
+    }
     /// The analysis copies of the last sources this worker read.
     pub(crate) fn audio(&self) -> Option<Arc<Vec<crate::PreparedAnalysisAudio>>> {
         self.audio.clone()
@@ -174,7 +185,10 @@ impl EditorAnalysisWorker {
                 Ok(())
             };
             self.ownership
-                .prepare_fixed(project, &audio, Some(cancel), feedback, accept)
+                .prepare_fixed(project, &audio, Some(cancel), feedback, accept)?;
+            let report = crate::reference_readiness(project, &audio, Some(cancel));
+            self.checked = Some((project.reference_labels().to_vec(), report.ok()));
+            Ok(())
         })
     }
 

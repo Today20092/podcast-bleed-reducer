@@ -18,10 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Sound edits arrive continuously while a control is dragged.
+/// Sound edits arrive continuously while a control is dragged; examples may be edited in a burst.
 pub(crate) const EDIT_DEBOUNCE: Duration = Duration::from_millis(40);
-/// Quiet time after the last example edit before analysis runs by itself.
-const AUTO_DEBOUNCE: Duration = Duration::from_millis(600);
 
 pub(crate) type AnalysisTimings = [(&'static str, f64); 6];
 
@@ -111,7 +109,7 @@ pub(crate) struct AnalysisSession {
     audio: Option<Arc<Vec<PreparedAnalysisAudio>>>,
     checking: Option<ExampleCheck>,
     /// The examples last checked, and what the check said about them unless it failed.
-    checked: Option<(Vec<ReferenceLabel>, Option<ReferenceReadiness>)>,
+    checked: Option<crate::editor_workflow::CheckedExamples>,
     /// Candidate starting examples from the prepared evidence. Never saved: accepting one
     /// in the window makes an ordinary example.
     pub(crate) suggestions: crate::example_suggestions::ExampleSuggestions,
@@ -288,13 +286,17 @@ impl AnalysisSession {
         };
         let mut check = self.checking.take().unwrap();
         if check.source_generation == self.source_generation {
-            if let Some(report) = &report {
-                self.rejected_examples = report.failed_labels.clone();
-            }
-            self.checked = Some((std::mem::take(&mut check.labels), report));
-            // Opened or freshly prepared examples have no edit to debounce.
-            self.auto_at.get_or_insert_with(Instant::now);
+            self.install_check((std::mem::take(&mut check.labels), report));
         }
+    }
+
+    fn install_check(&mut self, checked: crate::editor_workflow::CheckedExamples) {
+        if let Some(report) = &checked.1 {
+            self.rejected_examples.clone_from(&report.failed_labels);
+        }
+        self.checked = Some(checked);
+        // Opened or freshly prepared examples have no edit to debounce.
+        self.auto_at.get_or_insert_with(Instant::now);
     }
 
     pub(crate) fn auto_update(&self) -> bool {
@@ -452,7 +454,7 @@ impl AnalysisSession {
         self.generation = self.generation.wrapping_add(1);
         self.due = None;
         self.settled = false;
-        self.auto_at = Some(Instant::now() + AUTO_DEBOUNCE);
+        self.auto_at = Some(Instant::now() + EDIT_DEBOUNCE);
         // Its examples are out of date; the worker returns with its fixed evidence.
         if let Some(running) = &self.running {
             running.cancel();
@@ -657,10 +659,13 @@ impl AnalysisSession {
             Err(mpsc::TryRecvError::Disconnected) => None,
         };
         let (run, _) = self.preparing.take().unwrap();
-        if let Some((prepared, worker)) = worker
+        if let Some((prepared, mut worker)) = worker
             && run.source_generation == self.source_generation
         {
             self.audio = worker.audio();
+            if let Some(checked) = worker.take_checked() {
+                self.install_check(checked);
+            }
             // A failed preparation leaves the evidence of earlier sources in the worker.
             if prepared {
                 self.suggestions = worker.suggestions().unwrap_or_default();
@@ -1152,6 +1157,7 @@ mod tests {
                 )
                 .unwrap();
             session.mark_stale();
+            assert!(session.auto_at.unwrap() <= Instant::now() + EDIT_DEBOUNCE);
             session.poll(Some(&mut project));
             assert!(session.running().is_none(), "debounced");
             assert!(session.current_snapshot(&project, false).is_err());
