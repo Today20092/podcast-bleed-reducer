@@ -5,7 +5,7 @@ CleanSlate 2.1 makes it easy to tell us when something goes wrong. Report a prob
 ## New
 
 - **Report a problem.** Say what you did and what happened. The app opens a filled-in GitHub form, and you decide whether to post it. Without a browser, copy the report or save it as a file.
-- **A diagnostic file you can read first.** It holds the version, your graphics card, recent steps and the last error. It never holds audio, and names of people, projects, recordings and folders are taken out before anything is written.
+- **A diagnostic file you can read first.** It holds the app version, your kind of computer, recent steps and the last error. It never holds audio, and names of people, projects, recordings and folders are taken out before anything is written.
 - **A reminder after a crash.** If CleanSlate closes unexpectedly, the next start offers to report it, once for each problem.
 - **Automatic error reports, off unless you turn them on.** Choose **Ask me** to approve each report, or **Automatic** to send them at the next start. A report holds the kind of error, where in the app it happened, the app version and the kind of computer. You see the exact text on the same screen. Reports are deleted after 90 days.
 - **If the window does not open**, `CleanSlate.exe --diagnostic-bundle report.zip` saves the same file.
@@ -21,7 +21,9 @@ CleanSlate 2.1 makes it easy to tell us when something goes wrong. Report a prob
 
 ## What was checked
 
-CHECKS_PENDING
+Automated tests passed, and the packaged app checked itself: analysis, saving and opening a project, and export. In the packaged window we opened the three new screens, filled in a report and turned on automatic reports. We then made the app fail for real. The next start offered to report it, and the automatic report arrived with the line of code that failed. The saved file held no names or folders.
+
+Not done: a listening test (nothing about the sound changed since 2.0.0), a two-hour recording, and a test with a screen reader. If the graphics driver or Windows itself stops the app, the next start still offers a report, but it cannot say where the app failed.
 
 The Windows package is not signed, so Windows may show a warning. Quiet speech under another voice can be taken for bleed: listen to **Removed** before you export.
 
