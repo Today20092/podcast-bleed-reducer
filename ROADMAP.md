@@ -26,19 +26,50 @@ These have no date:
 - Your own shortcuts, a light theme, one WAV with all tracks and a choice of WAV format, which 1.0.0 has.
 - An update check, dropping files on the window, and names for the tracks.
 
-## Accepted, not started
+## Planned after 2.0: six items
 
-**Better automatic examples (2026-12-27).** The first part of the [automatic ownership specification](.scratch/automatic-ownership/spec.md), a result without any marked example, is in 2.0. The rest covers echoey rooms, quiet overlap and an optional voiceprint check. A larger overlap model follows only if those leave audible mistakes. There is no delivery date.
+On 2026-12-30 the owner approved starting six post-2.0 items in this order. All are
+**planned, not started**; there is no delivery date. Items 1, 3 and 6 reuse existing
+[automatic ownership](.scratch/automatic-ownership/spec.md) tickets, with their human
+listening/evaluation gates and adoption rule intact and no duplicate tickets. Items 2,
+4 and 5 have new local tickets. None of this changes 2.0 or its scope.
+
+1. **Protect quiet interruptions, laughter and short replies.** Existing
+   [ticket 09: Detect a quiet talker under bleed](.scratch/automatic-ownership/issues/09-quiet-talker-check.md).
+   Its quiet-overlap measure, wanted-speech rule, owner listening check and adoption
+   gate stay as written.
+2. **Find risky cuts and jump to them.** New
+   [ticket 139: Find risky cuts and jump to them](.scratch/offline-supervised-editor/issues/139-risky-cuts.md).
+   Claimed for a source investigation only; nothing is implemented.
+3. **Learn the room acoustics.** Existing
+   [ticket 08: Learn how the room echoes](.scratch/automatic-ownership/issues/08-room-echo-model.md).
+4. **Warn when tracks seem out of sync.** New
+   [ticket 140: Warn when tracks seem out of sync](.scratch/offline-supervised-editor/issues/140-out-of-sync-warnings.md).
+   A warning only: manual alignment stays in your editor and nothing is retimed.
+5. **Compare two strengths on the same passage as it plays.** New
+   [ticket 141: Compare two strengths on the same passage as it plays](.scratch/offline-supervised-editor/issues/141-instant-strength-comparison.md).
+   A temporary listening comparison; project sound and export stay on the current setting.
+6. **Optional local voice recognition for loud neighbors.** Existing
+   [ticket 10: Choose the voiceprint model](.scratch/automatic-ownership/issues/10-choose-voiceprint-model.md),
+   [ticket 11: Check automatic examples by voice](.scratch/automatic-ownership/issues/11-voiceprint-check-examples.md)
+   and [ticket 12: Use voiceprints for unclear moments](.scratch/automatic-ownership/issues/12-voiceprint-unclear-moments.md).
+   Optional, local, and subject to the model/licence decision and adoption rule there.
+
+The first part of the automatic ownership work, a result without any marked example, is
+already in 2.0. The remaining automatic-ownership items above cover echoey rooms, quiet
+overlap and an optional voiceprint check. A larger overlap model (tier 4, tickets 13–15)
+follows only if those leave audible mistakes. None of these tickets promises unmeasured
+sound quality.
 
 ## Future possibilities
 
 These ideas need investigation and an agreed specification before implementation. They have no delivery date and are not release requirements. [Plugin discovery 67](.scratch/offline-supervised-editor/issues/67-live-clap-vst3-discovery.md) is retained as history; its Smart Gate and Podcast follow-up is paused. The [product opportunities research](docs/research/podcast-bleed-product-opportunities-2026-10-22.md) records additional proposals for discussion.
 
-The [feature idea table](docs/roadmap-ideas.md) captures the owner's proposals and interview decisions. I05–I14 and initial settings/help/themes now have accepted scoped specifications and build tickets listed above, with overlay editing separated for design. Independent-source synchronization and drift correction are deferred by owner decision. Plugin exploration and later customization still require decisions before implementation commitments.
+The [feature idea table](docs/roadmap-ideas.md) captures the owner's proposals and interview decisions. Its 2026-10-11 synchronization deferral is kept as history; the 2026-12-30 warning-only exception and the remaining deferral are stated here. I05–I14 and initial settings/help/themes now have accepted scoped specifications and build tickets listed above, with overlay editing separated for design. Automatic synchronization, guided alignment, time stretching and drift correction remain deferred by owner decision; only the advisory out-of-sync warning in post-2.0 item 4 is planned. Plugin exploration and later customization still require decisions before implementation commitments.
 
-### Synchronization and drift correction: deferred
+### Alignment and drift correction: external, deferred
 
-On 2026-10-11, the owner chose to leave alignment and drift correction to the user's audio or video editor. CleanSlate continues to require already-synchronized tracks. Automatic synchronization, guided alignment and time stretching are deferred; no implementation or drift-checking feature is planned from this discussion. The [research findings](docs/research/synchronization-and-drift.md) remain available if a concrete need justifies revisiting the idea.
+On 2026-10-11, the owner chose to leave alignment and drift correction to the user's audio or video editor. CleanSlate continues to require already-synchronized tracks. On 2026-12-30 the owner added an advisory out-of-sync warning as post-2.0 item 4 ([ticket 140](.scratch/offline-supervised-editor/issues/140-out-of-sync-warnings.md)): warning only, manual alignment stays external, and nothing is retimed. Automatic synchronization, guided alignment, time stretching and drift correction remain deferred; no implementation of those is planned from this discussion. The [research findings](docs/research/synchronization-and-drift.md) remain available if a concrete need justifies revisiting the idea.
 
 ### Usage video
 
