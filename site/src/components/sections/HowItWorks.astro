@@ -1,12 +1,13 @@
 ---
-import Icon, { type IconName } from '@/components/ui/Icon.astro';
 import { docs } from '@/data/site';
+import workflow from '../../../../docs/diagrams/workflow-dark.svg?url';
 
-const steps: { icon: IconName; title: string; note: string }[] = [
-  { icon: 'file-audio', title: 'Import tracks', note: 'One mic per person' },
-  { icon: 'scan-line', title: 'It finds the voices', note: 'Offline, on your computer' },
-  { icon: 'mouse-pointer-click', title: 'Say yes or fix it', note: 'Check a few short moments' },
-  { icon: 'headphones', title: 'Listen and export', note: 'WAVs line up with the originals' },
+// Show the illustrations from the README in reading order at every screen size.
+const steps = [
+  { view: '24 88 342 212', title: 'Import your tracks', note: 'Choose one synced recording per microphone.' },
+  { view: '394 88 342 212', title: 'Find the voices', note: 'CleanSlate finds moments when each person speaks alone.' },
+  { view: '24 398 342 212', title: 'Listen and correct', note: 'Like the mix? Skip the review. Otherwise, tell the app who’s speaking.' },
+  { view: '394 398 342 212', title: 'Export clean tracks', note: 'Get one WAV per person, in sync with the originals.' },
 ];
 const people = [100, 300, 500];
 ---
@@ -14,8 +15,8 @@ const people = [100, 300, 500];
 <section class="band" id="how-it-works" aria-labelledby="how-title">
   <div class="wrap">
     <header class="band-head">
-      <h2 class="band-title" id="how-title">It asks who owns each mic</h2>
-      <p class="band-lede">Every mic hears everyone. CleanSlate keeps each mic only for its own person.</p>
+      <h2 class="band-title" id="how-title">From open mics to clean tracks</h2>
+      <p class="band-lede">When the host speaks, their voice reaches every mic. CleanSlate turns down the copies on the other tracks.</p>
     </header>
 
     <figure class="diagram">
@@ -52,8 +53,10 @@ const people = [100, 300, 500];
       {
         steps.map((s) => (
           <li>
-            <Icon name={s.icon} class="step-icon" />
             <h3>{s.title}</h3>
+            <svg viewBox={s.view} aria-hidden="true">
+              <image href={workflow} width="760" height="640" />
+            </svg>
             <p>{s.note}</p>
           </li>
         ))
@@ -132,14 +135,19 @@ const people = [100, 300, 500];
   }
   .steps {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
     gap: 2rem 1.5rem;
     margin: clamp(2.5rem, 5vw, 3.5rem) 0 0;
     padding: 0;
     list-style: none;
     counter-reset: step;
   }
-  @media (min-width: 48rem) {
+  @media (min-width: 38rem) {
+    .steps {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 72rem) {
     .steps {
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
@@ -148,20 +156,19 @@ const people = [100, 300, 500];
   .steps li {
     counter-increment: step;
   }
-  .steps :global(.step-icon) {
-    width: 2rem;
-    height: 2rem;
-    color: var(--accent);
+  .steps svg {
+    display: block;
+    width: 100%;
+    margin-block: 0.9rem;
+    border-radius: 10px;
+    overflow: hidden;
   }
   h3 {
-    margin-top: 0.75rem;
     font-size: 1.2rem;
   }
   h3::before {
     content: counter(step) '. ';
-    color: var(--muted-foreground);
-    font-family: var(--font-mono);
-    font-size: 0.85em;
+    color: var(--accent);
   }
   .steps p {
     margin: 0.3rem 0 0;

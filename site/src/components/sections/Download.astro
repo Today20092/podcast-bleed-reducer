@@ -74,7 +74,8 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
 
     <p class="notes">
       2.0 and its new window are for Windows, on a processor with AVX2 (about 2015 or newer). Mac and Linux stay on
-      1.0.0 for now, which has the earlier window. Windows builds are unsigned; Mac builds are not notarized.{' '}
+      1.0.0 for now, which has the earlier window. Windows builds are unsigned and Mac builds are not notarized.{' '}
+      <a href={`${site.repoUrl}/issues/new?template=bug-report.yml`}>Report a Mac issue</a> ·{' '}
       <a href={docs('docs/releasing.md')}>How releases are checked</a> ·{' '}
       <a href={docs('docs/development.md')}>Build from source</a>
     </p>
