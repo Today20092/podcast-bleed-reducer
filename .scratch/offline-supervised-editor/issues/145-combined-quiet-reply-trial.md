@@ -25,9 +25,16 @@ data. This experiment does not qualify production changes to the model.
 
 ## Comments
 
+### 2026-12-31 · Decision after the real recording check
+
+Keep the 2.0 detector. The owner paused further changes. See
+[ticket 147](147-quiet-reply-recording-review.md) and the
+[recording results](../../../docs/research/quiet-reply-trial-2026-12-31.md)
+before considering either setting again.
+
 ### 2026-12-31 · Result on synthetic signals
 
-Use the more sensitive setting for further evaluation only. Both policies
+We took the sensitive setting forward for the real recording check. Both policies
 run in [the test module](../../../tests/common/reply_guard.rs). Neither
 changes the desktop engine, cache, project or render path.
 
