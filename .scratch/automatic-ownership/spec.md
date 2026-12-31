@@ -3,6 +3,8 @@
 Status: accepted direction, 2026-12-27. Work starts when the owner asks for it.
 Tracker: `.scratch/automatic-ownership/issues` (`scripts/ticket.ps1 status -Tracker .scratch/automatic-ownership/issues`)
 
+2026-12-30 owner sequencing: the owner approved starting the six post-2.0 items in order. This tracker's tickets 09, 08 and 10–12 are planned for items 1, 3 and 6; new desktop tickets 139–141 cover items 2, 4 and 5. The human evaluation gates, owner listening checks and adoption rule in this specification stay intact.
+
 ## Owner decision
 
 On 2026-12-27 the owner accepted all four tiers of the [automation research](../../docs/research/automation-and-diarization-models-2026-12-27.md) for later implementation. Tier 4 keeps the condition the research gave it: build it only if tiers 1 to 3 still leave mistakes the owner can hear.
@@ -77,7 +79,7 @@ The owner can change these before the ticket named starts.
 
 - Transcription. Cohere Transcribe 2 Nano does not attribute words to speakers and averages the microphones to mono.
 - Sortformer v2.1 (four speakers at most) and Nemotron 3.5 Transcribe (needs an 80 GB GPU).
-- Voice separation, synchronization and drift correction, plugins, cloud processing, and training on users' recordings.
+- Voice separation, automatic alignment/retiming and drift correction (the separate advisory out-of-sync warning in ticket 140 does not process audio), plugins, cloud processing, and training on users' recordings.
 
 ## Findings that correct the research
 

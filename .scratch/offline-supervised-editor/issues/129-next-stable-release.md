@@ -11,16 +11,26 @@ Related: 74
 
 Release current `main` as the next stable version. It replaces [74](74-stable-1.1-release.md), whose `v1.1.0` tag and draft identify October source. Follow [Releases](../../../docs/releasing.md) to choose the version and run the release.
 
-Each step needs the owner's authorization for this release: promotion, tagging and publishing. The owner signs the Windows descriptor privately in their own terminal. The private key and its password never enter the repository, CI or an agent session.
+The owner authorized promotion, tagging and publication of 2.0.0 as a manual Windows download. The new window has no updater. No private key was used.
 
 ## Acceptance
 
-- [ ] Choose the version under the versioning policy, and decide what happens to the old `v1.1.0` draft and tag.
-- [ ] Verify the final native packages, checksums and the Windows package self-check. Disclose physical checks that were not run.
-- [ ] The owner signs the exact checked Windows descriptor. Verify the pinned key and publish all verified assets.
+- [x] Choose the version under the versioning policy, and decide what happens to the old `v1.1.0` draft and tag.
+- [x] Verify the final Windows package, checksum and self-check. Disclose physical checks that were not run.
+- [x] Publish and verify the manual download. Descriptor signing does not apply to 2.0.0 per the December 30 decision.
 - [ ] Merge the generated download update and record the source and package identities.
 
 ## Comments
+
+### 2026-12-31 · Stable release
+
+- [2.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v2.0.0) was published as latest from `f3bd17df5a347a6bd98966ef3e724a8382523a08` ([#112](https://github.com/Today20092/podcast-bleed-reducer/pull/112)). The [release job](https://github.com/Today20092/podcast-bleed-reducer/actions/runs/52907184880) passed. The manifest identifies a clean Windows x64 build.
+- `CleanSlate-2.0.0-windows-x64.zip` is 16,066,974 bytes, SHA-256 `59dd7f7af6a62f646e79b297511045f79eb8c285d932c6f4e5acf86ebdfe9356`. The public ZIP, checksum and unsigned descriptor matched the downloaded draft byte for byte. The descriptor's manifest digest matched the extracted manifest.
+- Tested `CleanSlate-2.0.0-windows-x64/CleanSlate.exe` from that ZIP. The native package check passed. Windows Sandbox with networking disabled reported PASS for offline inference, analysis, project save/reopen, render and cancellation. Verified the import screen opened.
+- The tests used synthetic audio. No new hardware listening, interactive file selection, relinking, two-hour session or screen reader test on the final ZIP. Overlapping quiet speech can still be suppressed. No Mac or Linux package for this release.
+- [#114](https://github.com/Today20092/podcast-bleed-reducer/pull/114) shared both screenshots and the workflow artwork between the README and website.
+
+### Preparation
 
 - 2026-12-25 owner decisions: version 2.0.0, starting with `2.0.0-beta.1`. The unpublished `v1.1.0` draft was deleted (`gh release delete v1.1.0`); the `v1.1.0` tag stays. The owner asked for a beta first. This ticket stays open for the stable 2.0.0 release.
 - 2026-12-26 draft built: tag `v2.0.0-beta.1` on `72f33e7` (release run 51899465496, all three package jobs and the draft step succeeded). The release is a draft prerelease and is not published. Downloaded files match their published SHA-256:
