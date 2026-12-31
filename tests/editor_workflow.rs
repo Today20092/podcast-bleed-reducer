@@ -3,6 +3,44 @@ use rust_app::{EditorAnalysisIdentity, Project, TICKS_PER_SECOND, TimeRange};
 mod fixture;
 
 #[test]
+fn analysis_rechecks_source_bytes_even_when_the_stamp_is_unchanged() {
+    use std::sync::atomic::{AtomicBool, AtomicU8};
+    let (root, project, _) = fixture::session();
+    let path = &project.source_paths()[0];
+    let stamp = rust_app::SourceStamp::read(path).unwrap();
+    let mut worker = rust_app::EditorAnalysisWorker::default();
+    let result = worker.analyze_with_feedback(
+        &project,
+        &root.join("copies"),
+        &AtomicU8::new(0),
+        &AtomicBool::new(false),
+        &|message| {
+            if message == "Checking whole-recording speaker activity" {
+                let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+                let mut bytes = std::fs::read(path).unwrap();
+                bytes[1024] ^= 1;
+                std::fs::write(path, bytes).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(modified)
+                    .unwrap();
+                assert_eq!(rust_app::SourceStamp::read(path).unwrap(), stamp);
+            }
+        },
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("Source audio changed")
+    );
+    assert!(worker.last_completed().is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn analysis_feedback_reaches_inside_preparation_and_speech_detection() {
     use std::sync::{
         Mutex,
@@ -240,7 +278,14 @@ fn timed_public_job_cancellation_retains_previous_completed_analysis() {
         &progress,
         55,
         std::time::Duration::from_millis(1),
-        |cancel| worker.analyze_acoustic_evidence(&project, &audio, &progress, cancel),
+        |cancel| {
+            // This short recording can finish before a timed request, so wait for the request.
+            progress.store(55, std::sync::atomic::Ordering::Relaxed);
+            while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            worker.analyze_acoustic_evidence(&project, &audio, &progress, cancel)
+        },
     )
     .unwrap();
     assert!(result.is_err());
@@ -357,13 +402,8 @@ fn supervised_review_correction_batch_analysis_and_save_share_one_pipeline() {
     );
     let current = next.install(&mut project, &mut cache, None).unwrap();
     let stats = worker.stats();
-    let edited = cache
-        .update(
-            &project,
-            &next.temporal,
-            rust_app::project_fade_settings(&project).unwrap(),
-            None,
-        )
+    let edited = next
+        .evaluate(&project, project.parameters(), &mut cache, None)
         .unwrap();
     let preview = next.preview(&project, &edited);
     for mode in [

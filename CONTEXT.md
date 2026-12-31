@@ -61,7 +61,7 @@ A timeline span kept at unity in automatic gain because the track owns speech.
 _Avoid_: Active microphone, microphone on
 
 **Attenuated region**:
-A timeline span whose effective gain is below unity. It can result from automatic absence decisions. The current editor shades applied reduction red, including fades; this is not proof that nobody is speaking.
+A timeline span where the effective envelope is below unity. The constant level-matching gain does not count. It can result from automatic absence decisions. The current editor shades applied reduction red, including fades; this is not proof that nobody is speaking.
 _Avoid_: Inactive microphone, microphone off
 
 **Uncertain region**:
@@ -85,7 +85,7 @@ A playback toggle that preserves the playhead and selected range while switching
 _Avoid_: Render comparison, exported-file comparison
 
 **Removed signal**:
-The original signal minus the processed signal, auditioned to reveal what CleanSlate removes. “Difference” may appear only as supporting technical language.
+What the effective envelope takes away, at the recorded level: Original minus Processed when no level-matching gain applies. It is auditioned to reveal what CleanSlate removes. Level matching is left out, because turning a track up or down removes nothing. “Difference” may appear only as supporting technical language.
 _Avoid_: Difference mode, delta signal
 
 **Monitoring gain**:
@@ -104,6 +104,14 @@ _Avoid_: Review workspace, workflow rail, staged wizard, restoration suite
 The completed ownership overlays and effective gain curves shown without rendering audio. Label/source changes leave it visibly stale until analysis (automatic or requested) completes, while sound dial changes update it immediately.
 _Avoid_: Export render
 
+**Draft example**:
+An automatic example the app chose itself. It trains a draft and has no authority: it does not decide its own range and is not saved until the owner confirms it as an example.
+_Avoid_: Reference label, suggestion the owner accepted
+
+**Draft**:
+An analysis preview that learned from at least one draft example. It can be heard and adjusted, never exported.
+_Avoid_: Result, final analysis
+
 **Final render**:
 The deliberate creation and validation of deliverable processed WAV files after the editor looks and sounds acceptable. It is not part of ordinary analysis or audition.
 _Avoid_: Preview render, playback cache
@@ -117,8 +125,20 @@ The attenuation curve generated from ownership decisions and gain settings.
 _Avoid_: Manual automation
 
 **Effective envelope**:
-The final gain curve, built from the automatic envelope. It is the common decision used for preview, audition and rendering.
+The final gain curve, built from the automatic envelope. It is the common decision used for preview, audition and rendering, and it never exceeds unity.
 _Avoid_: Detector probability, alternate preview curve
+
+**Speech loudness**:
+The gated integrated loudness (ITU-R BS.1770, in LUFS) of a track's source, measured only while its own speaker is judged to be talking. Bleed, silence and fades do not count. A track with less than about three seconds of such speech has none.
+_Avoid_: Track loudness, peak level, RMS
+
+**Track level matching**:
+One constant gain per track, for the whole recording, that brings every track to a common speech loudness. The project turns it on or off. It is not a compressor, limiter or per-phrase leveler.
+_Avoid_: Normalization, automatic gain control, leveling
+
+**Level-matching gain**:
+The constant gain that track level matching gives one track, applied after the effective envelope in Processed audition and in export. It can exceed unity.
+_Avoid_: Effective gain, monitoring gain, clip gain
 
 **Processed waveform**:
 The source waveform reshaped by the current live gain envelope. It appears brightly over a faint Original waveform so parameter effects are visible without losing the source reference.
@@ -147,6 +167,10 @@ _Avoid_: Asymptotic Open time, speech onset detector
 **Fade-out duration**:
 The maximum duration of the S-shaped reduction toward attenuated gain outside preserved speech. It shortens to fit the available non-speaking gap.
 _Avoid_: Asymptotic Close time, silence classifier
+
+**Lead**:
+How long before preserved speech the opening fade has already reached unity. The interface calls it "Full volume before speech". It shortens with the fades to fit the available non-speaking gap.
+_Avoid_: Look-ahead, pre-roll, speech padding
 
 **S-shaped fade**:
 An automatic gain transition with an explicit start, end and exact target. Gain changes gently at both ends and fastest in the middle.

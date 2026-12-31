@@ -1,12 +1,11 @@
 # Documentation diagrams
 
-This collection contains seven Mermaid replacements and four audio-behavior teaching figures. Each SVG is linked from its Markdown image so readers can open it at full size. Its matching HTML contains the editable SVG source and a text equivalent.
+The README workflow is a newer picture with [its own notes](#readme-workflow). The rest of this page is about the older collection. It contains seven Mermaid replacements and four audio-behavior teaching figures. Each SVG is linked from its Markdown image so readers can open it at full size. Its matching HTML contains the editable SVG source and a text equivalent.
 
 ## Files and fidelity
 
 | Diagram | HTML source | SVG | Nodes | Connections |
 | --- | --- | --- | --- | --- |
-| README workflow | [workflow.html](workflow.html) | [workflow.svg](workflow.svg) | 5 | 5 |
 | Ownership process | [ownership.html](ownership.html) | [ownership.svg](ownership.svg) | 9 | 8 |
 | Acoustic evidence | [acoustic-evidence.html](acoustic-evidence.html) | [acoustic-evidence.svg](acoustic-evidence.svg) | 6 | 5 |
 | Confirmed workflow record | [planned-workflow.html](planned-workflow.html) | [planned-workflow.svg](planned-workflow.svg) | 7 | 6 |
@@ -14,11 +13,15 @@ This collection contains seven Mermaid replacements and four audio-behavior teac
 | Original analysis proposal | [historical-analysis.html](historical-analysis.html) | [historical-analysis.svg](historical-analysis.svg) | 19 | 24 |
 | Original review loop | [historical-workflow.html](historical-workflow.html) | [historical-workflow.svg](historical-workflow.svg) | 7 | 7 |
 
-All 63 source nodes and 65 directed connections are retained. Nothing was merged, collapsed or dropped. The ownership figure retains its three source groups. The two larger figures add labeled sections for readability. The historical records retain their Nemotron paths; they do not describe the current shipping architecture.
+All 58 source nodes and 60 directed connections are retained. Nothing was merged, collapsed or dropped. The ownership figure retains its three source groups. The two larger figures add labeled sections for readability. The historical records retain their Nemotron paths; they do not describe the current shipping architecture.
 
 The ownership figure groups learning, whole-recording use and gain. Measurement of labeled frames necessarily precedes model training, even though the full-recording measurement node appears in the second group. Follow the [ownership guide's calculation order](../ownership-explained.md#the-process) for the execution sequence. The historical attenuation and analysis figures preserve retired optional/required Nemotron proposals; the [current temporal policy](../temporal-ownership.md) defines today's thresholds and protection behavior.
 
 Node wording is unchanged apart from line wrapping. The attenuation diagram abbreviates the branch labels to “OWN SPEECH” and “ABSENT”; the complete original conditions remain in its text equivalent and accessible description. The relabel loops and dashed optional-evidence connection are retained.
+
+## README workflow
+
+[workflow.svg](workflow.svg) and [workflow-dark.svg](workflow-dark.svg) show the four steps of 2.0 for light and dark pages. They differ only in their colours, which come from the window ([main.blood](../../blood-ui/main.blood)). [workflow.html](workflow.html) holds both with a text version. Change all three together. The drawings are illustrations: the text stays readable on a phone, where a screenshot would not.
 
 ## Audio-behavior teaching figures
 
@@ -63,8 +66,8 @@ The background, text, accent and Segoe UI come directly from the application. Th
 Edit the HTML source first. Export its SVG with the installed diagram-design helper:
 
 ```powershell
-python "<diagram-design-skill>/scripts/self_check.py" docs/diagrams/workflow.html
-python "<diagram-design-skill>/scripts/export_svg.py" docs/diagrams/workflow.html --system-fonts
+python "<diagram-design-skill>/scripts/self_check.py" docs/diagrams/ownership.html
+python "<diagram-design-skill>/scripts/export_svg.py" docs/diagrams/ownership.html --system-fonts
 ```
 
 Replace the skill path and diagram filename as needed. The export helper preserves styles, namespaces marker IDs and writes standalone XML. Keep the SVG alongside its HTML.

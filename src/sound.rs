@@ -13,9 +13,17 @@ pub struct AutomixParameters {
     pub attenuation_db: f32,
     pub mute: bool,
     pub speech_padding_ms: f32,
+    /// How long before speech the opening fade is already finished. Written only when set, so a
+    /// project saved before this setting keeps its sound and its identity.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lead_ms: f32,
     pub open_ms: f32,
     pub close_ms: f32,
     pub minimum_gap_ms: f32,
+    /// Bring every track to the same speech loudness. Written only when on, so a project saved
+    /// before this setting keeps its sound and its identity.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub level_match: bool,
 }
 
 impl AutomixParameters {
@@ -69,11 +77,15 @@ impl<'de> Deserialize<'de> for AutomixParameters {
             mute: bool,
             #[serde(default = "default_speech_padding")]
             speech_padding_ms: f32,
+            #[serde(default)]
+            lead_ms: f32,
             open_ms: Option<f32>,
             close_ms: Option<f32>,
             transition_ms: Option<f32>,
             #[serde(default = "default_minimum_gap")]
             minimum_gap_ms: f32,
+            #[serde(default)]
+            level_match: bool,
         }
         let stored = Stored::deserialize(deserializer)?;
         Ok(Self {
@@ -82,9 +94,11 @@ impl<'de> Deserialize<'de> for AutomixParameters {
             attenuation_db: stored.attenuation_db,
             mute: stored.mute,
             speech_padding_ms: stored.speech_padding_ms,
+            lead_ms: stored.lead_ms,
             open_ms: stored.open_ms.or(stored.transition_ms).unwrap_or(50.0),
             close_ms: stored.close_ms.or(stored.transition_ms).unwrap_or(500.0),
             minimum_gap_ms: stored.minimum_gap_ms,
+            level_match: stored.level_match,
         })
     }
 }
@@ -97,9 +111,11 @@ impl Default for AutomixParameters {
             attenuation_db: -18.0,
             mute: false,
             speech_padding_ms: 512.0,
+            lead_ms: 30.0,
             open_ms: 50.0,
             close_ms: 500.0,
             minimum_gap_ms: default_minimum_gap(),
+            level_match: true,
         }
     }
 }
@@ -120,6 +136,10 @@ fn default_speech_padding() -> f32 {
     512.0
 }
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
 fn default_minimum_gap() -> f32 {
     768.0
 }
@@ -128,6 +148,9 @@ fn default_minimum_gap() -> f32 {
 #[serde(deny_unknown_fields)]
 pub struct SoundSettings {
     pub attenuation_db: f32,
+    /// Zero in presets saved before this setting.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lead_ms: f32,
     pub open_ms: f32,
     pub close_ms: f32,
     pub minimum_gap_ms: f32,
@@ -136,6 +159,7 @@ impl From<AutomixParameters> for SoundSettings {
     fn from(p: AutomixParameters) -> Self {
         Self {
             attenuation_db: p.attenuation_db,
+            lead_ms: p.lead_ms,
             open_ms: p.open_ms,
             close_ms: p.close_ms,
             minimum_gap_ms: p.minimum_gap_ms,
@@ -146,9 +170,14 @@ impl SoundSettings {
     pub fn validate(self) -> io::Result<()> {
         if !self.attenuation_db.is_finite()
             || !(-120.0..=0.0).contains(&self.attenuation_db)
-            || [self.open_ms, self.close_ms, self.minimum_gap_ms]
-                .iter()
-                .any(|v| !v.is_finite() || !(0.0..=60000.0).contains(v))
+            || [
+                self.lead_ms,
+                self.open_ms,
+                self.close_ms,
+                self.minimum_gap_ms,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=60000.0).contains(v))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -159,6 +188,7 @@ impl SoundSettings {
     }
     pub(crate) fn apply_to(self, mut p: AutomixParameters) -> AutomixParameters {
         p.attenuation_db = self.attenuation_db;
+        p.lead_ms = self.lead_ms;
         p.open_ms = self.open_ms;
         p.close_ms = self.close_ms;
         p.minimum_gap_ms = self.minimum_gap_ms;
@@ -171,6 +201,7 @@ pub(crate) const FACTORIES: [(&str, SoundSettings); 3] = [
         "Default",
         SoundSettings {
             attenuation_db: -18.0,
+            lead_ms: 30.0,
             open_ms: 50.0,
             close_ms: 500.0,
             minimum_gap_ms: 768.0,
@@ -180,6 +211,7 @@ pub(crate) const FACTORIES: [(&str, SoundSettings); 3] = [
         "Gentle",
         SoundSettings {
             attenuation_db: -12.0,
+            lead_ms: 30.0,
             open_ms: 50.0,
             close_ms: 500.0,
             minimum_gap_ms: 768.0,
@@ -189,6 +221,7 @@ pub(crate) const FACTORIES: [(&str, SoundSettings); 3] = [
         "Strong",
         SoundSettings {
             attenuation_db: -24.0,
+            lead_ms: 30.0,
             open_ms: 50.0,
             close_ms: 500.0,
             minimum_gap_ms: 768.0,
@@ -431,6 +464,26 @@ mod tests {
         assert_eq!(parameters.open_ms, 75.0);
         assert_eq!(parameters.close_ms, 75.0);
         assert_eq!(parameters.minimum_gap_ms, 768.0);
+        assert!(!parameters.level_match, "older sound stays as it was");
+        assert!(
+            !serde_json::to_string(&parameters)
+                .unwrap()
+                .contains("level_match")
+        );
+        assert_eq!(parameters.lead_ms, 0.0);
+        assert!(
+            !serde_json::to_string(&parameters)
+                .unwrap()
+                .contains("lead_ms")
+        );
+        let new = AutomixParameters::default();
+        assert!(new.level_match);
+        assert_eq!(new.lead_ms, 30.0);
+        assert_eq!(
+            serde_json::from_str::<AutomixParameters>(&serde_json::to_string(&new).unwrap())
+                .unwrap(),
+            new
+        );
     }
 
     #[test]

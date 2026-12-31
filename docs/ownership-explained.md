@@ -135,6 +135,7 @@ Consecutive decisions form sections to preserve or attenuate. The gain controls 
 | --- | --- |
 | Attenuation | Sets how much quieter an attenuated section becomes |
 | Ignore gaps shorter than | Keeps brief pauses between preserved sections from becoming attenuation gaps |
+| Full volume before speech | Ends the opening fade this long before speech starts |
 | Open and close fades | Set the maximum duration of S-shaped gain transitions |
 
 The gap control ranges from 10 to 5000 ms, with a default of 768 ms. A gap exactly as long as the selected value can still be attenuated. The control does not erase an explicit room-tone label.
@@ -150,6 +151,22 @@ Processing multiplies the source samples by the gain curve. A constant gain redu
 Missing or invalid analysis evidence keeps full volume. See the [gain-envelope contract](effective-envelopes.md) for exact endpoint behavior.
 
 Display, Processed audition and export use the same final gain curve. Removed audition plays what processing takes away.
+
+### 6. Everyone gets the same loudness
+
+One microphone is often louder than another. **Same loudness for everyone** fixes that with one volume change for each whole track, as if you set each fader once and left it there.
+
+1. **Find the speech.** The analysis already knows when each person talks.
+2. **Measure only that.** CleanSlate measures how loud a person sounds over all their own speech, the way podcast platforms measure loudness. Silence, bleed and uncertain moments do not count, so a quiet guest who talks little is still measured correctly.
+3. **Pick one target for all.** Each track aims for -19 LUFS, which gives about -16 LUFS when a mono track plays on both stereo channels. Apple Podcasts asks for that level.
+4. **Keep room for peaks.** If the loudest moment of any track would come too close to distortion, the target goes down for everyone together. They stay equal, and nothing is squashed.
+5. **Turn each track up or down once.** The change is shown beside the track name, such as -5.0 dB or +1.1 dB. Playing and exporting use the same number.
+
+This is the last step, after the bleed is turned down. On one real recording with three microphones, person 1 was 6.1 dB louder than person 3. The changes were -5.0, -1.6 and +1.1 dB, and then all three were equal.
+
+It does not change volume from word to word or sentence to sentence. Loud and soft moments of one person keep their difference. That makes it different from a compressor or an automatic leveler.
+
+A person with less than about three seconds of speech cannot be measured, so that track is left as it is. A track is never raised by more than 24 dB, because that would mostly raise its noise. The setting is on in new projects and off in projects saved before it existed. The exact method is in [track level matching](effective-envelopes.md#track-level-matching).
 
 ## What should you do when the result is wrong?
 
@@ -168,7 +185,7 @@ Final export needs current analysis. Save the project to retain labels and setti
 
 Source files stay unchanged. CleanSlate makes 16 kHz copies for analysis and applies gain to the original decoded audio at its native sample rate.
 
-Final WAV delivery can use preserved source encoding, 24-bit PCM or 32-bit float. Integer encoding includes final quantization and dither; see [export settings](editor-workflow.md#export-settings). These delivery choices do not change the learned ownership weights.
+Final WAV delivery can use preserved source encoding, 24-bit PCM or 32-bit float. Integer encoding includes final quantization and dither; see [export settings](editor-workflow-1.0.md#export-settings). These delivery choices do not change the learned ownership weights.
 
 It reduces volume in selected sections. It does not subtract another microphone's voice from a track or reconstruct a separate clean voice.
 

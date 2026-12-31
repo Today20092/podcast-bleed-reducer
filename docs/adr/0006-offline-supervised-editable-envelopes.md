@@ -1,6 +1,6 @@
 # Use supervised offline ownership and protected editable envelopes
 
-Status: accepted 2026-10-08, amended by owner decisions on 2026-10-09, 2026-10-20 and 2026-12-16.
+Status: accepted 2026-10-08, amended by owner decisions on 2026-10-09, 2026-10-20, 2026-12-16, 2026-12-27 and 2026-12-30.
 
 2026-12-16 OWNER DECISION: gain editing is removed. This supersedes every part of this record about manual gain edits, gain points and protections: the envelope is automatic only and read-only. Older projects keep their records in an untouched backup ([projects with manual gain edits](../effective-envelopes.md#projects-with-manual-gain-edits)). The title keeps its original wording. The acoustic editor pipeline is implemented; the owner accepts current sound and performance. Formal independent/long-session measurements remain unperformed rather than an active qualification ticket.
 
@@ -15,6 +15,10 @@ Automatic fades use finite quintic S-shaped curves with exact endpoints and zero
 A source-aware versioned project binds references and results to the recording. Sound dial changes apply immediately without retraining. Stale analysis blocks final export. Source validation, cancellation, safe output publication and source preservation remain required.
 
 Amendment, 2026-12-16 (guided analysis 03): analysis now runs in the background without a request once every speaker has a usable solo example and room tone exists, and again about 600 ms after the examples change. An edit cancels the run it supersedes, and only a result matching the current examples installs. The last completed preview stays audible meanwhile, export stays blocked while the result is stale, running or failed, and a cancelled or failed run waits for another edit. Auto-update can be turned off for the session, and Analyze or Re-analyze remains available. Label-independent evidence is prepared as soon as synchronized sources open.
+
+Amendment, 2026-12-30 (automatic ownership 06, accepted by the owner on 2026-12-27): when an example is missing, background analysis no longer has to wait for it. If the prepared evidence holds a safe [automatic example](../acoustic-evidence.md#automatic-examples) for everything the owner has not marked, a **draft** runs. The owner's examples always win. A draft example trains the models on an in-memory copy of the project, but does not decide its own range, and is never saved, undoable or a reference label. A draft can be heard and never exported. It does not replace the preview of an analysis made from the owner's examples. Without a safe example for everyone, nothing runs and the prompts stay as they were.
+
+Amendment, 2026-12-30 (track level matching, requested by the owner): gain is no longer attenuation only. The envelope still runs from the attenuation floor to unity. After it, each track gets one constant gain for the whole recording, so everyone's speech has about the same loudness. It is still automatic, and there is no compressor, limiter or time-varying leveling. The shared evaluator computes both, so audition and export cannot differ. New projects start with it on; projects saved without the setting open with it off and keep their sound identity. See [track level matching](../effective-envelopes.md#track-level-matching) for the measurement, the target and the reasons.
 
 Nemotron is removed from the application, GUI, dependencies and package. No diarization download, transcript or voice-identity embedding is required. Acoustic analysis runs locally with the included speech detector.
 

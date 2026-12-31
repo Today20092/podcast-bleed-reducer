@@ -13,7 +13,7 @@ import { downloadsFor, latestStableDesktop, loadReleases } from '@/lib/releases'
 const releases = await loadReleases(site.repo);
 // No stable release (all withdrawn) shows an empty download state, not stale links.
 const stable = latestStableDesktop(releases);
-const downloads = stable ? downloadsFor(stable) : [];
+const downloads = downloadsFor(releases);
 ---
 
 <BaseLayout>

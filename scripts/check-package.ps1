@@ -1,4 +1,4 @@
-param([string]$Package = (Join-Path $PSScriptRoot '../dist/CleanSlate-2.0.0-beta.1-windows-x64'), [switch]$IntegrityOnly)
+param([string]$Package = (Join-Path $PSScriptRoot '../dist/CleanSlate-2.0.0-windows-x64'), [switch]$IntegrityOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Package = (Resolve-Path -LiteralPath $Package).Path
@@ -8,7 +8,7 @@ if ($manifest.platform -notin @('windows-x64', 'macos-arm64', 'linux-x64') -or $
 switch ($manifest.platform) {
     'windows-x64' {
         $executable = 'CleanSlate.exe'; $resources = ''
-        $required = @('CleanSlate.exe', 'concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+        $required = @('CleanSlate.exe', 'cleanslate_engine.dll', 'concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
         $allowed = '^licenses/[A-Za-z0-9._+/-]+$'
     }
     { $_ -like 'macos-*' } {

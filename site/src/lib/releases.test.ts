@@ -50,7 +50,20 @@ test('summarizes the first paragraph and keeps everything else in the notes', ()
 test('lists a download only for an exact package with its checksum', () => {
   const stable = latestStableDesktop(toReleases(raw));
   assert.equal(stable?.tag, 'v1.0.0');
-  const downloads = downloadsFor(stable!);
+  const downloads = downloadsFor(toReleases(raw));
   assert.deepEqual(downloads.map((d) => d.os), ['windows']);
   assert.match(downloads[0].sha256Url, /windows-x64\.zip\.sha256$/);
+});
+
+test('a platform the newest release leaves out keeps its older package', () => {
+  const pair = (name: string) => [asset(name), asset(`${name}.sha256`)];
+  const downloads = downloadsFor(
+    toReleases([
+      release('v2.0.0', '2026-12-31T00:00:00Z', { assets: pair('CleanSlate-2.0.0-windows-x64.zip') }),
+      release('v1.0.0', '2026-10-22T00:00:00Z', {
+        assets: [...pair('CleanSlate-1.0.0-windows-x64.zip'), ...pair('CleanSlate-1.0.0-macos-arm64.dmg')],
+      }),
+    ]),
+  );
+  assert.deepEqual(downloads.map((d) => `${d.os} ${d.version}`), ['windows 2.0.0', 'mac-arm 1.0.0']);
 });

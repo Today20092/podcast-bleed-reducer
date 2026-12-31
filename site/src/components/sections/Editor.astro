@@ -8,7 +8,7 @@ import { docs } from '@/data/site';
   <div class="wrap">
     <header class="band-head">
       <h2 class="band-title" id="editor-title">Hear it, then fix what it missed</h2>
-      <p class="band-lede">Add an example, protect speech, or draw the gain yourself. Your edits stay when you analyze again.</p>
+      <p class="band-lede">Click a moment it got wrong and say who speaks. It learns again from your answer.</p>
     </header>
   </div>
   <figure class="wrap shot">
@@ -16,11 +16,11 @@ import { docs } from '@/data/site';
       src={editor}
       widths={[800, 1400, 2000]}
       sizes="(min-width: 76rem) 76rem, 100vw"
-      alt="The CleanSlate editor with three microphone lanes. Waveforms show speech; red shading and a gain curve mark where each microphone is turned down. A side panel holds speaker examples and dials for attenuation and fades, and the bottom bar switches between Original, Processed and Removed."
+      alt="The CleanSlate 2.0 window with three microphone tracks, each in its own colour. A yellow line shows the volume, and red marks where a track is turned down. Buttons switch between the original, the cleaned and the removed sound."
       loading="lazy"
     />
     <figcaption>
-      Shown: alpha.7. <a href={editor.src}>Full size</a> · <a href={docs('docs/editor-workflow.md')}>Usage guide</a>
+      CleanSlate 2.0 with a made-up podcast. <a href={editor.src}>Full size</a> · <a href={docs('docs/editor-workflow.md')}>Usage guide</a>
     </figcaption>
   </figure>
 </section>

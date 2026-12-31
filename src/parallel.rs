@@ -48,6 +48,15 @@ pub(crate) fn try_map<T: Send, R: Send>(
         .collect()
 }
 
+/// The result of a scoped worker. A panic there continues here.
+pub(crate) fn finish<T>(
+    worker: std::thread::ScopedJoinHandle<'_, Result<T, RenderBlocker>>,
+) -> Result<T, RenderBlocker> {
+    worker
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

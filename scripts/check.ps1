@@ -15,7 +15,7 @@ if ($filtered -and $Test -notmatch '^[\w:]+$') { throw "-Test needs one test nam
 
 function Invoke-CheckCargo([string[]]$Arguments) {
     if ($Local) {
-        & "$PSScriptRoot/resource-guard.ps1" -FilePath cargo -ArgumentList $Arguments
+        & "$PSScriptRoot/resource-guard.ps1" -FilePath cargo -ArgumentList $Arguments -WaitSeconds 1800
     } else {
         & cargo @Arguments
         if ($LASTEXITCODE -ne 0) { throw "Cargo check failed: $($Arguments[0])" }
@@ -58,10 +58,14 @@ try {
         $settings = & "$PSScriptRoot/local-build-settings.ps1"
         $cargoArguments = $settings.CargoArguments
     }
+    # Linking one test binary takes over 1 GB. All of them at the PC's full job count used 21 GB.
+    $manyLinks = if ($Local) { @('-j', '4') } else { @() }
     # The root package is the only default member, so name the ownership model explicitly.
     $packages = @('-p', 'rust-app', '-p', 'cleanslate-ownership-model')
     if ($filtered) {
-        Invoke-FilteredTests (@('test') + (Get-MatchingTargets $Test) + $packages + $cargoArguments + @('--', $Test)) $Test
+        $targets = @(Get-MatchingTargets $Test)
+        if ($targets.Count -le 8) { $manyLinks = @() } # --lib and at most three others
+        Invoke-FilteredTests (@('test') + $targets + $manyLinks + $packages + $cargoArguments + @('--', $Test)) $Test
         return
     }
     if ($Fast) {
@@ -81,7 +85,7 @@ try {
     Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + $cargoArguments + @('--', '-D', 'warnings'))
     # Without desktop-ui the app and GUI modules do not exist, so headless code cannot name them.
     Invoke-CheckCargo (@('check', '--lib', '--no-default-features') + $cargoArguments)
-    Invoke-CheckCargo (@('test', '--all-targets') + $cargoArguments + @('--', '--nocapture'))
+    Invoke-CheckCargo (@('test', '--all-targets') + $manyLinks + $cargoArguments + @('--', '--nocapture'))
     Invoke-CheckCargo (@('test', '-p', 'cleanslate-ownership-model') + $cargoArguments)
 } finally {
     Pop-Location

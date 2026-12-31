@@ -24,6 +24,23 @@ fn in_temporary_dir(
     std::fs::remove_dir_all(&root.0).map_err(|e| RenderBlocker(e.to_string()))
 }
 
+/// Runs [`package_self_check`], prints the outcome and writes it to `report`. Returns whether it passed.
+pub fn report_package_self_check(report: Option<&Path>) -> bool {
+    let result = package_self_check();
+    let text = match &result {
+        Ok(()) => "PASS: offline model inference, analysis, project save/reopen, render and cancellation.\n".to_string(),
+        Err(error) => format!("FAIL: {error}\n"),
+    };
+    print!("{text}");
+    if let Some(path) = report
+        && let Err(error) = std::fs::write(path, &text)
+    {
+        eprintln!("Cannot write package check report: {error}");
+        return false;
+    }
+    result.is_ok()
+}
+
 pub fn package_self_check() -> Result<(), RenderBlocker> {
     let root = std::env::temp_dir().join(format!(
         "cleanslate-package-{}-{}",

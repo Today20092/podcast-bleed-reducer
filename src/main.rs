@@ -24,19 +24,8 @@ fn main() -> iced::Result {
             eprintln!("--report requires a path");
             std::process::exit(2);
         }
-        let result = rust_app::package_self_check();
-        let report = match &result {
-            Ok(()) => "PASS: offline model inference, analysis, project save/reopen, render and cancellation.\n".to_string(),
-            Err(error) => format!("FAIL: {error}\n"),
-        };
-        let mut passed = result.is_ok();
-        if let Some(path) = report_path.flatten()
-            && let Err(error) = std::fs::write(path, &report)
-        {
-            eprintln!("Cannot write package check report: {error}");
-            passed = false;
-        }
-        print!("{report}");
+        let report = report_path.flatten().map(std::path::Path::new);
+        let passed = rust_app::report_package_self_check(report);
         std::process::exit(if passed { 0 } else { 1 });
     }
     let _installation = match rust_app::updater::InstallationLock::startup() {

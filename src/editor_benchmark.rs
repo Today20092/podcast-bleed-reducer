@@ -310,9 +310,13 @@ fn benchmark_editor_contention(
         &cancel,
     )?;
     let standalone_analysis_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let settings = crate::project_fade_settings(&project)?;
     let mut envelopes = crate::EffectiveEnvelopeCache::default();
-    let accepted = envelopes.update(&project, &baseline.temporal, settings, Some(&cancel))?;
+    let accepted = baseline.evaluate(
+        &project,
+        project.parameters(),
+        &mut envelopes,
+        Some(&cancel),
+    )?;
     let prepared = crate::PreparedAudio::prepare_sources_for_rate(
         &project.audio_sources(),
         None,
@@ -357,14 +361,14 @@ fn benchmark_editor_contention(
                     |job| !job.is_finished(),
                 ) {
                     let work = Instant::now();
-                    let mut edited = settings;
-                    edited.attenuation = if observed.is_multiple_of(2) {
-                        0.25
+                    let mut edited = project.parameters();
+                    edited.attenuation_db = if observed.is_multiple_of(2) {
+                        -12.0
                     } else {
-                        0.5
+                        -6.0
                     };
                     let preview =
-                        envelopes.update(&project, &baseline.temporal, edited, Some(&cancel))?;
+                        baseline.evaluate(&project, edited, &mut envelopes, Some(&cancel))?;
                     std::hint::black_box(preview.envelopes[0].gain_at_time(range.end / 2));
                     playback.replace_envelopes(preview.envelopes.clone());
                     // Consume 20 ms at 48 kHz; stalled position means software starvation, not a device underrun.
@@ -418,7 +422,12 @@ fn benchmark_editor_contention(
         phases.push(phase);
     }
     let (analysis, analysis_ms) = concurrent.ok_or("Concurrent analysis was not measured.")?;
-    let effective = envelopes.update(&project, &analysis.temporal, settings, Some(&cancel))?;
+    let effective = analysis.evaluate(
+        &project,
+        project.parameters(),
+        &mut envelopes,
+        Some(&cancel),
+    )?;
     if accepted.envelopes != effective.envelopes
         || baseline.temporal.regions() != analysis.temporal.regions()
     {

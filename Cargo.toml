@@ -1,8 +1,11 @@
 [package]
 name = "rust-app"
-version = "2.0.0-beta.1"
+version = "2.0.0"
 license = "MIT"
 edition = "2024"
+
+[workspace]
+members = ["crates/engine-ffi", "crates/ownership-model"]
 
 [features]
 default = ["desktop-ui"]
@@ -34,16 +37,19 @@ nalgebra = { version = "=0.35.0", default-features = false, features = ["std"] }
 cleanslate-ownership-model = { path = "crates/ownership-model" }
 rubato = "=5.1.0"
 symphonia = { version = "=0.6.1", default-features = false, features = ["aiff", "wav", "pcm", "flac", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis"] }
+ebur128 = "=0.1.11"
 
 [build-dependencies]
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [dev-dependencies]
 iced_test = "=0.14.0"
 iced_tiny_skia = "=0.14.1"
+# Random action sequences. Tests only; not on crates.io.
+tear-pbt = { git = "https://github.com/anomalyco/tear", tag = "v0.4.0" }
 
 [[example]]
 name = "pan-drawing-probe"

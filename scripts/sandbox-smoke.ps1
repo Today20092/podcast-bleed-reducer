@@ -14,7 +14,14 @@ $ErrorActionPreference = 'Stop'
 try {
     $process = Start-Process -FilePath 'C:\candidate\CleanSlate.exe' -ArgumentList '--package-self-check --report C:\results\smoke.txt' -Wait -PassThru -WindowStyle Hidden
     if ($process.ExitCode -ne 0) { throw "Packaged self-check failed: $($process.ExitCode)" }
-    Start-Process -FilePath 'C:\candidate\CleanSlate.exe'
+    $app = Start-Process -FilePath 'C:\candidate\CleanSlate.exe' -PassThru
+    Start-Sleep -Seconds 10
+    if ($app.HasExited) { throw "The window closed by itself: $($app.ExitCode)" }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $picture.Save('C:\results\window.png')
 } catch {
     "FAIL: $_" | Set-Content -LiteralPath 'C:\results\failure.txt'
 }
@@ -37,4 +44,4 @@ $config = @"
 $path = Join-Path $Results 'CleanSlate.wsb'
 $config | Set-Content -LiteralPath $path -Encoding utf8
 Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsSandbox.exe') -ArgumentList ('"' + $path + '"') -WindowStyle Hidden
-Write-Output "Sandbox launched with networking disabled. Check $Results/smoke.txt, then inspect the open GUI."
+Write-Output "Sandbox launched with networking disabled. Check $Results/smoke.txt and window.png, then inspect the open GUI."

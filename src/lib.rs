@@ -53,6 +53,7 @@ mod session_ownership;
 mod shortcuts;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code))]
 mod sound;
+mod speech_level;
 mod split_take;
 #[cfg_attr(not(feature = "desktop-ui"), allow(dead_code, unused_imports))]
 mod storage;
@@ -102,7 +103,7 @@ pub use effective_envelope::{
     EffectiveEnvelopes, GainCursor, GainEnvelope, GainFadeSettings,
 };
 pub use legacy::Protection;
-pub use package_check::package_self_check;
+pub use package_check::{package_self_check, report_package_self_check};
 pub use project::{
     AnalysisRecipe, Project, ReferenceLabel, ReferenceReadiness, RenderState, ResultState,
     ReviewState, SourceBinding, SourceIdentity, SpeakerId, SpeakerMapping, TrackId, WorkflowStep,
@@ -113,6 +114,7 @@ pub use session_ownership::{
     SessionOwnershipCache, SessionOwnershipModels,
 };
 pub use sound::{AutomixParameters, SoundSettings};
+pub use speech_level::{LoudnessProfile, TrackLevel};
 pub use storage::{RenderBlocker, SourceStamp};
 pub use temporal_ownership::{
     ReviewWarning, TemporalEvidence, TemporalEvidenceGrid, TemporalOwnership,

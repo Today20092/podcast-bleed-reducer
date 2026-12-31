@@ -1,9 +1,9 @@
 //! Explicit supervised jobs and current-result installation, independent of widgets.
-use crate::{Project, RenderBlocker, SessionOwnership};
+use crate::{Project, RenderBlocker, SessionOwnership, example_suggestions::DraftExample};
 use std::{
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
@@ -18,6 +18,10 @@ pub struct AnalysisPreview {
 
 pub const EDITOR_ANALYSIS_RECIPE: &str =
     "offline-supervised-acoustic-model09-temporal10-live-gap-v4";
+
+/// Why a draft cannot be exported, and what to do about it.
+pub(crate) const DRAFT_EXPORT: &str =
+    "This preview is a draft made from automatic examples. Confirm the examples before exporting.";
 
 pub fn original_envelopes(project: &Project) -> Result<Vec<crate::GainEnvelope>, RenderBlocker> {
     crate::audio_io::validate_source_metadata(
@@ -89,6 +93,11 @@ pub struct EditorAnalysisResult {
     pub overview: crate::OwnershipOverview,
     pub recipe: crate::AnalysisRecipe,
     pub timings: EditorAnalysisTimings,
+    /// Loudness of every source, in no particular order.
+    loudness: Vec<Arc<crate::LoudnessProfile>>,
+    /// The automatic examples this result learned from. Any at all make it a draft: it can be
+    /// played, but never installed in a project or exported.
+    pub(crate) drafts: Vec<DraftExample>,
 }
 
 /// Wall-clock observations only; these never participate in sound or cache identity.
@@ -110,8 +119,19 @@ pub struct EditorAnalysisWorker {
     rejected_examples: Vec<u64>,
     examples_rejected: bool,
     audio: Option<Arc<Vec<crate::PreparedAnalysisAudio>>>,
+    checked: Option<CheckedExamples>,
 }
+/// Examples and what the check against the analysis copies said about them.
+pub(crate) type CheckedExamples = (
+    Vec<crate::ReferenceLabel>,
+    Option<crate::ReferenceReadiness>,
+);
+
 impl EditorAnalysisWorker {
+    /// The check of the examples that preparation ends with.
+    pub(crate) fn take_checked(&mut self) -> Option<CheckedExamples> {
+        self.checked.take()
+    }
     /// The analysis copies of the last sources this worker read.
     pub(crate) fn audio(&self) -> Option<Arc<Vec<crate::PreparedAnalysisAudio>>> {
         self.audio.clone()
@@ -155,13 +175,21 @@ impl EditorAnalysisWorker {
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<(), RenderBlocker> {
         EditorAnalysisIdentity::capture(project)?;
-        let stamps = validate_sources(project, cancel, feedback)?;
-        let audio = Arc::new(prepare_source_audio(
-            project, &stamps, cache, cancel, feedback,
-        )?);
-        self.audio = Some(audio.clone());
-        self.ownership
-            .prepare_fixed(project, &audio, Some(cancel), feedback)
+        SourceCheck::beside(project, cancel, feedback, |sources| {
+            let audio = Arc::new(prepare_source_audio(
+                project, sources, cache, cancel, feedback,
+            )?);
+            let accept = || {
+                sources.accept()?;
+                self.audio = Some(audio.clone());
+                Ok(())
+            };
+            self.ownership
+                .prepare_fixed(project, &audio, Some(cancel), feedback, accept)?;
+            let report = crate::reference_readiness(project, &audio, Some(cancel));
+            self.checked = Some((project.reference_labels().to_vec(), report.ok()));
+            Ok(())
+        })
     }
 
     /// Reports observed work; recording-time progress is not a wall-clock ETA.
@@ -173,24 +201,65 @@ impl EditorAnalysisWorker {
         cancel: &AtomicBool,
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
+        self.analyze_with_drafts(project, &[], cache, progress, cancel, feedback)
+    }
+
+    /// Analyzes with automatic examples beside the owner's. Any draft makes the result one.
+    pub(crate) fn analyze_with_drafts(
+        &mut self,
+        project: &Project,
+        drafts: &[DraftExample],
+        cache: &Path,
+        progress: &AtomicU8,
+        cancel: &AtomicBool,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         self.examples_rejected = false;
-        let mut timings = EditorAnalysisTimings::default();
-        let stage = std::time::Instant::now();
         let snapshot = EditorAnalysisIdentity::capture(project)?;
-        let stamps = validate_sources(project, cancel, feedback)?;
-        timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        SourceCheck::beside(project, cancel, feedback, |sources| {
+            self.analyze_checked(
+                (project, drafts, snapshot),
+                sources,
+                cache,
+                progress,
+                cancel,
+                feedback,
+            )
+        })
+    }
+
+    fn analyze_checked(
+        &mut self,
+        (project, drafts, snapshot): (&Project, &[DraftExample], EditorAnalysisIdentity),
+        sources: &SourceCheck,
+        cache: &Path,
+        progress: &AtomicU8,
+        cancel: &AtomicBool,
+        feedback: &(dyn Fn(&str) + Sync),
+    ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
+        let mut timings = EditorAnalysisTimings::default();
         progress.store(5, Ordering::Relaxed);
         let stage = std::time::Instant::now();
         let audio = Arc::new(prepare_source_audio(
-            project, &stamps, cache, cancel, feedback,
+            project, sources, cache, cancel, feedback,
         )?);
-        self.audio = Some(audio.clone());
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");
-        let readiness = crate::reference_readiness(project, &audio, Some(cancel))?;
+        let trained = project
+            .with_draft_examples(drafts)
+            .map_err(|e| RenderBlocker(e.to_string()))?;
+        let readiness = crate::reference_readiness(&trained, &audio, Some(cancel))?;
         timings.reference_readiness_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        // Only verified copies may outlive this run. Temporal ownership rechecks the
+        // fingerprints at acceptance, even if the file sizes and timestamps still match.
+        let stage = std::time::Instant::now();
+        sources.accept()?;
+        timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        self.audio = Some(audio.clone());
+        let own = |id: &u64| project.reference_labels().iter().any(|l| l.id == *id);
         self.rejected_examples = readiness.failed_labels.clone();
+        self.rejected_examples.retain(own);
         if !readiness.ready() {
             self.examples_rejected = true;
             let mut problems = readiness.issues.clone();
@@ -209,12 +278,10 @@ impl EditorAnalysisWorker {
             )));
         }
         self.analyze_evidence(
-            project,
+            (project, &trained, drafts),
             &audio,
             (snapshot, timings),
-            progress,
-            cancel,
-            feedback,
+            (progress, cancel, feedback),
         )
     }
     pub fn analyze_acoustic_evidence(
@@ -226,28 +293,25 @@ impl EditorAnalysisWorker {
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         let snapshot = EditorAnalysisIdentity::capture(project)?;
         self.analyze_evidence(
-            project,
+            (project, project, &[]),
             audio,
             (snapshot, EditorAnalysisTimings::default()),
-            progress,
-            cancel,
-            &|_| {},
+            (progress, cancel, &|_| {}),
         )
     }
+    /// `trained` is `project` with `drafts` among its examples.
     fn analyze_evidence(
         &mut self,
-        project: &Project,
+        (project, trained, drafts): (&Project, &Project, &[DraftExample]),
         audio: &[crate::PreparedAnalysisAudio],
         observed: (EditorAnalysisIdentity, EditorAnalysisTimings),
-        progress: &AtomicU8,
-        cancel: &AtomicBool,
-        feedback: &(dyn Fn(&str) + Sync),
+        (progress, cancel, feedback): Control<'_>,
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         let (snapshot, mut timings) = observed;
         progress.store(55, Ordering::Relaxed);
         let stage = std::time::Instant::now();
         let ownership = self.ownership.analyze_acoustic_with_feedback(
-            project,
+            trained,
             audio,
             crate::OwnershipTrainingSettings::default(),
             Some(cancel),
@@ -261,9 +325,11 @@ impl EditorAnalysisWorker {
             preserved_gap_frames: 0,
             ..crate::TemporalSettings::default()
         };
-        let temporal = self
-            .temporal
-            .optimize(project, &ownership, settings, Some(cancel))?;
+        // Only the owner's examples decide their ranges, so this reads `project`.
+        let grid = ownership.temporal_evidence_cancellable(trained, Some(cancel))?;
+        let temporal =
+            self.temporal
+                .optimize_project_evidence(project, &grid, settings, Some(cancel))?;
         timings.temporal_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let recipe = crate::AnalysisRecipe {
             decoder: crate::AUDIO_DECODER_RECIPE.into(),
@@ -298,31 +364,80 @@ impl EditorAnalysisWorker {
             overview,
             recipe,
             timings,
+            loudness: audio.iter().filter_map(|a| a.loudness.clone()).collect(),
+            drafts: drafts.to_vec(),
         });
-        self.accepted = Some(result.clone());
+        if !result.is_draft() {
+            self.accepted = Some(result.clone());
+        }
         progress.store(95, Ordering::Relaxed);
         Ok(result)
     }
 }
 
-/// Source validation precedes every read of analysis copies keyed by the source fingerprints.
-fn validate_sources(
-    project: &Project,
-    cancel: &AtomicBool,
-    feedback: &(dyn Fn(&str) + Sync),
-) -> Result<Vec<crate::SourceStamp>, RenderBlocker> {
-    crate::storage::check_cancelled(Some(cancel))?;
-    feedback("Checking source audio integrity");
-    let stamps = project.source_stamps()?;
-    project
-        .validate_sources_cancellable(Some(cancel))
-        .map_err(|e| RenderBlocker(e.to_string()))?;
-    Ok(stamps)
+/// Progress, cancellation and stage messages of one run.
+type Control<'a> = (&'a AtomicU8, &'a AtomicBool, &'a (dyn Fn(&str) + Sync));
+
+/// The full hash of every source, read beside work that needs only the fingerprints recorded
+/// in the project. Nothing that work produced is saved or accepted before the hash agrees.
+struct SourceCheck<'a> {
+    project: &'a Project,
+    cancel: &'a AtomicBool,
+    /// Read before the hash started.
+    stamps: Vec<crate::SourceStamp>,
+    hashed: OnceLock<Result<(), String>>,
+}
+impl<'a> SourceCheck<'a> {
+    /// Runs `work` while the sources are hashed. Changed sources are the error to report even
+    /// when `work` failed on them first.
+    fn beside<T>(
+        project: &'a Project,
+        cancel: &'a AtomicBool,
+        feedback: &(dyn Fn(&str) + Sync),
+        work: impl FnOnce(&Self) -> Result<T, RenderBlocker>,
+    ) -> Result<T, RenderBlocker> {
+        crate::storage::check_cancelled(Some(cancel))?;
+        feedback("Checking source audio integrity");
+        let check = Self {
+            project,
+            cancel,
+            stamps: project.source_stamps()?,
+            hashed: OnceLock::new(),
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| check.confirm());
+            let result = work(&check);
+            if result.is_err() {
+                check.confirm()?;
+            }
+            result
+        })
+    }
+
+    /// Waits until every source has the fingerprint recorded in the project.
+    fn confirm(&self) -> Result<(), RenderBlocker> {
+        let hash = || self.project.validate_sources_cancellable(Some(self.cancel));
+        self.hashed
+            .get_or_init(|| hash().map_err(|error| error.to_string()))
+            .clone()
+            .map_err(RenderBlocker)
+    }
+
+    /// Confirms the hash, and that no source changed since before it was read.
+    fn accept(&self) -> Result<(), RenderBlocker> {
+        self.confirm()?;
+        if self.project.source_stamps()? != self.stamps {
+            return Err(RenderBlocker(
+                "Source audio changed; relink and review its bound decisions.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn prepare_source_audio(
     project: &Project,
-    stamps: &[crate::SourceStamp],
+    check: &SourceCheck,
     cache: &Path,
     cancel: &AtomicBool,
     feedback: &(dyn Fn(&str) + Sync),
@@ -339,7 +454,7 @@ fn prepare_source_audio(
         .map(|grid| grid.frame_count / u64::from(grid.sample_rate.max(1)))
         .max()
         .unwrap_or(0);
-    let sources: Vec<_> = project.sources.iter().zip(stamps).collect();
+    let sources: Vec<_> = project.sources.iter().zip(&check.stamps).collect();
     crate::parallel::try_map(sources, |(source, stamp)| {
         let mut counted = 0;
         crate::analysis_audio::prepare_fingerprinted_source_in(
@@ -348,6 +463,7 @@ fn prepare_source_audio(
             &cache.join("audio"),
             crate::ANALYSIS_SAMPLE_RATE,
             Some(cancel),
+            &|| check.confirm(),
             &mut |rate, frames| {
                 let seconds = frames / u64::from(rate.max(1));
                 if seconds > counted {
@@ -385,6 +501,7 @@ pub(crate) fn fade_settings(
     };
     Ok(crate::GainFadeSettings {
         attenuation: parameters.attenuation_gain(),
+        lead: duration(parameters.lead_ms)?,
         fade_in: duration(parameters.open_ms)?,
         fade_out: duration(parameters.close_ms)?,
         minimum_gap: duration(parameters.minimum_gap_ms)?,
@@ -392,6 +509,27 @@ pub(crate) fn fade_settings(
 }
 
 impl EditorAnalysisResult {
+    /// Whether any example it learned from is automatic.
+    pub fn is_draft(&self) -> bool {
+        !self.drafts.is_empty()
+    }
+    /// The effective envelopes and track levels of this analysis with `parameters`. Display,
+    /// audition and rendering all come from here.
+    pub fn evaluate(
+        &self,
+        project: &Project,
+        parameters: crate::AutomixParameters,
+        envelopes: &mut crate::EffectiveEnvelopeCache,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Arc<crate::EffectiveEnvelopes>, RenderBlocker> {
+        envelopes.update(
+            project,
+            &self.temporal,
+            fade_settings(parameters)?,
+            parameters.level_match.then_some(&self.loudness[..]),
+            cancel,
+        )
+    }
     /// Gain changes made during the job are reapplied from the current project.
     pub fn install(
         &self,
@@ -399,18 +537,16 @@ impl EditorAnalysisResult {
         envelopes: &mut crate::EffectiveEnvelopeCache,
         cancel: Option<&AtomicBool>,
     ) -> Result<Arc<crate::EffectiveEnvelopes>, RenderBlocker> {
+        if self.is_draft() {
+            return Err(RenderBlocker(DRAFT_EXPORT.into()));
+        }
         if !self.snapshot.matches(project) {
             return Err(RenderBlocker(
                 "Analysis is obsolete; current sources and references require Analyze.".into(),
             ));
         }
         let mut staged = envelopes.clone();
-        let result = staged.update(
-            project,
-            &self.temporal,
-            project_fade_settings(project)?,
-            cancel,
-        )?;
+        let result = self.evaluate(project, project.parameters(), &mut staged, cancel)?;
         if !result.analysis_current {
             return Err(RenderBlocker("Supervised analysis is not current.".into()));
         }

@@ -42,7 +42,7 @@ This table preserves the original proposal inventory. For I05–I14, later confi
 
 ## Guided tutorial and usage video, 2026-10-12
 
-2026-12-16: the owner rejected the in-app tutorial after trying an implementation. Only the usage video below remains a proposal.
+2026-12-16: the owner rejected the in-app tutorial after trying an implementation. Only the usage video below remains a proposal. 2026-12-30: the video is [planned for the 2.0 steps](../ROADMAP.md#usage-video), which replace the steps below.
 
 The owner requested a future dedicated usage video once the basic features are settled, plus a guided in-app tutorial for first-time users. This is a roadmap proposal, not an accepted build specification or implementation ticket.
 

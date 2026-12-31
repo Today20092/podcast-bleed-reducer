@@ -6,12 +6,13 @@ $release = (Get-Content -LiteralPath "$root/.github/workflows/portable-release.y
 foreach ($workflow in @($pr, $release)) {
     if ($workflow -notmatch 'run: ./scripts/check.ps1' -or $workflow -match 'cargo (fmt|clippy|test)') { throw 'PR and release must use the shared check command' }
 }
-$prMatrix = [regex]::Matches($pr, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
-$releaseMatrix = [regex]::Matches($release, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
-if ($prMatrix.Count -ne 3 -or (Compare-Object $prMatrix $releaseMatrix)) { throw 'PR checks must cover all native release runners' }
+$prMatrix = [regex]::Matches($pr, '- platform: ([\w-]+)\s+runner: ([\w.-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
+$releaseMatrix = [regex]::Matches($release, '- platform: ([\w-]+)\s+runner: ([\w.-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
+if ($prMatrix.Count -ne 2 -or 'windows-x64:windows-2025' -notin $prMatrix -or 'linux-x64:ubuntu-24.04' -notin $prMatrix) { throw 'PR checks must run on Windows and Linux only' }
+if ('windows-x64:windows-2025' -notin $releaseMatrix -or @($releaseMatrix | Where-Object { $_ -notin $prMatrix }).Count) { throw 'PR checks must cover all native release runners' }
 if ($pr -notmatch '(?m)^  pull_request:$' -or $pr -match 'pull_request_target|contents: write|secrets\.|actions/cache(?:/save)?@|package.ps1|gh release' -or $pr -notmatch 'persist-credentials: false') { throw 'PR workflow must remain read-only and check-only' }
 $check = Get-Content -LiteralPath "$PSScriptRoot/check.ps1" -Raw
-foreach ($command in @("Invoke-CheckCargo (@('fmt', '--all', '--', '--check'))", "Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + `$cargoArguments + @('--', '-D', 'warnings'))", "Invoke-CheckCargo (@('test', '--all-targets') + `$cargoArguments + @('--', '--nocapture'))", "Invoke-CheckCargo (@('test', '-p', 'cleanslate-ownership-model') + `$cargoArguments)")) {
+foreach ($command in @("Invoke-CheckCargo (@('fmt', '--all', '--', '--check'))", "Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + `$cargoArguments + @('--', '-D', 'warnings'))", "Invoke-CheckCargo (@('test', '--all-targets') + `$manyLinks + `$cargoArguments + @('--', '--nocapture'))", "Invoke-CheckCargo (@('test', '-p', 'cleanslate-ownership-model') + `$cargoArguments)")) {
     if (-not $check.Contains($command)) { throw "Missing required check: $command" }
 }
 if (-not $check.Contains('$cargoArguments = @(''--locked'')')) { throw 'Hosted checks must retain locked dependency resolution' }
@@ -88,9 +89,9 @@ function Test-DraftPreparation([string]$Tag, [string]$Existing, [string]$Failure
     if ($metadata -notcontains '--draft' -or $metadata -notcontains "--prerelease=$($isPrerelease.ToString().ToLowerInvariant())" -or $metadata -notcontains $notes) { throw "Incorrect draft metadata for $Tag ($Existing)" }
     $upload = if ($Existing -eq 'draft') { $calls[-1] } else { $metadata }
     $assets = @($upload | Where-Object { $_ -like 'release-assets/*' })
-    if ($assets.Count -ne 7 -or ($Existing -eq 'draft' -and $upload[1] -ne 'upload')) { throw 'All three packages, checksums and Windows update descriptor must be attached' }
+    if ($assets.Count -ne 3 -or ($Existing -eq 'draft' -and $upload[1] -ne 'upload')) { throw 'The Windows package, its checksum and update descriptor must be attached' }
     if ($assets -notcontains "release-assets/CleanSlate-$($Tag.Substring(1))-windows-x64.zip.update.json") { throw 'Missing Windows update descriptor argument' }
-    foreach ($suffix in @('windows-x64.zip', 'macos-arm64.dmg', 'linux-x64.AppImage')) {
+    foreach ($suffix in @('windows-x64.zip')) {
         $asset = "release-assets/CleanSlate-$($Tag.Substring(1))-$suffix"
         if ($assets -notcontains $asset -or $assets -notcontains "$asset.sha256") { throw "Missing asset arguments: $asset" }
     }

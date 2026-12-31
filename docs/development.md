@@ -19,8 +19,8 @@ Analysis is acoustic-only; Nemotron and its native runtime have been removed. Fo
 
 ## Checks
 
-Pull requests run the same checks as release tags on Windows x64, Linux x64 and
-macOS Apple Silicon. Run `./scripts/check.ps1` with PowerShell 7
+Pull requests run on Windows x64 and Linux x64. Mac checks are manual while Mac releases are paused.
+Run `./scripts/check.ps1` with PowerShell 7
 for hosted checks, or `./scripts/check.ps1 -Local` for local iteration with the shared cache/profile. It also checks packaging scripts and
 workflow invariants. PR jobs have read-only permissions and do not build release
 packages or save caches. `ci-ok` is the one required check.
@@ -77,6 +77,8 @@ replaced work and stale results without a window.
 
 ### Benchmarks
 
+For real recordings, see [measuring import, corrections, export and reopen](research/engine-waits-2026-12-30.md#reproducing-the-comparison). The test also compares the audio results.
+
 Benchmarks are not part of any check mode. Timings on a shared machine vary too
 much for a pass or fail limit. To compare a change to envelope editing, run the
 opt-in synthetic benchmark on the base commit and on your commit:
@@ -109,7 +111,7 @@ Automated checks do not establish independent recording quality or owner listeni
 
 ## Packaging
 
-Future version tags build a Windows 11 x64 portable ZIP, a macOS Apple Silicon DMG, and a Linux x64 AppImage. Each package includes the application, required runtime files, MIT application license, dependency notices, quick-start instructions and build checksums. Packages exclude local recordings, projects, caches and research assets.
+Version 2.0 tags build a Windows 11 x64 portable ZIP. It includes the application, required runtime files, MIT application license, dependency notices, quick-start instructions and build checksums. Packages exclude local recordings, projects, caches and research assets.
 
 See [the release guide](releasing.md) for native package commands, platform checks and version tags that prepare GitHub draft prereleases for manual publication. Package checks do not establish fresh physical listening or long-session qualification. Current sound/performance is owner-accepted; unperformed measurements remain unclaimed, and release checks follow the [per-release checklist](branch-workflow.md#release-checklist).
 

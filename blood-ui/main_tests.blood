@@ -1,0 +1,339 @@
+namespace cleanslate
+
+test "the clock pads seconds" {
+    assert clock(65.4) == "1:05"
+    assert clock(600.0) == "10:00"
+}
+
+test "each stage leads to one step" {
+    assert step_of(State {}) == .Import
+    assert step_of(State { stage: .Working }) == .Clean
+    assert step_of(State { stage: .Draft }) == .Listen
+    // An update after a fix stays on the listening screen.
+    assert step_of(State { stage: .Working, heard: true }) == .Listen
+    assert step_of(State { stage: .Working, heard: true, accepted: true }) == .Export
+    assert step_of(State { stage: .Ready, accepted: true }) == .Export
+    // Missing help is asked for even after accepting.
+    assert step_of(State { stage: .NeedsHelp, accepted: true }) == .Listen
+}
+
+test "a failed save is visible and export controls remain reachable" {
+    let centre = ui.Id.root().child("page").child("centre")
+    for screen in ["saving", "saved", "export", "problem"] {
+        let s = sample(screen)
+        let scene = ui.Scene.open<Msg>(2048, 960.0, 540.0)
+        let shell = ui.Window.headless(.Dark)
+        s.notice = "Could not save. Check the folder and try again."
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let key = match screen {
+            "saving" => "cancel-export"
+            "saved" => "back"
+            "problem" => "restart"
+            _ => "export"
+        }
+        let button = centre.child(key).child("action")
+        assert scene.rect_of(button) is .Some(r) && r.y >= 0.0 && r.y + r.h <= 540.0
+        if screen == "saving" {
+            s.cancelling = true
+            let stopping = ui.Scene.open<Msg>(2048, 960.0, 540.0)
+            let _ = stopping.step_with(s, mut shell, ui.OutlineText {}, draw)
+            assert stopping.rect_of(button).is_none()
+        } else {
+            assert scene.rect_of(centre.child("notice")).is_some()
+        }
+    }
+}
+
+test "a spot stays inside the recording" {
+    let first = spot_at(0.0, 600.0)
+    assert first.start == 0.0 && first.end == 3.0
+    let last = spot_at(600.0, 600.0)
+    assert last.start == 597.0 && last.end == 600.0
+    let short = spot_at(1.0, 2.0)
+    assert short.start == 0.0 && short.end == 2.0
+}
+
+test "talking marks one bit for each track" {
+    assert talks(5, 0) && !talks(5, 1) && talks(5, 2)
+}
+
+test "a spot is shown with its surroundings" {
+    let middle = around(Spot { start: 100.0, end: 104.0 }, 600.0)
+    assert middle.start == 87.0 && middle.end == 117.0
+    let last = around(Spot { start: 597.0, end: 600.0 }, 600.0)
+    assert last.start == 570.0 && last.end == 600.0
+    let short = around(Spot { start: 1.0, end: 2.0 }, 10.0)
+    assert short.start == 0.0 && short.end == 10.0
+}
+
+test "every key does one thing and every named key is explained" {
+    for screen in ["listen", "keys", "check", "fix", "many", "help"] {
+        let list = shortcuts(sample(screen))
+        for i in 0..list.len() {
+            assert (list[i].shown.len() > 0) == (list[i].does.len() > 0)
+            for j in 0..i {
+                assert !(list[i].works && list[j].works && list[i].key == list[j].key && list[i].mods == list[j].mods)
+            }
+        }
+    }
+}
+
+test "S agrees with an example, saves a change and needs a person" {
+    let s = sample("check")
+    assert answer(s) == .Some(.CancelFix)
+    s.talking = 1
+    assert answer(s) == .Some(.SaveFix)
+    s.talking = 0
+    assert answer(s).is_none()
+    assert answer(sample("listen")).is_none()
+}
+
+test "zooming holds the play line when it is in sight" {
+    let s = sample("listen")
+    assert zoom_point(s) == 145.0
+    s.view = Spot { start: 200.0, end: 300.0 }
+    assert zoom_point(s) == 250.0
+}
+
+test "C finds the time under the mouse, also after the page turned" {
+    let s = sample("listen")
+    assert under_mouse(s).is_none()
+    s.view = Spot { start: 100.0, end: 200.0 }
+    s.mouse = .Some(0.25)
+    assert under_mouse(s) == .Some(125.0)
+    s.view = Spot { start: 200.0, end: 300.0 }
+    assert under_mouse(s) == .Some(225.0)
+}
+
+test "zooming keeps the time under the pointer" {
+    let all = Spot { start: 0.0, end: 600.0 }
+    let half = zoomed(all, 0.5, 150.0, 600.0)
+    assert half.start == 75.0 && half.end == 375.0
+    // Never past the ends, closer than two seconds or longer than the recording.
+    let edge = zoomed(half, 0.5, 375.0, 600.0)
+    assert edge.start == 225.0 && edge.end == 375.0
+    let close = zoomed(Spot { start: 598.0, end: 600.0 }, 0.5, 599.0, 600.0)
+    assert close.start == 598.0 && close.end == 600.0
+    let out = zoomed(edge, 1e9, 300.0, 600.0)
+    assert out.start == 0.0 && out.end == 600.0
+}
+
+test "dragging near an edge keeps the other edge" {
+    let spot = Spot { start: 10.0, end: 20.0 }
+    assert held(spot, 10.4, 0.5) == 20.0
+    assert held(spot, 19.8, 0.5) == 10.0
+    assert held(spot, 15.0, 0.5) == 15.0
+}
+
+test "a slider lands on whole steps inside its range" {
+    assert turned(setting(0), 0.0) == 3.0 && turned(setting(0), 1.0) == 30.0
+    assert turned(setting(2), 0.503) == 500.0
+}
+
+test "an example sits on the track of who talks" {
+    let one = Example { id: 1.0, start: 0.0, end: 1.0, talking: 2, origin: 0 }
+    assert !shows(one, 0) && shows(one, 1)
+    let quiet_moment = Example { id: 2.0, start: 0.0, end: 1.0, talking: 0, origin: 0 }
+    assert shows(quiet_moment, 0) && shows(quiet_moment, 1)
+}
+
+test "waveforms stay under the drawing limit" {
+    for tracks in 1..=8 { assert tracks * (columns(tracks) * 2 + 200) <= 4000 }
+    assert columns(0) == 600
+}
+
+test "turning the wheel back undoes the zoom" {
+    assert wheel_zoom(50.0) == 1.25 && wheel_zoom(-50.0) == 0.8
+    assert wheel_zoom(-9000.0) == 0.5
+}
+
+test "quiet bleed is tall enough to see it turned down" {
+    assert tall(0.5, 0.5) == 1.0 && tall(0.0, 0.5) == 0.0 && tall(0.2, 0.0) == 1.0
+    // One percent of full level fills a tenth; turned down to a quarter, half of that.
+    assert std.f32.abs(tall(0.01, 1.0) - 0.1) < 0.001
+    assert std.f32.abs(tall(0.01 * 0.25, 1.0) - 0.05) < 0.001
+}
+
+test "examples are checked in the order they are heard" {
+    let late = Example { id: -1.0, start: 9.0, end: 11.0, talking: 0, origin: 1 }
+    let early = Example { id: 4.0, start: 2.0, end: 3.0, talking: 1, origin: 0 }
+    let order = in_time([late, early])
+    assert order[0].id == 4.0 && place(order, -1.0) == 1 && place(order, 0.0) == 2
+    let s = State { examples: [late, early], spot: .Some(Spot { start: 9.0, end: 11.0 }), nobody: true }
+    assert unchanged(s, late) && !unchanged(s, early)
+    s.nobody = false
+    s.talking = 1
+    assert !unchanged(s, late)
+    assert belief(s, late) == "The app thinks nobody is talking."
+    assert raise(3.24) == "+3.2 dB" && raise(-0.96) == "−1.0 dB"
+    assert learned(s) == "The app picked 1 moment to learn the voices. Checking it is optional."
+}
+
+test "a track and its examples share a colour" {
+    let one = Example { id: 1.0, start: 0.0, end: 1.0, talking: 2, origin: 0 }
+    assert kind(one) == track_color(1)
+    one.talking = 0
+    assert kind(one) == QUIET
+    one.talking = 3
+    assert kind(one) == QUIET
+    for a in 0..8 { for b in 0..a { assert track_color(a) != track_color(b) } }
+}
+
+test "a short example is wide enough for its icon and stays inside the lane" {
+    let all = Spot { start: 0.0, end: 600.0 }
+    let first = mark(all, Example { id: 1.0, start: 0.0, end: 1.0, talking: 1, origin: 1 }, 600.0, 1.0)
+    assert first.x == 0.0 && first.w == STRIP - 2.0
+    let last = mark(all, Example { id: 1.0, start: 599.0, end: 600.0, talking: 1, origin: 1 }, 600.0, 1.0)
+    assert last.x + last.w == 600.0
+    let long = mark(all, Example { id: 1.0, start: 100.0, end: 200.0, talking: 1, origin: 0 }, 600.0, 1.0)
+    assert long.x == 100.0 && long.w == 100.0
+}
+
+test "the page grows with the window and shrinks before a control is cut off" {
+    assert fit(1440.0, 860.0) == 1.0 && fit(1320.0, 700.0) == 1.0
+    assert std.f32.abs(fit(2560.0, 1400.0) - 1.3) < 0.001 && fit(2880.0, 1720.0) == 1.5
+    // A very wide window shows more sound, not larger letters.
+    assert fit(3440.0, 860.0) == 1.0
+    for w in 10..40 { for h in 6..22 {
+        let (a, b) = (w.to_f32() * 100.0, h.to_f32() * 100.0)
+        assert a / fit(a, b) >= LEAST_W - 0.1 && b / fit(a, b) >= LEAST_H - 0.1
+    } }
+}
+
+/// How many play lines are drawn: white, narrow and as tall as a track.
+fn play_lines(s: State, w: f32, h: f32) -> u64 {
+    let scene = ui.Scene.open<Msg>(2048, w, h)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let z = fit(w, h)
+    let count: u64 = 0
+    for q in shell.core.fb.quads {
+        let (at, ink) = (std.simd.f32x4.to_array(q.rect), std.simd.f16x4.to_array(q.fill))
+        let white = ink[0].to_f32() == 1.0 && ink[1].to_f32() == 1.0
+        if white && std.f32.abs(at[2] - 2.0 * z) < 0.01 && at[3] > STRIP * z { count += 1 }
+    }
+    count
+}
+
+test "the play line is on every track, also beside an example, at any window size" {
+    let s = sample("check")
+    s.position = 390.0
+    assert play_lines(s, 1440.0, 860.0) == 2
+    assert play_lines(s, 2560.0, 1400.0) == 2
+    assert play_lines(s, 960.0, 540.0) == 2
+    let many = sample("many")
+    assert play_lines(many, 2560.0, 1800.0) == 8
+}
+
+/// Keeps what a pointer did, without the engine.
+fn noted(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Seek { seconds } => s.position = seconds
+        .Edit { example } => s.editing = example.id
+        .Hold { at, fresh } => {
+            s.hold = at
+            s.fresh = fresh
+        }
+        .Select { start, end, track, .. } => drag_spot(mut s, Spot { start, end }, track, false)
+        _ => {}
+    }
+    cmds
+}
+
+fn pull(mut scene: ui.Scene<Msg>, mut s: State, from: f32, to: f32, y: f32) {
+    scene.input_with(mut s, .Down { x: from, y }, draw, noted)
+    for i in 1..=10 { scene.input_with(mut s, .Move { x: from + (to - from) * i.to_f32() / 10.0, y }, draw, noted) }
+    scene.input_with(mut s, .Up { x: to, y }, draw, noted)
+}
+
+test "a click jumps, a drag selects and a mark opens on a track that shows examples" {
+    for large in [false, true] {
+        let w: f32 = if large { 2560.0 } else { 1440.0 }
+        let h: f32 = if large { 1400.0 } else { 860.0 }
+        let z = fit(w, h)
+        let s = sample("listen")
+        let scene = ui.Scene.open<Msg>(2048, w, h)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let half = 24.0 * z + (w - 404.0 * z) / 2.0
+        scene.input_with(mut s, .Down { x: half, y: 330.0 * z }, draw, noted)
+        scene.input_with(mut s, .Up { x: half, y: 330.0 * z }, draw, noted)
+        assert std.f64.abs(s.position - 300.0) < 1.0
+        // The first example of the first track, from 0:20 to 0:48.
+        let first = 24.0 * z + (w - 404.0 * z) * 34.0 / 600.0
+        scene.input_with(mut s, .Down { x: first, y: 242.0 * z }, draw, noted)
+        scene.input_with(mut s, .Up { x: first, y: 242.0 * z }, draw, noted)
+        assert s.editing == 1.0
+        // One second of the recording in points. Many small moves, as a hand makes.
+        let second = (w - 404.0 * z) / 600.0
+        pull(mut scene, mut s, half, half + 60.0 * second, 330.0 * z)
+        assert s.spot is .Some(spot) && std.f64.abs(spot.start - 300.0) < 1.0 && std.f64.abs(spot.end - 360.0) < 1.0
+        // That example is being corrected, so its answer stays.
+        assert s.talking == 0
+        s.editing = 0.0
+        // Its first edge, dragged past the other one.
+        pull(mut scene, mut s, half + second, half + 100.0 * second, 330.0 * z)
+        assert s.spot is .Some(spot) && std.f64.abs(spot.start - 360.0) < 1.0 && std.f64.abs(spot.end - 400.0) < 1.0
+        assert s.talking == 0
+        // A new spot begins with the person of the track it is dragged on.
+        let lane = (h - 860.0 * z) / 2.0 + 246.0 * z
+        pull(mut scene, mut s, half - 200.0 * second, half - 150.0 * second, 330.0 * z + lane + 46.0 * z)
+        assert s.talking == 2 && !s.nobody
+        pull(mut scene, mut s, half - 250.0 * second, half - 220.0 * second, 330.0 * z)
+        assert s.talking == 1
+    }
+}
+
+test "a spot starts with the track it was dragged on, or with nobody when that is asked" {
+    let s = sample("listen")
+    s.fresh = true
+    drag_spot(mut s, Spot { start: 10.0, end: 12.0 }, 1, false)
+    assert s.talking == 2 && !s.nobody
+    s.talking = 3
+    s.fresh = false
+    drag_spot(mut s, Spot { start: 10.0, end: 13.0 }, 1, false)
+    assert s.talking == 3
+    s.stage = .NeedsHelp
+    s.missing = -2
+    s.fresh = true
+    drag_spot(mut s, Spot { start: 20.0, end: 23.0 }, 0, false)
+    assert s.talking == 0 && s.nobody
+}
+
+test "the middle button keeps the sound under the pointer" {
+    let view = Spot { start: 100.0, end: 200.0 }
+    let e = ui.InputEvent { kind: .Down { button: .Middle, clicks: 1 }, x: 500.0, y: 9.0, rect: ui.Rect.new(0.0, 0.0, 1000.0, 90.0), mods: ui.Mods {}, time_ns: 0 }
+    assert pointer(e, view, .None, false) is .Send(.Grab { at }) && at == 150.0
+    e.kind = .Move
+    e.x = 250.0
+    assert pointer(e, view, .Some(150.0), false) is .Send(.ShowFrom { start }) && start == 125.0
+    // A free mouse only tells where it is, for the C key.
+    assert pointer(e, view, .None, false) is .Send(.MouseAt { part }) && part == 0.25
+    e.kind = .Leave
+    assert pointer(e, view, .None, false) is .Send(.MouseAway)
+    e.kind = .Up { button: .Middle }
+    assert pointer(e, view, .Some(150.0), false) is .Send(.LetGo)
+    e.kind = .Down { button: .Left, clicks: 1 }
+    assert pointer(e, view, .None, false) is .Pass
+}
+
+test "the volume line has no steps in a fade and few points on a level stretch" {
+    let gains: Vec<f32> = [1.0, 1.0, 1.0, 1.0, 0.8, 0.5, 0.2, 0.2, 0.2, 0.2]
+    let line = volume_line(gains, 10.0, 0.0, 106.0, 1.0)
+    assert line.len() == 6
+    assert line[0].x == 0.0 && line[5].x == 100.0
+    // Every piece goes right: a step would go straight down.
+    for i in 1..line.len() { assert line[i].x > line[i - 1].x }
+    assert line[1].y == 2.0 && std.f32.abs(line[2].y - 22.0) < 0.01
+}
+
+test "play brings the play line back into sight and leaves the view alone otherwise" {
+    let s = sample("listen")
+    s.view = Spot { start: 100.0, end: 200.0 }
+    reveal(mut s, 145.0)
+    assert s.view.start == 100.0
+    reveal(mut s, 400.0)
+    assert s.view.start == 395.0 && s.view.end == 495.0
+    reveal(mut s, 20.0)
+    assert s.view.start == 15.0
+}

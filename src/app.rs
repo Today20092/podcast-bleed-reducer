@@ -4,6 +4,7 @@ use crate::{
     appearance::{self, Appearance, colors},
     audition::AuditionMode,
     audition_session::{AuditionSession, Playback},
+    example_suggestions::DraftExample,
     export_session::{Delivery, ExportDialog, ExportSession},
     gui_controls::button,
     gui_icons::ToolbarIcon,
@@ -25,6 +26,7 @@ use iced::{
 mod button {
     pub use iced::widget::button::*;
 }
+pub mod engine;
 mod preference_saves;
 mod presets;
 mod view;
@@ -493,6 +495,7 @@ pub struct CleanSlateApp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SoundParameter {
     Attenuation,
+    Lead,
     Open,
     Close,
     Gap,
@@ -502,6 +505,7 @@ impl SoundParameter {
     fn control_id(self) -> &'static str {
         match self {
             Self::Attenuation => "sound-attenuation",
+            Self::Lead => "sound-lead",
             Self::Open => "sound-open",
             Self::Close => "sound-close",
             Self::Gap => "sound-gap",
@@ -511,6 +515,7 @@ impl SoundParameter {
     fn value(self, p: AutomixParameters) -> f32 {
         match self {
             Self::Attenuation => p.attenuation_db,
+            Self::Lead => p.lead_ms,
             Self::Open => p.open_ms,
             Self::Close => p.close_ms,
             Self::Gap => p.minimum_gap_ms,
@@ -522,6 +527,7 @@ impl SoundParameter {
                 p.attenuation_db = value;
                 p.mute = false;
             }
+            Self::Lead => p.lead_ms = value,
             Self::Open => p.open_ms = value,
             Self::Close => p.close_ms = value,
             Self::Gap => p.minimum_gap_ms = value,
@@ -639,6 +645,8 @@ enum DialogAnswer {
 enum SuggestionAction {
     Play,
     Accept,
+    /// Accept, then show it with its drag handles.
+    Correct,
     Dismiss,
 }
 
@@ -690,7 +698,7 @@ enum Message {
     ShowExample(u64),
     PlayExample(u64),
     MarkExample(Option<SpeakerId>),
-    Suggestion(Option<SpeakerId>, SuggestionAction),
+    Suggestion(DraftExample, SuggestionAction),
     AutoUpdate(bool),
     TrackTimeline(usize, TimelineEvent),
     CompleteTrackSelection(usize, TimePosition, TimePosition, iced::Point),
@@ -730,6 +738,7 @@ enum Message {
     SoundMenu(SoundParameter),
     ResetSound(SoundParameter),
     Mute,
+    LeadTime(f32),
     OpenTime(f32),
     CloseTime(f32),
     MinimumGap(f32),
@@ -832,7 +841,7 @@ legacy_buttons! {
     SetupDetails(a: bool) => "SetupDetails: Text/value editor or disclosure with local input ownership.",
     MarkExample(a: Option<SpeakerId>) => "MarkExample: Explicit speaker or room tone; only shows how to mark it.",
     ShowExample(a: u64) => "ShowExample: Explicit item arguments; current source, range and selection validation retained.",
-    Suggestion(a: Option<SpeakerId>, b: SuggestionAction) => "Suggestion: Explicit speaker or room tone; the open suggestion is resolved at activation and Accept saves through SaveReference.",
+    Suggestion(a: DraftExample, b: SuggestionAction) => "Suggestion: Explicit speaker (or room tone) and range; still being offered is checked at activation and Accept saves through SaveReference.",
     SoloTrack(a: usize) => "SoloTrack: Explicit item arguments; current source, range and selection validation retained.",
     Stop => "Stop: Legacy command pending migration; existing availability and keyboard binding retained.",
     SubmitExport => "SubmitExport: Transient dialog, capture or menu navigation.",
@@ -1213,6 +1222,7 @@ impl CleanSlateApp {
         use crate::parameter_dial::{DialKind, ParameterDial};
         let (kind, on_change): (DialKind, fn(f32) -> Message) = match parameter {
             SoundParameter::Attenuation => (DialKind::Attenuation, Message::Attenuation),
+            SoundParameter::Lead => (DialKind::Lead, Message::LeadTime),
             SoundParameter::Open => (DialKind::Open, Message::OpenTime),
             SoundParameter::Close => (DialKind::Close, Message::CloseTime),
             SoundParameter::Gap => (DialKind::Gap, Message::MinimumGap),
@@ -1228,6 +1238,7 @@ impl CleanSlateApp {
                 SoundParameter::Attenuation => {
                     |value| Message::DragSound(SoundParameter::Attenuation, value)
                 }
+                SoundParameter::Lead => |value| Message::DragSound(SoundParameter::Lead, value),
                 SoundParameter::Open => |value| Message::DragSound(SoundParameter::Open, value),
                 SoundParameter::Close => |value| Message::DragSound(SoundParameter::Close, value),
                 SoundParameter::Gap => |value| Message::DragSound(SoundParameter::Gap, value),
@@ -1407,7 +1418,10 @@ impl CleanSlateApp {
         self.dialog_open = false;
         match answer {
             None => {}
-            Some(DialogAnswer::Import(paths)) => self.add_stems(paths),
+            Some(DialogAnswer::Import(paths)) => {
+                self.add_stems(paths);
+                self.imports.inspect_now();
+            }
             Some(DialogAnswer::Open(path)) => {
                 self.begin_source_loading(SourceRequest::Open(path));
             }
@@ -1767,7 +1781,7 @@ impl CleanSlateApp {
     fn apply_analysis(&mut self, update: Option<AnalysisUpdate>) {
         let Some(update) = update else { return };
         self.readiness_due = true;
-        if update == AnalysisUpdate::Installed {
+        if update != AnalysisUpdate::Rebuilt {
             self.messages.clear();
             self.uncertain_spot = 0;
         }
@@ -1975,6 +1989,10 @@ impl CleanSlateApp {
                 }
                 None
             }
+            ConfirmExamples => {
+                self.confirm_examples();
+                None
+            }
             UncertainSpot => {
                 let spot = self.calibration_health().and_then(|health| {
                     let spots = &health.uncertain_spots;
@@ -2072,6 +2090,9 @@ impl CleanSlateApp {
 
     fn mark_reference_edit(&mut self) {
         self.analysis.mark_stale();
+        if let Some(project) = &self.project {
+            self.analysis.check_examples(project);
+        }
         self.calibration_error = None;
     }
     /// The open suggestion for `speaker`, or for room tone, while that example is still needed.
@@ -2084,12 +2105,45 @@ impl CleanSlateApp {
                     .sources
                     .iter()
                     .position(|source| source.speaker_id == speaker)?;
-                *suggestions.solos.get(track)?
+                suggestions.solos.get(track)?.first().copied()
             }
             None => suggestions.room_tone,
         }?;
         let status = crate::example_status::example_status(project, speaker, None);
         (status.state == ExampleState::Needed).then_some(range)
+    }
+    /// Whether `example` is still on offer and its speaker still needs one.
+    fn offers(&self, example: DraftExample) -> bool {
+        let Some(project) = &self.project else {
+            return false;
+        };
+        let suggestions = &self.analysis.suggestions;
+        let offered = match example.speaker {
+            None => suggestions.room_tone == Some(example.range),
+            Some(speaker) => {
+                project
+                    .sources
+                    .iter()
+                    .zip(&suggestions.solos)
+                    .any(|(source, solos)| {
+                        source.speaker_id == speaker && solos.contains(&example.range)
+                    })
+            }
+        };
+        offered
+            && crate::example_status::example_status(project, example.speaker, None).state
+                == ExampleState::Needed
+    }
+    /// Saves every automatic example behind the draft as the owner's, in one undo step.
+    fn confirm_examples(&mut self) {
+        let drafts = self.analysis.draft_examples().to_vec();
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        match project.confirm_draft_examples(&drafts) {
+            Ok(()) => self.mark_reference_edit(),
+            Err(error) => self.calibration_error = Some(error.to_string()),
+        }
     }
     fn select_example(&mut self, id: u64) {
         self.close_reference_menu();
@@ -2363,6 +2417,11 @@ impl CleanSlateApp {
             }
             CancelUpdate => return self.update_dialog.as_ref().is_some_and(|d| d.busy),
             CloseUpdate => return self.update_dialog.as_ref().is_some_and(|d| !d.busy),
+            ConfirmExamples
+                if self.imports.is_busy() || self.analysis.draft_examples().is_empty() =>
+            {
+                return false;
+            }
             UncertainSpot
                 if self
                     .calibration_health()
@@ -2379,6 +2438,7 @@ impl CleanSlateApp {
                 | Command::CatchUp
                 | Command::Meters
                 | Command::UncertainSpot
+                | Command::ConfirmExamples
         ) {
             self.workspace_input_active()
                 && self.sound_draft.is_none()
@@ -3294,6 +3354,7 @@ impl CleanSlateApp {
                 | Message::Cancel
                 | Message::CancelAnalysis
                 | Message::Attenuation(_)
+                | Message::LeadTime(_)
                 | Message::OpenTime(_)
                 | Message::CloseTime(_)
                 | Message::MinimumGap(_)
@@ -3403,8 +3464,9 @@ impl CleanSlateApp {
                     None => "Drag across a quiet moment where nobody is talking.".into(),
                 }];
             }
-            Message::Suggestion(speaker, action) => {
-                if let Some(range) = self.suggestion(speaker) {
+            Message::Suggestion(example, action) => {
+                let DraftExample { speaker, range } = example;
+                if self.offers(example) {
                     match action {
                         SuggestionAction::Play => {
                             self.stop_audition();
@@ -3420,7 +3482,7 @@ impl CleanSlateApp {
                             self.timeline.seek(range.start);
                             self.play(true);
                         }
-                        SuggestionAction::Accept => {
+                        SuggestionAction::Accept | SuggestionAction::Correct => {
                             // Saved as a drawn example is; the owner's selection stays as it was.
                             let selected = self.selected_example.take();
                             let selection = self.calibration_selection;
@@ -3433,22 +3495,23 @@ impl CleanSlateApp {
                             self.selected_example = selected;
                             self.calibration_selection = selection;
                             self.reference_speakers = speakers;
+                            let saved = self
+                                .project
+                                .as_ref()
+                                .and_then(|project| project.reference_labels().last())
+                                .filter(|label| label.range == range)
+                                .map(|label| label.id);
+                            if let Some(id) = saved
+                                && matches!(action, SuggestionAction::Correct)
+                            {
+                                return self.apply(Message::ShowExample(id));
+                            }
                         }
                         SuggestionAction::Dismiss => {
-                            let track = self.project.as_ref().and_then(|project| {
-                                project
-                                    .sources
-                                    .iter()
-                                    .position(|source| Some(source.speaker_id) == speaker)
-                            });
-                            let suggestions = &mut self.analysis.suggestions;
-                            match track {
-                                Some(track) => {
-                                    if let Some(solo) = suggestions.solos.get_mut(track) {
-                                        *solo = None;
-                                    }
-                                }
-                                None => suggestions.room_tone = None,
+                            if let Some(project) = &self.project
+                                && self.analysis.suggestions.dismiss(project, example)
+                            {
+                                self.analysis.suggestions_changed();
                             }
                         }
                     }
@@ -3833,6 +3896,7 @@ impl CleanSlateApp {
             Message::Attenuation(value) => {
                 SoundParameter::Attenuation.set(&mut self.preview_parameters, value)
             }
+            Message::LeadTime(value) => self.preview_parameters.lead_ms = value,
             Message::OpenTime(value) => self.preview_parameters.open_ms = value,
             Message::CloseTime(value) => self.preview_parameters.close_ms = value,
             Message::MinimumGap(value) => self.preview_parameters.minimum_gap_ms = value,

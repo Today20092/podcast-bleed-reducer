@@ -1,55 +1,49 @@
-# CleanSlate
-
-<p align="center">
+<h1 align="center">
   <a href="https://today20092.github.io/podcast-bleed-reducer/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/cleanslate-logo-dark.svg">
       <img src="assets/cleanslate-logo-light.svg" alt="CleanSlate" width="420">
     </picture>
   </a>
-</p>
+</h1>
 
-CleanSlate is an offline microphone bleed-reduction tool for multitrack podcasts. It uses a supervised algorithm to learn from a few examples of who is speaking, then attenuate each microphone when its assigned person is silent. Listen to the result and adjust the sound dials or add examples where needed.
-
-## Products
-
-- **CleanSlate Desktop** is the standalone offline editor. [Download the desktop app](#download).
-- **CleanSlate Smart Gate** (live microphone gate) and **CleanSlate Podcast** (multitrack DAW plugin) are [paused](docs/product-workspaces.md). The Smart Gate 0.1.0 preview is still available.
-
-The desktop downloads below do not include the plugins.
-
-## Purchase CleanSlate
-
-CleanSlate is free and open source. If it helps your podcast, [make an optional one-time purchase on Ko-fi](https://ko-fi.com/ayoubab1), choosing an amount that works for you. The complete application stays free whether you pay or not. You can also [support the project through GitHub Sponsors](https://github.com/sponsors/Today20092), with one-time and monthly options.
-
-Purchases help sustain maintenance, usability improvements, testing and reliable packages. See the [roadmap](ROADMAP.md) for shipped features, current work and proposals. Support is for the value available today; it does not promise future features or a delivery date.
+<p align="center">Turn down microphone bleed in multitrack podcasts. Free, offline and open source.</p>
 
 <p align="center">
-  <a href="docs/releasing.md#versioning-and-stability"><img alt="Release: stable 1.0.0" src="https://img.shields.io/badge/Release-Stable%201.0.0-C4A7E7?style=for-the-badge&amp;logo=github&amp;labelColor=493267"></a>
-  <a href="#download"><img alt="Release targets: Windows, macOS and Linux" src="https://img.shields.io/badge/Targets-Windows%20%7C%20macOS%20%7C%20Linux-B5DFE8?style=for-the-badge&amp;labelColor=29626B"></a>
-  <a href="docs/ownership-explained.md"><img alt="Analysis runs offline" src="https://img.shields.io/badge/Analysis-Offline-A2FFB0?style=for-the-badge&amp;labelColor=246732"></a>
-  <br>
-  <a href="Cargo.toml"><img alt="Built with Rust" src="https://img.shields.io/badge/Built%20with-Rust-F4C98B?style=for-the-badge&amp;logo=rust&amp;logoColor=F4C98B&amp;labelColor=75512B"></a>
-  <a href="Cargo.toml"><img alt="Desktop GUI: Iced 0.14" src="https://img.shields.io/badge/GUI-Iced%200.14-B5DFE8?style=for-the-badge&amp;labelColor=29626B"></a>
+  <a href="https://github.com/Today20092/podcast-bleed-reducer/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Today20092/podcast-bleed-reducer?style=for-the-badge&amp;label=Release&amp;color=C4A7E7&amp;labelColor=493267"></a>
+  <a href="docs/ownership-explained.md"><img alt="Runs offline" src="https://img.shields.io/badge/Runs-Offline-A2FFB0?style=for-the-badge&amp;labelColor=246732"></a>
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/Licence-MIT-B5DFE8?style=for-the-badge&amp;labelColor=29626B"></a>
 </p>
 
-**[Download](#download)** · [Website](https://today20092.github.io/podcast-bleed-reducer/) · [What's new](https://today20092.github.io/podcast-bleed-reducer/#whats-new) · [Usage guide](docs/editor-workflow.md) · [Release notes](docs/release-notes.md) · [How it works](docs/ownership-explained.md) · [Smart Gate plug-in](docs/smart-gate.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Report an issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose)
+<p align="center"><b><a href="#download">Download</a></b> · <a href="https://today20092.github.io/podcast-bleed-reducer/">Website</a> · <a href="docs/editor-workflow.md">Usage guide</a> · <a href="docs/release-notes.md">What's new</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose">Report a problem</a></p>
 
-**CleanSlate 1.0.0 is the first stable release**, with downloads for Windows, both Mac architectures and Linux. Stable means the documented workflow and saved-data compatibility are maintained; listen to your own recording before exporting.
+![The CleanSlate window with three tracks, one colour for each person. A yellow line shows the volume, and red marks where a track is turned down. The Sound panel is on the right.](docs/images/cleanslate-2-listen.png)
 
-## Watch the demo
+When several people record in one room, every microphone also picks up everyone else. That is bleed, and it makes a podcast sound hollow. CleanSlate learns each person's voice and turns their microphone down while they are quiet.
 
-[![Watch the CleanSlate walkthrough on YouTube](https://img.youtube.com/vi/Tumeje13o5g/hqdefault.jpg)](https://youtu.be/Tumeje13o5g)
+## Four steps
 
-[Watch: Why Your Podcast Audio Sounds Bad (And How to Fix It)](https://youtu.be/Tumeje13o5g).
+<p align="center">
+  <a href="docs/diagrams/workflow.html">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/workflow-dark.svg">
+      <img src="docs/diagrams/workflow.svg" alt="1. You import your tracks. 2. The app finds the voices. 3. You say yes, or fix it. 4. You export clean tracks." width="760">
+    </picture>
+  </a>
+</p>
 
-This 7½-minute walkthrough shows how to import synchronized tracks, label speaker examples, compare original, processed and removed audio, and export. It also shows how to correct mistakes by adding examples and analyzing again.
+1. **Import.** Pick one audio file for each person. The files must already be in sync.
+2. **Clean up.** The app finds short moments where one person talks, and learns the voices from them.
+3. **Listen.** Compare the original with the cleaned sound. If you like, go through the moments and press **That is right**, or choose who is talking.
+4. **Export.** You get one WAV for each person, the same length as the original. You can cancel while saving or go back to listening after export.
 
-Earlier video: [CleanSlate alpha demo](https://youtu.be/OFSipS6v0w4).
+![One moment is open. The app asks who is talking, with Host chosen, and a blue button says That is right.](docs/images/cleanslate-2-check.png)
+
+The [usage guide](docs/editor-workflow.md) explains every setting and shortcut. The pictures show a made-up podcast with computer voices.
+
+**Faster first mix in 2.0.** On a Windows PC with three 10-minute tracks, the [December engine changes](docs/research/engine-waits-2026-12-30.md) cut the median wait from 5.71 to 1.78 seconds. The exported WAVs matched byte for byte.
 
 ## Download
-
-Choose a desktop package below. CleanSlate Desktop runs locally without Python, a model download or an internet connection. Links appear here when packages are published, including alpha prereleases. Draft releases are not public downloads.
 
 <!-- downloads:start -->
 | Platform | Download | How to run |
@@ -59,123 +53,55 @@ Choose a desktop package below. CleanSlate Desktop runs locally without Python, 
 | Linux, 64-bit x86, glibc 2.39+ | [Download v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage) · [SHA-256](https://github.com/Today20092/podcast-bleed-reducer/releases/download/v1.0.0/CleanSlate-1.0.0-linux-x64.AppImage.sha256) | Allow the AppImage to run as a program in its file properties, then open it. |
 <!-- downloads:end -->
 
-Mac packages need Apple silicon (**Apple menu → About This Mac** shows an Apple chip); v1.0.0 is the last release for Intel Macs. Windows and Linux packages after v1.0.0 need an x86-64-v3 processor (AVX2, about 2015 or newer). Linux packages target Ubuntu 22.04 or newer and require a working desktop and audio system. If your system cannot mount an AppImage, run it with `--appimage-extract-and-run`.
+- **2.0 and its new window are for Windows.** Mac and Linux stay on 1.0.0 for now, with the [earlier window](docs/editor-workflow-1.0.md).
+- Windows needs a processor with AVX2 (about 2015 or newer). It may show a blue warning, because the app is not signed: choose **More info**, then **Run anyway**.
+- Mac needs Apple silicon. [Report a Mac issue](https://github.com/Today20092/podcast-bleed-reducer/issues/new?template=bug-report.yml) with your macOS version and what happened.
+- If a Linux system cannot open the AppImage, run it with `--appimage-extract-and-run`.
+- 2.0 has no update check yet. To update, download the new ZIP into a new folder. Your recordings and projects are not in that folder.
 
-Windows builds are unsigned. Mac builds use ad-hoc signing and are not notarized, so the operating system may require approval to open them. Review your own recording before export; formal independent quality and long-session qualification are not established. See the [release guide](docs/releasing.md) for checksums and package checks.
+## What you can change
 
-## Try it
+| Setting | What it does |
+| --- | --- |
+| Attenuation | How far a quiet microphone goes down, or mute it |
+| Full volume before speech | Opens the microphone a moment before the person talks |
+| Fades | How fast the volume goes up and down |
+| Ignore short gaps | Keeps the microphone open in a short pause |
+| Same loudness for everyone | One steady change for each track, so everyone is equally loud. No compressor and no limiter |
 
-Download the stable package for your platform [above](#download), then open it using the steps in the table. To build from source, follow the [build guide](docs/development.md).
+## Good to know
 
-[![From aligned tracks to processed WAVs.](docs/diagrams/workflow.svg)](docs/diagrams/workflow.svg)
+- Your original files are never changed. Nothing leaves your computer.
+- CleanSlate does not put tracks in sync, and it does not mix. Use your usual editor for that.
+- It can make mistakes, above all when somebody talks quietly under another person. Listen to **Removed** before you export: it plays only what was taken out.
+- It has not been compared with other tools in a formal test.
 
-[Accessible diagram and text equivalent](docs/diagrams/workflow.html).
+## Video
 
-The steps below describe the same workflow. Tracks must already be synchronized; CleanSlate does not align them for you.
+[![Watch the CleanSlate walkthrough on YouTube](https://img.youtube.com/vi/Tumeje13o5g/hqdefault.jpg)](https://youtu.be/Tumeje13o5g)
 
-1. Import synchronized mono tracks or selected channels from a multichannel WAV, one dedicated microphone per speaker.
-2. Listen in Original mode. Drag across a waveform and select everyone speaking; select nobody for room tone. Supply a solo example for each speaker and a room-tone example.
-3. Run Analyze. The learned models evaluate the whole recording, including sections you have not labeled.
-4. Compare Original, Processed and Removed. Adjust attenuation, gap duration and fades. Add labels where needed.
-5. Save your editable project and export processed WAVs when the result sounds right. Choose separate mono files or one WAV with separate channels when the source rates and timing are compatible.
-
-See the [usage guide](docs/editor-workflow.md) for editing, reanalysis and export details.
-
-![CleanSlate alpha.7 editor with three microphone tracks, gain curves, rotary sound controls, Catch up and three waveform view buttons.](docs/images/alpha7-editor-overview.png)
-
-The editor after Analyze, captured during alpha.7 preparation. The stable source has a newer menu and icon-only Catch up control. Each lane is a microphone track. Gain curves and shading show volume reduction; percentages estimate speaker activity, not volume. Teach the recording with **Speaker examples**, adjust the sound with the dials, and compare **Original / Processed / Removed** by listening. This screenshot illustrates the controls, not a detection-accuracy result.
-
-## What's new in 1.0.0
-
-The first stable release combines the accepted offline editor with the menu and shortcut improvements added after alpha.8. Existing projects, speaker examples and preferences remain part of the compatibility contract. Releases after 1.1.0 remove [gain editing](docs/effective-envelopes.md#projects-with-manual-gain-edits).
-
-- Catch up keeps the timeline still between smooth right-edge scrolls. It stays enabled when you navigate; use the button or customizable `Shift+C` binding to change it.
-- Original, Processed and Both waveform buttons let you inspect the effect of gain independently of the audio you are monitoring.
-- Rotary attenuation and timing controls have smooth indicators, fine adjustment, typed values and reset gestures. Sound changes apply immediately.
-- Fixed-size transport icons, a centered transport and a quieter Ready status reduce clutter. Details expands into labeled timing rows.
-- Shortcut Settings supports rebinding, clearing and restoring commands. Lock, Center and Catch up have command hints that reflect your bindings.
-- Playback reuses prepared audio, unchanged drawing avoids rebuilding geometry, and minimized windows suspend unnecessary drawing work.
-- The menu has aligned full-width rows, grouped commands, effective shortcut hints and outside-click dismissal.
-- Registered timeline actions share button and keyboard activation, availability and shortcut hints. Meters is customizable and initially unbound. New action controls must register a command or declare a documented exception; older exceptions remain explicit.
-- Catch up uses a fixed-size icon, and the waveform selector keeps its three icons without the redundant group label.
-
-See the [1.0.0 release notes](docs/release-notes.md) for the change list, measured performance results and remaining limits. The [alpha.8 receipt](docs/research/alpha8-release-receipt-2026-10-22.md) records the older published packages; it does not verify new 1.0.0 packages.
-
-## What it does
-
-CleanSlate was created to make podcast microphone bleed reduction practical offline, using the separate microphone tracks and human examples to guide the algorithm. The goal is to reduce unwanted leakage while preserving each speaker's direct speech and natural overlap.
-
-- Learns each recording's speech, room-noise and directed microphone-bleed relationships from human examples.
-- Estimates ownership independently for each track, allowing multiple people to speak at once.
-- Provides synchronized waveform navigation and sound dials with undo.
-- Keeps source files unchanged and uses the same effective gain envelope for display, audition and export.
-
-Automatic attenuation uses S-shaped fades. Gain starts changing gently, moves fastest in the middle, then settles at the exact target. Fade to full volume and Fade to reduced volume set the maximum transition durations. The fades fit inside non-speaking gaps and reach full volume before preserved speech. Ignore gaps shorter than keeps brief automatic gaps open.
-
-See the [gain-envelope contract](docs/effective-envelopes.md) for how the curve is built. The aim is transparent attenuation without audible clicks, pumping or obvious ducking; confirm the result by listening. Existing renders made with the previous exponential fades need to be regenerated.
+[Why Your Podcast Audio Sounds Bad (And How to Fix It)](https://youtu.be/Tumeje13o5g) shows version 1.0 in 7½ minutes. A video of the 2.0 steps is [planned](ROADMAP.md#usage-video).
 
 ## How it works
 
-Speech detection asks whether a microphone contains speech. Ownership asks whether its assigned person is speaking, rather than another person's voice entering that microphone as bleed.
+Two questions decide the volume. Is somebody talking into this microphone? And is it the person this microphone belongs to? CleanSlate measures the sound of all tracks together, trains a small model for this one recording from the example moments, and draws a volume line for each track. What you hear in the app is what you export.
 
-CleanSlate prepares 16 kHz analysis audio, measures speech and microphone relationships in 32 ms frames, and trains one logistic regression model per track from your reference labels. Each model combines those measurements with learned weights to estimate local ownership. Thresholds turn estimates into decisions over time; your labels specify the speaker set inside their exact ranges. Gain settings then produce the curve used for audition and export.
+Read [how CleanSlate reduces bleed](docs/ownership-explained.md) and [how the volume line is made](docs/effective-envelopes.md).
 
-Read [How CleanSlate reduces microphone bleed](docs/ownership-explained.md) for the operation order, model inputs, how weights are learned, overlap and practical limits.
+## Why I made it
 
-## Smart Gate plug-in
+I make many podcasts and wanted a local tool without a monthly fee. I used a gate, but on my recordings a voice and its bleed were often too close in level to set one threshold. I needed something that knows who is talking. CleanSlate does that first pass, and you check it by listening.
 
-Development is [paused](docs/product-workspaces.md). Smart Gate is a separate Windows VST3 that turns down one live microphone when nobody is talking. The [0.1.0 preview](docs/smart-gate.md#download) stays available as it is, with no planned updates.
+## Build and contribute
 
-It is for hosts that load VST3, such as FL Studio or REAPER. OBS Studio 33.0.1 does not load it directly. The [Smart Gate guide](docs/smart-gate.md) covers the controls, limits and an OBS workaround.
+The window is written in [Blood](https://blood-lang.org/) and the engine in Rust. Start with the [developer guide](docs/development.md), the [window's guide](blood-ui/README.md) and [contributing](CONTRIBUTING.md). You do not need to write code to help: [tell us](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose) about a confusing button or a recording that came out wrong. Share recordings only with permission from everyone in them.
 
-## Defaults and limits
+AI agents wrote the code, from written specifications and with my listening and review. They were GPT Astra, GPT 6.1 Sol and, for 2.0, Claude Opus 5.6.
 
-Analysis uses acoustic measurements and your speaker examples. It runs locally; there is no Nemotron runtime, download or analysis option.
+The live plug-ins, Smart Gate and Podcast, are [paused](docs/product-workspaces.md). The [Smart Gate 0.1.0 preview](docs/smart-gate.md) is still available.
 
-Supply aligned tracks; CleanSlate does not automatically synchronize them. Ownership scores are model estimates, not guaranteed accuracy. Review the result by listening, especially to Removed audio. Formal independent quality and eight-speaker/two-hour release qualification are not established.
+## Support
 
-The owner has accepted the current sound and editor for the stable 1.0.0 workflow. That acceptance does not establish formal independent benchmarks or fresh hardware qualification on every platform. See the [evaluation record](.scratch/offline-supervised-editor/issues/14-independent-release-evaluation.md). The earlier Nemotron experiment is retained as a [research idea](docs/research/nemotron.md).
+CleanSlate is free, with every feature. If it helps your podcast, you can [pay what you want on Ko-fi](https://ko-fi.com/ayoubab1) or [sponsor it on GitHub](https://github.com/sponsors/Today20092). A star also helps other podcasters find it.
 
-## Documentation and development
-
-### Why I made CleanSlate
-
-I make many podcasts and wanted a local tool I could use without paying a recurring automixing fee. After recording, I wanted to import my synchronized microphone tracks, check them by listening, and reduce room bleed when each person wasn't speaking.
-
-I used FabFilter Pro-G, but on my recordings the level difference between a person's voice and bleed from other speakers was sometimes too small to set a reliable gate threshold. I needed something smarter about who was speaking, so it could attenuate inactive microphones while preserving wanted speech. CleanSlate is my attempt to make that first pass useful, with listening and label corrections before export.
-
-The focus is podcast bleed reduction. Finish other production work in your usual audio editor. See the [roadmap](ROADMAP.md) for current priorities and future possibilities.
-
-### How this project is built
-
-All coding for this project so far has been done with AI agents using GPT Astra and GPT 6.1 Sol. Development follows Matt Pocock's workflow, with specifications, scoped tickets, implementation and review. Human feedback guides the GUI and checks whether the attenuation sounds right. The [contributing guide](CONTRIBUTING.md) explains our workflow and links to [Matt's agent skills](https://github.com/mattpocock/skills). The skills are recommended for agent-assisted work; human-written contributions are welcome.
-
-### Help shape the project
-
-Report bugs, confusing controls, user-flow problems, listening results or feature ideas through [GitHub Issues](https://github.com/Today20092/podcast-bleed-reducer/issues/new/choose). The forms help describe the problem consistently. You do not need to write code to contribute. Review screenshots and logs for private information before posting; share recordings only with permission from everyone recorded.
-
-### Technology
-
-| Component | Technology |
-| --- | --- |
-| Application and desktop GUI | Rust and Iced |
-| Session ownership learning | Linfa logistic regression |
-| Fixed speech detection | Silero VAD through ONNX Runtime |
-| Audio decoding and analysis resampling | Symphonia and Rubato |
-| Playback | Rodio |
-
-### Guides
-
-- [Contributing](CONTRIBUTING.md): feedback, development workflow, optional AI skills and pull requests.
-- [Roadmap](ROADMAP.md): current priorities and ideas that need investigation.
-
-- [How it works](docs/ownership-explained.md): speech detection, operation order, model inputs, learned weights and gain decisions, with an illustrated workflow.
-- [Smart Gate plug-in](docs/smart-gate.md): the paused live Windows VST3 preview, and how its speech gate differs from the desktop app.
-- [Developer guide](docs/development.md): builds and checks.
-- [Website](docs/website.md): the project website on GitHub Pages and how its release list updates.
-- [Release guide](docs/releasing.md): Windows ZIPs, Mac application bundles, Linux AppImages, package checks and draft releases.
-- [GUI development](docs/gui-development.md): repeatable build-and-launch workflow using a separate project copy.
-- [Technical model recipe](docs/supervised-ownership-models.md) and [acoustic evidence](docs/acoustic-evidence.md).
-- [Domain glossary](CONTEXT.md), [architecture decision](docs/adr/0006-offline-supervised-editable-envelopes.md) and [active roadmap](.scratch/offline-supervised-migration/map.md).
-
-For development tasks and known acceptance gaps, consult the [implementation tracker](.scratch/offline-supervised-migration/implementation.md). Read [AGENTS.md](AGENTS.md) before changing the project.
+[MIT licence](LICENSE)

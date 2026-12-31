@@ -29,6 +29,7 @@ export interface Download {
   platform: string;
   requirement: string;
   os: 'windows' | 'mac-arm' | 'linux';
+  version: string;
   file: string;
   url: string;
   sha256Url: string;
@@ -37,7 +38,7 @@ export interface Download {
   blocked: string; // what to do when the OS refuses to open an unsigned build
 }
 
-const PLATFORMS: Omit<Download, 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
+const PLATFORMS: Omit<Download, 'version' | 'file' | 'url' | 'sha256Url' | 'sizeMb'>[] = [
   { os: 'windows', platform: 'Windows', requirement: 'Windows 11, 64-bit', howTo: 'Unzip all files, then open CleanSlate.exe.', blocked: 'On “Windows protected your PC”, choose More info, then Run anyway.' },
   { os: 'mac-arm', platform: 'Mac, Apple silicon', requirement: 'macOS 13 or later', howTo: 'Drag CleanSlate.app to Applications.', blocked: 'Right-click CleanSlate.app and choose Open.' },
   { os: 'linux', platform: 'Linux', requirement: 'x86-64, glibc 2.39+ (Ubuntu 24.04+)', howTo: 'Make the AppImage executable, then open it.', blocked: 'Run it with --appimage-extract-and-run.' },
@@ -116,23 +117,28 @@ export function latestStableDesktop(releases: Release[]): Release | undefined {
   return releases.find((r) => r.product === 'Desktop' && r.channel === 'Stable');
 }
 
-// Lists a platform only when its exact package and checksum are both published.
-export function downloadsFor(release: Release): Download[] {
-  const version = release.tag.slice(1);
+// Each platform's newest stable package. One counts only when its checksum is published too.
+export function downloadsFor(releases: Release[]): Download[] {
+  const stable = releases.filter((r) => r.product === 'Desktop' && r.channel === 'Stable');
   return PLATFORMS.flatMap((p) => {
-    const name = `CleanSlate-${version}-${SUFFIX[p.os]}`;
-    const asset = release.assets.find((a) => a.name === name);
-    const sha = release.assets.find((a) => a.name === `${name}.sha256`);
-    if (!asset || !sha) return [];
-    return [
-      {
-        ...p,
-        file: asset.name,
-        url: asset.browser_download_url,
-        sha256Url: sha.browser_download_url,
-        sizeMb: Math.round(asset.size / 1e6),
-      },
-    ];
+    for (const release of stable) {
+      const version = release.tag.slice(1);
+      const name = `CleanSlate-${version}-${SUFFIX[p.os]}`;
+      const asset = release.assets.find((a) => a.name === name);
+      const sha = release.assets.find((a) => a.name === `${name}.sha256`);
+      if (!asset || !sha) continue;
+      return [
+        {
+          ...p,
+          version,
+          file: asset.name,
+          url: asset.browser_download_url,
+          sha256Url: sha.browser_download_url,
+          sizeMb: Math.round(asset.size / 1e6),
+        },
+      ];
+    }
+    return [];
   });
 }
 

@@ -2,6 +2,7 @@
 use crate::{
     AnalysisPreview,
     appearance::Appearance,
+    example_suggestions::DraftExample,
     timebase::{TICKS_PER_SECOND, TimePosition},
     timeline::{TimelineEvent, TimelineViewport},
     waveform_cache::WaveformCache,
@@ -94,6 +95,7 @@ pub(crate) struct TimelineCanvas<'a, Message> {
     selected_example: Option<u64>,
     example_draft: Option<crate::TimeRange>,
     failed_examples: &'a [u64],
+    automatic_examples: &'a [DraftExample],
     on_example: Option<Box<dyn Fn(ExampleEvent) -> Message + 'a>>,
 }
 
@@ -122,6 +124,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             selected_example: None,
             example_draft: None,
             failed_examples: &[],
+            automatic_examples: &[],
             on_example: None,
         }
     }
@@ -148,6 +151,7 @@ impl<'a, Message: 'a> TimelineCanvas<'a, Message> {
             selected_example: None,
             example_draft: None,
             failed_examples: &[],
+            automatic_examples: &[],
             on_example: None,
         }
     }
@@ -186,6 +190,12 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
     /// Examples the last analysis rejected, drawn in the error color.
     pub fn with_failed_examples(mut self, failed: &'a [u64]) -> Self {
         self.failed_examples = failed;
+        self
+    }
+
+    /// Automatic examples behind a draft, drawn as dashed outlines instead of solid labels.
+    pub(crate) fn with_automatic_examples(mut self, automatic: &'a [DraftExample]) -> Self {
+        self.automatic_examples = automatic;
         self
     }
 
@@ -260,6 +270,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             selected: self.selected_example,
             draft: self.example_draft,
             failed: self.failed_examples.to_vec(),
+            automatic: self.automatic_examples.to_vec(),
         }
     }
 
@@ -272,6 +283,7 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
             && key.selected == self.selected_example
             && key.draft == self.example_draft
             && key.failed == self.failed_examples
+            && key.automatic == self.automatic_examples
     }
 
     fn draw_attenuation(&self, frame: &mut canvas::Frame, colors: &crate::appearance::Colors) {
@@ -336,7 +348,9 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
                         let Some(gains) = envelope.gain_bounds_time(peak.start, peak.end) else {
                             continue;
                         };
-                        let (min, max) = processed_peak((peak.min, peak.max), gains);
+                        let level = envelope.level();
+                        let (min, max) =
+                            processed_peak((peak.min * level, peak.max * level), gains);
                         let x = self.viewport.x_for_sample(peak.start, width);
                         builder.move_to(Point::new(x, center - max * scale));
                         builder.line_to(Point::new(x, center - min * scale));
@@ -380,6 +394,39 @@ impl<'a, Message> TimelineCanvas<'a, Message> {
         );
         if self.editing_target && !self.ruler {
             frame.fill_rectangle(Point::ORIGIN, Size::new(3.0, height), colors.active_label);
+        }
+        for example in self.automatic_examples {
+            let left = self.viewport.x_for_sample(example.range.start, width);
+            let right = self.viewport.x_for_sample(example.range.end, width);
+            if right < 0.0 || left > width {
+                continue;
+            }
+            let size = Size::new((right - left - 1.0).max(1.0), 21.0);
+            frame.stroke(
+                &canvas::Path::rectangle(Point::new(left + 0.5, 0.5), size),
+                canvas::Stroke {
+                    line_dash: canvas::LineDash {
+                        segments: &[4.0, 3.0],
+                        offset: 0,
+                    },
+                    ..canvas::Stroke::default()
+                        .with_color(colors.active_label)
+                        .with_width(1.0)
+                },
+            );
+            if right.min(width) - left.max(0.0) > 65.0 {
+                let name = match example.speaker {
+                    Some(speaker) => format!("Auto {}", speaker.0),
+                    None => "Auto room".into(),
+                };
+                frame.fill_text(canvas::Text {
+                    content: name,
+                    position: Point::new(left.max(0.0) + 7.0, 3.0),
+                    color: colors.text,
+                    size: 13.0.into(),
+                    ..Default::default()
+                });
+            }
         }
         for label in self
             .examples
@@ -526,6 +573,7 @@ struct LabelKey {
     selected: Option<u64>,
     draft: Option<crate::TimeRange>,
     failed: Vec<u64>,
+    automatic: Vec<DraftExample>,
 }
 
 pub(crate) type View = (f64, f64, TimePosition);

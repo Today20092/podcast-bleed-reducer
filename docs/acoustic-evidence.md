@@ -79,7 +79,7 @@ The section below preserves the numerical recipe and fixture results for develop
 
 ### Frozen development recipe
 
-`speechband32ms-trusted-scalar-or-heldout-ridge2tap-lag12ms-v2` reuses existing 150–3000 Hz filtering, 8 kHz decimation and 32 ms level frames. Power/correlation accumulate in f64 to avoid finite float32 squared overflow. Analysis remains 16 kHz with integer source-time conversions. Feature queries are half-open inside every actual native source and stop at the earliest native EOF. A ceil-resampled uneven terminal interval or missing acoustic frame explicitly requests preservation, never another ownership sample. Source samples are never clipped or subtracted.
+`speechband32ms-trusted-scalar-or-heldout-ridge2tap-lag12ms-v2` reuses existing 150–3000 Hz filtering, 8 kHz decimation and 32 ms level frames. Power/correlation accumulate in f64 to avoid finite float32 squared overflow. Each 256 ms block also records the signed 8 kHz arrival delay (`Option<i16>`, positive when track `a` hears the sound before track `b`, flipped cleanly when queried as `(b, a)`). Delays are refined to one sample around the coarse peak within ±12 ms; silence, correlation below 0.25, or peaks pinned at ±12 ms store `None`. Stored arrival delays do not alter ownership decisions yet. Analysis remains 16 kHz with integer source-time conversions. Feature queries are half-open inside every actual native source and stop at the earliest native EOF. A ceil-resampled uneven terminal interval or missing acoustic frame explicitly requests preservation, never another ownership sample. Source samples are never clipped or subtracted.
 
 Trusted room labels establish median per-track speech-band floors (minimum -120 dB relative to a unit sample). Only trusted solos fit directed relationships. Overlap labels affect identity/readiness but never transfer fitting. Stable track IDs bind relationships; reorder invalidates the feature identity.
 
@@ -129,3 +129,26 @@ These ideal fixtures establish mechanics and a limited useful candidate. Two tap
 Primary solver references: [Nalgebra decompositions](https://github.com/dimforge/nalgebra/blob/main/_autodocs/api-reference/03-linear-algebra-decompositions.md), [error handling](https://github.com/dimforge/nalgebra/blob/main/_autodocs/errors.md), [pinned package](https://crates.io/crates/nalgebra/0.35.0).
 
 </details>
+
+## Automatic examples
+
+`example_suggestions.rs` looks for moments where one person talks. It prefers no example to a wrong one. A solo span:
+
+- has clear speech on its track, at least 6 dB above every other track, for 2 to 4 seconds;
+- ends where another track has audible speech that is louder, or shares less than 15% of its power with the talker;
+- keeps the talker's usual arrival delays to each microphone that hears them, in at least half of its 256 ms blocks. A usual delay returns in a quarter of that talker's blocks. A strong reflection can give one voice two;
+- leaves no more than 6 dB of unexplained sound above the talker's cleanest span, which finds a quiet second voice.
+
+Delays are compared with each other, never by sign, because a wireless link can shift a whole channel. When two people's delays overlap, neither gets an example where the other's microphone hears them. A microphone that hears only the room proves nothing and blocks nothing. An echoey room, or constant overlap, gives no example.
+
+A draft learns from up to four solos for each person and one moment of room tone. Fewer make the result depend on luck. Measured on 2026-12-30 on one real 10-minute, 3-track recording, against 18 ranges the owner labeled, with fades and gaps set to 0:
+
+| Automatic examples | Talker turned down (of 49 s) | Bleed left (of 88 s) |
+| --- | --- | --- |
+| All 10 | 4.8 s | 0.5 s |
+| 2 for each person, 6 different pairs | 4.0 to 4.7 s | 0.4 to 0.5 s, and 1.7 s for one pair |
+| 1 for each person, 4 different picks | 4.0 to 5.3 s | 0.4 to 1.7 s |
+
+Turned-down time includes the talker's own pauses. One person had a single solo, used in every row. Repeat this on more recordings before changing `MAX_SOLOS`.
+
+Limit: when a second person talks quietly through *every* solo of a speaker, no cleaner span exists to compare with.

@@ -1,0 +1,52 @@
+namespace cleanslate
+
+/// The Rust engine (`crates/engine-ffi`). It decodes, analyzes and plays; this program only draws.
+extern service Engine {
+    fn open(path: [u8]) -> i32 = "cs_open"
+    fn tick() -> i32 = "cs_tick"
+    fn number(what: i32) -> f64 = "cs_number"
+    fn text(what: i32, mut out: [u8]) -> i32 = "cs_text"
+    fn levels(track: i32, start: f64, end: f64, mut out: [f32]) -> i32 = "cs_levels"
+    fn gains(track: i32, start: f64, end: f64, mut out: [f32]) -> i32 = "cs_gains"
+    fn act(what: i32, value: f64) = "cs_do"
+    fn example(index: i32, mut out: [f64]) -> i32 = "cs_example"
+    fn say(start: f64, end: f64, tracks: u32, changed: f64) -> i32 = "cs_say"
+    fn close() -> i32 = "cs_close"
+    fn start_over() -> i32 = "cs_start_over"
+    fn self_check(report: [u8]) -> i32 = "cs_self_check"
+}
+
+/// What `tick` returns.
+@derive(Copy, Eq)
+pub enum Stage {
+    Loading
+    Working
+    Draft
+    Ready
+    NeedsHelp
+    Problem
+    Empty
+    Exporting
+    Exported
+}
+
+pub fn stage_of(code: i32) -> Stage {
+    match code {
+        0 => .Loading
+        1 => .Working
+        2 => .Draft
+        3 => .Ready
+        4 => .NeedsHelp
+        6 => .Empty
+        7 => .Exporting
+        8 => .Exported
+        _ => .Problem
+    }
+}
+
+/// Status (-1), last action (-2), export error (-3), or a track's name.
+pub fn engine_text(what: i32) -> str needs { Engine } {
+    let bytes = Vec.filled<u8>(400, 0)
+    let len = Engine.text(what, mut bytes)
+    try { std.text.from_utf8(bytes.slice(0, len.to_u64()))? } catch { std.Malformed { .. } => "" }
+}

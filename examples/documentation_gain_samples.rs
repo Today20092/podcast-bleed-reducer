@@ -38,6 +38,7 @@ fn main() {
             .expect("valid illustrative ownership");
         let settings = GainFadeSettings {
             attenuation: 0.25,
+            lead: 0,
             fade_out: TICKS_PER_SECOND * 512 / 1000,
             fade_in: TICKS_PER_SECOND * 256 / 1000,
             minimum_gap: TICKS_PER_SECOND * minimum_gap_ms / 1000,

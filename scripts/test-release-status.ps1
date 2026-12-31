@@ -15,6 +15,7 @@ function New-Fixture {
     return @{
         Run = @{ id = 1; html_url = 'https://github.com/example/repo/actions/runs/1'; run_attempt = 2; status = 'completed'; conclusion = 'success' }
         Jobs = $jobs
+        Platforms = $platforms
         Artifacts = @(foreach ($platform in $platforms) { @{ id = 1000 + [array]::IndexOf($platforms, $platform); name = $platform; expired = $false; expires_at = [DateTimeOffset]::UtcNow.AddDays(1).ToString('o') } })
     }
 }

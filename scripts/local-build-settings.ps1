@@ -11,6 +11,6 @@ if (-not $TargetDir) {
 $TargetDir = [IO.Path]::GetFullPath($TargetDir)
 [pscustomobject]@{
     TargetDir = $TargetDir
-    CargoArguments = @('--locked', '--offline', '-j', '1', '--target-dir', $TargetDir,
+    CargoArguments = @('--locked', '--offline', '--target-dir', $TargetDir,
         '--config', (Join-Path $PSScriptRoot 'gui-dev.toml'))
 }
