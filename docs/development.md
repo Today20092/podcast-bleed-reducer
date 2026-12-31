@@ -77,6 +77,8 @@ replaced work and stale results without a window.
 
 ### Benchmarks
 
+For real recordings, see [measuring import, corrections, export and reopen](research/engine-waits-2026-12-30.md#reproducing-the-comparison). The test also compares the audio results.
+
 Benchmarks are not part of any check mode. Timings on a shared machine vary too
 much for a pass or fail limit. To compare a change to envelope editing, run the
 opt-in synthetic benchmark on the base commit and on your commit:
