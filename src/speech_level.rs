@@ -62,66 +62,157 @@ fn step_frames(rate: u32) -> usize {
     ((rate + STEPS_PER_SECOND / 2) / STEPS_PER_SECOND) as usize
 }
 
-/// Measures native samples as they are decoded.
-pub(crate) struct LoudnessMeter {
-    meter: Option<ebur128::EbuR128>,
+/// One value for every 100 ms of native samples, measured as they are decoded.
+///
+/// Loudness and true peak are separate so that each can have its own thread.
+pub(crate) struct StepMeter {
+    /// `None` for a rate the meter does not support: the track stays unmeasured, so unchanged.
+    measure: Option<Box<Measure>>,
     pending: Vec<f32>,
     step: usize,
-    steps: Vec<Step>,
+    values: Vec<f32>,
 }
-impl LoudnessMeter {
-    /// A track at a rate the meter does not support stays unmeasured, and so unchanged.
-    pub(crate) fn new(rate: u32) -> Self {
-        let mode = ebur128::Mode::M | ebur128::Mode::TRUE_PEAK;
+type Measure = dyn FnMut(&[f32]) -> Result<f32, RenderBlocker> + Send;
+impl StepMeter {
+    fn new(rate: u32, measure: Option<Box<Measure>>) -> Self {
         Self {
-            meter: (rate >= MIN_RATE)
-                .then(|| ebur128::EbuR128::new(1, rate, mode).ok())
-                .flatten(),
+            measure: measure.filter(|_| rate >= MIN_RATE),
             pending: vec![],
             step: step_frames(rate).max(1),
-            steps: vec![],
+            values: vec![],
         }
     }
+    /// K-weighted mean square of every step. An incomplete last step has none.
+    pub(crate) fn energy(rate: u32) -> Self {
+        let step = step_frames(rate);
+        let meter = (rate >= MIN_RATE)
+            .then(|| ebur128::EbuR128::new(1, rate, ebur128::Mode::M).ok())
+            .flatten();
+        Self::new(
+            rate,
+            meter.map(|mut meter| {
+                Box::new(move |samples: &[f32]| {
+                    meter.add_frames_f32(samples).map_err(failed)?;
+                    Ok(if samples.len() == step {
+                        energy(meter.loudness_window(100).map_err(failed)?) as f32
+                    } else {
+                        0.0
+                    })
+                }) as Box<Measure>
+            }),
+        )
+    }
+    /// Linear true peak of every step, oversampled like `ebur128`: 4 times below 96 kHz, twice
+    /// below 192 kHz.
+    pub(crate) fn true_peak(rate: u32) -> Self {
+        fn oversampled<const TAPS: usize, const FACTOR: usize>() -> Box<Measure> {
+            let mut filter = PeakFilter::<TAPS, FACTOR>::new();
+            Box::new(move |samples| Ok(filter.peak(samples)))
+        }
+        let measure = match rate {
+            0..96_000 => oversampled::<12, 4>(),
+            96_000..192_000 => oversampled::<24, 2>(),
+            _ => oversampled::<1, 0>(),
+        };
+        Self::new(rate, Some(measure))
+    }
     pub(crate) fn feed(&mut self, mut samples: &[f32]) -> Result<(), RenderBlocker> {
+        let Some(measure) = &mut self.measure else {
+            return Ok(());
+        };
         while !samples.is_empty() {
+            if self.pending.is_empty()
+                && let Some((step, rest)) = samples.split_at_checked(self.step)
+            {
+                self.values.push(measure(step)?);
+                samples = rest;
+                continue;
+            }
             let count = (self.step - self.pending.len()).min(samples.len());
             self.pending.extend_from_slice(&samples[..count]);
             samples = &samples[count..];
             if self.pending.len() == self.step {
-                self.measure()?;
+                self.values.push(measure(&self.pending)?);
+                self.pending.clear();
             }
         }
         Ok(())
     }
-    fn measure(&mut self) -> Result<(), RenderBlocker> {
-        if let Some(meter) = &mut self.meter {
-            meter.add_frames_f32(&self.pending).map_err(failed)?;
-            let complete = self.pending.len() == self.step;
-            self.steps.push(Step {
-                energy: if complete {
-                    energy(meter.loudness_window(100).map_err(failed)?) as f32
-                } else {
-                    0.0
-                },
-                peak: meter.prev_true_peak(0).map_err(failed)? as f32,
-            });
+    pub(crate) fn finish(mut self) -> Result<Vec<f32>, RenderBlocker> {
+        if let Some(measure) = &mut self.measure
+            && !self.pending.is_empty()
+        {
+            self.values.push(measure(&self.pending)?);
         }
-        self.pending.clear();
-        Ok(())
+        Ok(self.values)
     }
-    pub(crate) fn finish(
-        mut self,
-        fingerprint: &str,
-        grid: SourceTimebase,
-    ) -> Result<LoudnessProfile, RenderBlocker> {
-        if !self.pending.is_empty() {
-            self.measure()?;
+}
+
+/// The interpolation filter `ebur128` 0.1.11 measures true peaks with, eight outputs at a time.
+/// Every output adds its taps in the same order, so the peaks keep their bits. A test compares
+/// the two.
+struct PeakFilter<const TAPS: usize, const FACTOR: usize> {
+    /// For each interpolated position, the weight of the newest sample first.
+    phases: [[f32; TAPS]; FACTOR],
+    /// The samples the next output still reaches back to, then the current ones.
+    samples: Vec<f32>,
+}
+impl<const TAPS: usize, const FACTOR: usize> PeakFilter<TAPS, FACTOR> {
+    fn new() -> Self {
+        use std::f64::consts::{PI, TAU};
+        let taps = (TAPS * FACTOR) as f64;
+        Self {
+            phases: std::array::from_fn(|phase| {
+                std::array::from_fn(|tap| {
+                    let position = (tap * FACTOR + phase) as f64;
+                    let window = 0.5 * (1.0 - (TAU * position / taps).cos());
+                    let distance = position - taps / 2.0;
+                    if distance == 0.0 {
+                        window as f32
+                    } else {
+                        let angle = distance * PI / FACTOR as f64;
+                        (window * angle.sin() / angle) as f32
+                    }
+                })
+            }),
+            samples: vec![0.0; TAPS - 1],
         }
-        Ok(LoudnessProfile {
-            fingerprint: fingerprint.into(),
-            grid,
-            steps: self.steps,
-        })
+    }
+    fn peak(&mut self, step: &[f32]) -> f32 {
+        const LANES: usize = 8;
+        let mut peaks = [0.0_f32; LANES];
+        let mut raise = |values: [f32; LANES]| {
+            for (peak, value) in peaks.iter_mut().zip(values) {
+                *peak = peak.max(value.abs());
+            }
+        };
+        let (blocks, rest) = step.as_chunks::<LANES>();
+        blocks.iter().for_each(|block| raise(*block));
+        rest.iter().for_each(|sample| raise([*sample; LANES]));
+        self.samples.extend_from_slice(step);
+        for phase in &self.phases {
+            let mut start = 0;
+            while let Some(window) = self.samples.get(start..start + TAPS - 1 + LANES) {
+                let mut sums = [0.0_f32; LANES];
+                for (tap, weight) in phase.iter().enumerate() {
+                    let samples = &window[TAPS - 1 - tap..][..LANES];
+                    sums = std::array::from_fn(|lane| sums[lane] + samples[lane] * weight);
+                }
+                raise(sums);
+                start += LANES;
+            }
+            while let Some(window) = self.samples.get(start..start + TAPS) {
+                let newest_first = window.iter().rev();
+                let sum = phase
+                    .iter()
+                    .zip(newest_first)
+                    .fold(0.0, |sum, (weight, sample)| sum + sample * weight);
+                raise([sum; LANES]);
+                start += 1;
+            }
+        }
+        self.samples.drain(..step.len());
+        peaks.into_iter().fold(0.0, f32::max)
     }
 }
 fn failed(error: ebur128::Error) -> RenderBlocker {
@@ -129,6 +220,23 @@ fn failed(error: ebur128::Error) -> RenderBlocker {
 }
 
 impl LoudnessProfile {
+    /// Joins what an energy and a true peak meter measured on the same samples.
+    pub(crate) fn new(
+        fingerprint: &str,
+        grid: SourceTimebase,
+        energies: Vec<f32>,
+        peaks: Vec<f32>,
+    ) -> Self {
+        Self {
+            fingerprint: fingerprint.into(),
+            grid,
+            steps: energies
+                .into_iter()
+                .zip(peaks)
+                .map(|(energy, peak)| Step { energy, peak })
+                .collect(),
+        }
+    }
     /// A digest line, then every step. The digest also covers the recipe and the source.
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let steps: Vec<u8> = self
@@ -293,12 +401,15 @@ mod tests {
     use super::*;
 
     fn profile(rate: u32, samples: &[f32], packet: usize) -> LoudnessProfile {
-        let mut meter = LoudnessMeter::new(rate);
-        for packet in samples.chunks(packet) {
-            meter.feed(packet).unwrap();
-        }
+        let [energies, peaks] =
+            [StepMeter::energy(rate), StepMeter::true_peak(rate)].map(|mut m| {
+                for packet in samples.chunks(packet) {
+                    m.feed(packet).unwrap();
+                }
+                m.finish().unwrap()
+            });
         let grid = SourceTimebase::new(rate, samples.len() as u64).unwrap();
-        meter.finish("source", grid).unwrap()
+        LoudnessProfile::new("source", grid, energies, peaks)
     }
     fn sine(rate: u32, hz: f64, amplitude: f64, seconds: f64) -> Vec<f32> {
         (0..(f64::from(rate) * seconds) as usize)
@@ -315,6 +426,32 @@ mod tests {
             let tone = profile(rate, &sine(rate, 997.0, 1.0, 5.0), 4_001);
             let lufs = integrated(&tone.steps).unwrap();
             assert!((lufs + 3.01).abs() < 0.05, "{rate} Hz reads {lufs}");
+        }
+    }
+
+    #[test]
+    fn true_peaks_have_the_bits_of_ebur128_at_every_oversampling() {
+        let mut noise = 7_u32;
+        let samples: Vec<f32> = (0..50_003)
+            .map(|i| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (noise >> 8) as f32 / 8_388_608.0 * (i as f32 * 0.001).sin()
+            })
+            .collect();
+        for rate in [16_000, 44_100, 48_000, 96_000, 192_000] {
+            let mut meter =
+                ebur128::EbuR128::new(1, rate, ebur128::Mode::M | ebur128::Mode::TRUE_PEAK)
+                    .unwrap();
+            let expected: Vec<_> = samples
+                .chunks(step_frames(rate))
+                .map(|step| {
+                    meter.add_frames_f32(step).unwrap();
+                    (meter.prev_true_peak(0).unwrap() as f32).to_bits()
+                })
+                .collect();
+            let measured = profile(rate, &samples, 4_097).steps;
+            let measured: Vec<_> = measured.iter().map(|step| step.peak.to_bits()).collect();
+            assert_eq!(measured, expected, "{rate}");
         }
     }
 
