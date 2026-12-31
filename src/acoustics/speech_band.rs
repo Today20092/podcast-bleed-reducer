@@ -4,8 +4,10 @@ use std::{ops::Range, sync::atomic::AtomicBool};
 
 const BAND_FRAME: usize = 256; // 32 ms at 8 kHz.
 const BLOCK_FRAMES: usize = 8;
-/// Blocks filtered and correlated together; about 16 s, so fan-out costs stay negligible.
-const BATCH_BLOCKS: usize = 64;
+/// Blocks filtered and correlated together; about 65 s, so fan-out costs stay negligible.
+const BATCH_BLOCKS: usize = 256;
+/// Blocks one worker correlates at a time.
+const PAIR_BLOCKS: usize = 8;
 const MAX_LAG: isize = 96; // 12 ms at 8 kHz, either polarity and direction.
 const MIN_BLOCK_POWER: f64 = 1e-10;
 const MIN_DELAY_CORR: f32 = 0.25;
@@ -185,8 +187,20 @@ impl SpeechBandFacts {
                 Ok(())
             })?;
             let bands: Vec<_> = tracks.iter().map(|track| &track.band).collect();
-            try_map(&mut pairs, |pair| {
-                for (a, b) in bands[pair.a].iter().zip(bands[pair.b]) {
+            let work: Vec<_> = pairs
+                .iter()
+                .enumerate()
+                .flat_map(|(index, pair)| {
+                    let (a, b) = (bands[pair.a], bands[pair.b]);
+                    a.chunks(PAIR_BLOCKS)
+                        .zip(b.chunks(PAIR_BLOCKS))
+                        .map(move |blocks| (index, blocks))
+                })
+                .collect();
+            let correlated = try_map(work, |(index, (a, b))| {
+                let mut explained = Vec::with_capacity(PAIR_BLOCKS * BLOCK_FRAMES);
+                let mut block_lags = Vec::with_capacity(PAIR_BLOCKS);
+                for (a, b) in a.iter().zip(b) {
                     check_cancelled(cancelled)?;
                     // ponytail: one lag per 256 ms block; faster-moving microphones
                     // need shorter blocks or multiple lag candidates.
@@ -209,15 +223,20 @@ impl SpeechBandFacts {
                     for frame in 0..a.len().div_ceil(BAND_FRAME) {
                         let left = (frame * BAND_FRAME).saturating_sub(BAND_FRAME);
                         let right = ((frame + 2) * BAND_FRAME).min(a.len());
-                        let explained = (lag - 1..=lag + 1)
-                            .map(|l| correlation(a, b, left, right, l, 1))
-                            .fold(0.0_f32, f32::max);
-                        pair.explained.push(explained);
+                        explained.push(
+                            (lag - 1..=lag + 1)
+                                .map(|l| correlation(a, b, left, right, l, 1))
+                                .fold(0.0_f32, f32::max),
+                        );
                     }
-                    pair.block_lags.push(refine_block_lag(a, b, &candidates));
+                    block_lags.push(refine_block_lag(a, b, &candidates));
                 }
-                Ok(())
+                Ok((index, explained, block_lags))
             })?;
+            for (index, explained, block_lags) in correlated {
+                pairs[index].explained.extend(explained);
+                pairs[index].block_lags.extend(block_lags);
+            }
         }
         let levels: Vec<_> = tracks.into_iter().map(|track| track.levels).collect();
         if levels.iter().flatten().any(|x| !x.is_finite()) {
