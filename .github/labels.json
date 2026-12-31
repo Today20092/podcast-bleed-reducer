@@ -55,6 +55,11 @@
     "description": "Requires human implementation"
   },
   {
+    "name": "duplicate-crash",
+    "color": "cfd3d7",
+    "description": "Same crash signature as an earlier open issue"
+  },
+  {
     "name": "wontfix",
     "color": "ffffff",
     "description": "Will not be actioned"

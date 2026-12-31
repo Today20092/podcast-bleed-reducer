@@ -299,7 +299,7 @@ impl Diagnostics {
         };
         let version = env!("CARGO_PKG_VERSION");
         let version_family = version_family(version);
-        let signature = crash_signature(&version_family, &class, &site);
+        let signature = crash_signature(&version_family, &class, &site, &app_frames, &message);
         let (commit, tag) = build_identity();
         let record = CrashRecord {
             schema_version: 1,
@@ -635,11 +635,213 @@ pub fn version_family(version: &str) -> String {
     }
 }
 
-/// Stable crash signature from version family, error class and crash site.
-pub fn crash_signature(version_family: &str, error_class: &str, site: &str) -> String {
+/// Grouping tag shown in reports, issue titles and issue bodies.
+pub fn crash_tag(signature: &str) -> String {
+    format!("[crash:{signature}]")
+}
+
+/// Prefilled GitHub issue title and body for a report, marking the crash signature when known.
+pub fn issue_prefill(title: &str, body: &str, signature: Option<&str>) -> (String, String) {
+    let Some(signature) = signature.map(str::trim).filter(|value| !value.is_empty()) else {
+        return (title.to_owned(), body.to_owned());
+    };
+    let tag = crash_tag(signature);
+    let title = title.trim();
+    let title = if title.is_empty() {
+        tag.clone()
+    } else if title.starts_with(&tag) {
+        title.to_owned()
+    } else {
+        format!("{tag} {title}")
+    };
+    let body = if body.contains(&tag) {
+        body.to_owned()
+    } else {
+        let body = body.trim_end();
+        if body.is_empty() {
+            format!("### Crash signature\n\n{tag}\n")
+        } else {
+            format!("{body}\n\n### Crash signature\n\n{tag}\n")
+        }
+    };
+    (title, body)
+}
+
+/// Stable crash signature from version family, error class, crash site, application stack
+/// frames and normalized message kind. Addresses, offsets, symbol hashes and timestamps do
+/// not change it.
+pub fn crash_signature(
+    version_family: &str,
+    error_class: &str,
+    site: &str,
+    app_frames: &[String],
+    message: &str,
+) -> String {
+    let site = normalize_signature_frame(site);
+    let frames = app_frames
+        .iter()
+        .map(|frame| normalize_signature_frame(frame))
+        .filter(|frame| !frame.is_empty())
+        .take(APP_FRAME_LIMIT)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let kind = message_kind(message);
     crate::storage::sha256_hex(format!(
-        "cleanslate-crash-v1\n{version_family}\n{error_class}\n{site}"
+        "cleanslate-crash-v2\n{version_family}\n{error_class}\n{site}\n{frames}\n{kind}"
     ))
+}
+
+fn normalize_signature_frame(frame: &str) -> String {
+    let text = normalize_slashes(frame.trim());
+    let text = replace_timestamps(&text);
+    let text = replace_hex_literals(&text);
+    let text = strip_symbol_hash(&text);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn message_kind(message: &str) -> String {
+    let text = replace_timestamps(message);
+    let text = replace_hex_literals(&text);
+    let mut out = String::new();
+    let mut in_digits = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push_str("<n>");
+                in_digits = true;
+            }
+        } else {
+            in_digits = false;
+            out.push(ch);
+        }
+    }
+    let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    bound(&collapsed, 200)
+}
+
+fn replace_hex_literals(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < text.len() {
+        let is_hex = bytes[index..].starts_with(b"0x") || bytes[index..].starts_with(b"0X");
+        if is_hex {
+            let start = index;
+            index += 2;
+            while index < bytes.len() && bytes[index].is_ascii_hexdigit() {
+                index += 1;
+            }
+            if index > start + 2 {
+                out.push_str("<addr>");
+                continue;
+            }
+            out.push_str(&text[start..index]);
+            continue;
+        }
+        let ch = text[index..].chars().next().expect("char boundary");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+fn strip_symbol_hash(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find("::h") {
+        let after = index + 3;
+        let hash_len = rest[after..]
+            .bytes()
+            .take_while(|byte| byte.is_ascii_hexdigit())
+            .count();
+        if (8..=20).contains(&hash_len) {
+            out.push_str(&rest[..index]);
+            rest = &rest[after + hash_len..];
+        } else {
+            out.push_str(&rest[..after]);
+            rest = &rest[after..];
+        }
+    }
+    out.push_str(rest);
+    if let Some(index) = out.find(".llvm.") {
+        out.truncate(index);
+    }
+    out
+}
+
+fn replace_timestamps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < text.len() {
+        if text.as_bytes()[index].is_ascii_digit()
+            && let Some(length) = timestamp_len(&text[index..])
+        {
+            out.push_str("<timestamp>");
+            index += length;
+            continue;
+        }
+        let ch = text[index..].chars().next().expect("char boundary");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+fn timestamp_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let digit = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_digit);
+    // Date or date-time: YYYY-MM-DD[T HH:MM:SS(.fff)?Z|+HH:MM].
+    if digit(0) && digit(1) && digit(2) && digit(3) && bytes.get(4) == Some(&b'-') {
+        if !(digit(5) && digit(6) && bytes.get(7) == Some(&b'-') && digit(8) && digit(9)) {
+            return None;
+        }
+        let mut length = 10;
+        if matches!(bytes.get(10), Some(b'T' | b't' | b' ')) && digit(11) && digit(12) {
+            let time_len = clock_len(&bytes[11..])?;
+            length = 11 + time_len;
+            if bytes.get(length) == Some(&b'.') {
+                let mut fraction = length + 1;
+                while digit(fraction) {
+                    fraction += 1;
+                }
+                if fraction > length + 1 {
+                    length = fraction;
+                }
+            }
+            if matches!(bytes.get(length), Some(b'Z' | b'z')) {
+                length += 1;
+            } else if matches!(bytes.get(length), Some(b'+' | b'-'))
+                && digit(length + 1)
+                && digit(length + 2)
+                && bytes.get(length + 3) == Some(&b':')
+                && digit(length + 4)
+                && digit(length + 5)
+            {
+                length += 6;
+            }
+        }
+        return Some(length);
+    }
+    // Time only: HH:MM:SS.
+    let time_len = clock_len(bytes)?;
+    Some(time_len)
+}
+
+fn clock_len(bytes: &[u8]) -> Option<usize> {
+    let digit = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_digit);
+    if digit(0)
+        && digit(1)
+        && bytes.get(2) == Some(&b':')
+        && digit(3)
+        && digit(4)
+        && bytes.get(5) == Some(&b':')
+        && digit(6)
+        && digit(7)
+    {
+        Some(8)
+    } else {
+        None
+    }
 }
 
 fn build_identity() -> (Option<String>, Option<String>) {
@@ -1137,6 +1339,94 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[inline(never)]
+    fn fatal_at_fixture_site(diagnostics: &Diagnostics) -> CrashRecord {
+        let path = diagnostics
+            .record_fatal("engine-start", "Engine start failed for <recording>")
+            .unwrap();
+        read_crash_record(&path).unwrap()
+    }
+
+    #[test]
+    fn same_crash_has_same_signature_across_runs_and_different_classes_differ() {
+        let dir_a = temp_dir("signature-a");
+        let dir_b = temp_dir("signature-b");
+        let diagnostics_a = Diagnostics::open(&dir_a).unwrap();
+        let diagnostics_b = Diagnostics::open(&dir_b).unwrap();
+        let mut records = Vec::new();
+        for _ in 0..2 {
+            records.push(fatal_at_fixture_site(&diagnostics_a));
+        }
+        records.push(fatal_at_fixture_site(&diagnostics_b));
+        assert_eq!(records[0].signature, records[1].signature);
+        assert_eq!(records[0].signature, records[2].signature);
+        assert_eq!(records[0].signature.len(), 64);
+        let other_class = diagnostics_a
+            .record_fatal("export", "Engine start failed for <recording>")
+            .unwrap();
+        let other_class = read_crash_record(&other_class).unwrap();
+        assert_ne!(records[0].signature, other_class.signature);
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn crash_signature_ignores_addresses_timestamps_and_symbol_hashes() {
+        let frames_a = vec![
+            "0: rust_app::audio::mix::h0123456789abcdef | at src/audio/mix.rs:42:7".to_owned(),
+            "1: rust_app::render::run | at src/render.rs:9:1".to_owned(),
+        ];
+        let frames_b = vec![
+            "0: rust_app::audio::mix::hfedcba9876543210 | at src/audio/mix.rs:42:7".to_owned(),
+            "1: rust_app::render::run | at src/render.rs:9:1".to_owned(),
+        ];
+        let message_a = "timed out after 120 ms at 0x7ffde000 on 2026-12-31T10:00:00Z";
+        let message_b = "timed out after 480 ms at 0x7ffdf123 on 2026-12-31T11:22:33.250Z";
+        let signature_a =
+            crash_signature("2.0", "panic", "src/audio/mix.rs:42", &frames_a, message_a);
+        let signature_b =
+            crash_signature("2.0", "panic", "src/audio/mix.rs:42", &frames_b, message_b);
+        assert_eq!(signature_a, signature_b);
+
+        let other_site =
+            crash_signature("2.0", "panic", "src/audio/mix.rs:99", &frames_a, message_a);
+        assert_ne!(signature_a, other_site);
+        let other_frames = crash_signature(
+            "2.0",
+            "panic",
+            "src/audio/mix.rs:42",
+            &frames_a[..1],
+            message_a,
+        );
+        assert_ne!(signature_a, other_frames);
+        let other_kind = crash_signature(
+            "2.0",
+            "panic",
+            "src/audio/mix.rs:42",
+            &frames_a,
+            "out of memory",
+        );
+        assert_ne!(signature_a, other_kind);
+        let other_class =
+            crash_signature("2.0", "error", "src/audio/mix.rs:42", &frames_a, message_a);
+        assert_ne!(signature_a, other_class);
+    }
+
+    #[test]
+    fn crash_tag_and_issue_prefill_expose_the_signature() {
+        let signature = "a".repeat(64);
+        assert_eq!(crash_tag(&signature), format!("[crash:{signature}]"));
+        let (title, body) = issue_prefill("App closes on export", "", Some(&signature));
+        assert_eq!(title, format!("[crash:{signature}] App closes on export"));
+        assert!(body.contains(&format!("[crash:{signature}]")), "{body}");
+        let (same_title, same_body) = issue_prefill(&title, &body, Some(&signature));
+        assert_eq!(same_title, title);
+        assert_eq!(same_body, body);
+        let (plain_title, plain_body) = issue_prefill("Title", "Body", None);
+        assert_eq!(plain_title, "Title");
+        assert_eq!(plain_body, "Body");
+    }
+
     #[test]
     fn diagnostic_bundle_zip_is_redacted_text_with_manifest_fields_and_preview() {
         use std::io::Read as _;
@@ -1223,6 +1513,10 @@ mod tests {
         assert!(manifest.get("commit").is_some());
         assert_eq!(manifest["crash_included"], true);
         assert_eq!(manifest["crash_signature"], record.signature.as_str());
+        assert_eq!(
+            manifest["crash_tag"],
+            format!("[crash:{}]", record.signature).as_str()
+        );
         let listed: Vec<&str> = manifest["files"]
             .as_array()
             .unwrap()
@@ -1266,12 +1560,21 @@ mod tests {
         // Only the newest crash is included.
         let crash = &entries["crash.txt"];
         assert!(crash.contains(&record.signature), "{crash}");
+        assert!(
+            crash.contains(&format!("Signature: [crash:{}]", record.signature)),
+            "{crash}"
+        );
         assert!(crash.contains("Error class: startup"), "{crash}");
         assert!(!crash.contains("Error class: offline-update"), "{crash}");
         assert_eq!(crash.matches("Signature:").count(), 1, "{crash}");
         assert!(crash.contains("Application frames:"), "{crash}");
 
         let preview = bundle.preview();
+        assert_eq!(bundle.signature(), Some(record.signature.as_str()));
+        assert!(
+            preview.contains(&format!("Crash signature: [crash:{}]", record.signature)),
+            "{preview}"
+        );
         for (name, text) in &entries {
             assert!(preview.contains(name), "{name} missing from preview");
             assert!(

@@ -1,6 +1,8 @@
 import { pathToFileURL } from 'node:url';
 
 export const NEEDS_INFO_MARKER = '<!-- cleanslate-triage:needs-info -->';
+export const DUPLICATE_CRASH_MARKER = '<!-- cleanslate-triage:duplicate-crash -->';
+export const DUPLICATE_CRASH_LABEL = 'duplicate-crash';
 export const PRIVACY_NOTE =
   'The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it.';
 export const SUPPORT_INTAKE_URL =
@@ -90,6 +92,116 @@ export function hasNeedsInfoComment(comments) {
   });
 }
 
+export function hasDuplicateCrashComment(comments) {
+  return comments.some((comment) => {
+    const body = typeof comment === 'string' ? comment : comment?.body ?? '';
+    return body.includes(DUPLICATE_CRASH_MARKER);
+  });
+}
+
+const CRASH_TAG = /\[crash:([0-9a-f]{64})\]/i;
+const RAW_SIGNATURE = /\b([0-9a-f]{64})\b/i;
+
+function signatureFromText(text) {
+  if (typeof text !== 'string') return null;
+  const match = CRASH_TAG.exec(text) ?? RAW_SIGNATURE.exec(text);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function crashSignatureFromIssue({ title = '', body = '' } = {}) {
+  const tagged = CRASH_TAG.exec(typeof title === 'string' ? title : '');
+  if (tagged) return tagged[1].toLowerCase();
+  if (typeof body === 'string') {
+    const bodyTag = CRASH_TAG.exec(body);
+    if (bodyTag) return bodyTag[1].toLowerCase();
+  }
+  const fields = fieldsFromBody(body);
+  const value =
+    field(fields, 'Crash signature (optional)') || field(fields, 'Crash signature');
+  return signatureFromText(value);
+}
+
+function buildDuplicateCrashComment(targetNumber) {
+  return [
+    DUPLICATE_CRASH_MARKER,
+    `This crash signature already has an open report: #${targetNumber}. Please add new details there instead.`,
+    '',
+    'This issue stays open; the maintainer decides whether to close it as a duplicate.',
+  ].join('\n');
+}
+
+export function planCrashDuplicate({
+  signature,
+  issueNumber,
+  openIssues = [],
+  labels = [],
+  comments = [],
+}) {
+  const empty = { signature: signature ?? null, duplicateOf: null, addLabels: [], comment: null };
+  if (!signature || hasDuplicateCrashComment(comments)) return empty;
+  const first = openIssues
+    .filter(
+      (issue) =>
+        Number.isInteger(issue?.number) &&
+        issue.number !== issueNumber &&
+        !issue.pull_request &&
+        (issue.state === undefined || issue.state === 'open'),
+    )
+    .filter(
+      (issue) =>
+        crashSignatureFromIssue({ title: issue.title ?? '', body: issue.body ?? '' }) ===
+        signature,
+    )
+    .sort((a, b) => a.number - b.number)[0];
+  if (!first) return empty;
+  return {
+    signature,
+    duplicateOf: first.number,
+    addLabels: labels.includes(DUPLICATE_CRASH_LABEL) ? [] : [DUPLICATE_CRASH_LABEL],
+    comment: buildDuplicateCrashComment(first.number),
+  };
+}
+
+async function searchOpenIssuesForSignature({ request, repo, signature }) {
+  const query = `repo:${repo} is:issue is:open in:title,body "${signature}"`;
+  const items = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const result = await request(
+      'GET',
+      `/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=${page}`,
+    );
+    const batch = result?.items ?? [];
+    items.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return items;
+}
+
+async function listOpenIssues({ request, repo }) {
+  const items = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const batch = await request('GET', `/repos/${repo}/issues?state=open&per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) break;
+    items.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return items;
+}
+
+async function findOpenIssuesForSignature({ request, repo, signature, warn }) {
+  try {
+    return await searchOpenIssuesForSignature({ request, repo, signature });
+  } catch (error) {
+    warn(`Crash signature search failed; listing open issues instead: ${error.message}`);
+  }
+  try {
+    return await listOpenIssues({ request, repo });
+  } catch (error) {
+    warn(`Could not list open issues for crash grouping: ${error.message}`);
+    return [];
+  }
+}
+
 function buildNeedsInfoComment(missing) {
   const items = missing.map((key) => `- [ ] ${REQUEST_TEXT[key]}`).join('\n');
   return [
@@ -105,8 +217,9 @@ function buildNeedsInfoComment(missing) {
   ].join('\n');
 }
 
-export function planTriage({ body, labels = [], comments = [] }) {
+export function planTriage({ title = '', body, labels = [], comments = [] }) {
   const fields = fieldsFromBody(body);
+  const crashSignature = crashSignatureFromIssue({ title, body });
   const isBugReport = [
     FIELD.steps,
     FIELD.expected,
@@ -123,6 +236,7 @@ export function planTriage({ body, labels = [], comments = [] }) {
       addLabels: [],
       removeLabels: [],
       comment: null,
+      crashSignature,
     };
   }
 
@@ -162,6 +276,7 @@ export function planTriage({ body, labels = [], comments = [] }) {
     addLabels: [...add].filter((label) => !remove.has(label)),
     removeLabels: [...remove],
     comment,
+    crashSignature,
   };
 }
 
@@ -212,11 +327,36 @@ export async function runTriage({
   const labels = (issue.labels ?? []).map((label) =>
     typeof label === 'string' ? label : label.name,
   );
-  const plan = planTriage({ body: issue.body ?? '', labels, comments });
+  const plan = planTriage({ title: issue.title ?? '', body: issue.body ?? '', labels, comments });
 
-  if (plan.addLabels.length > 0) {
+  let duplicate = {
+    signature: plan.crashSignature,
+    duplicateOf: null,
+    addLabels: [],
+    comment: null,
+  };
+  if (plan.crashSignature && issue.state !== 'closed' && !hasDuplicateCrashComment(comments)) {
+    const openIssues = await findOpenIssuesForSignature({
+      request,
+      repo,
+      signature: plan.crashSignature,
+      warn: (message) => console.warn(message),
+    });
+    duplicate = planCrashDuplicate({
+      signature: plan.crashSignature,
+      issueNumber,
+      openIssues,
+      labels,
+      comments,
+    });
+  }
+
+  const addLabels = [...new Set([...plan.addLabels, ...duplicate.addLabels])].filter(
+    (label) => !plan.removeLabels.includes(label),
+  );
+  if (addLabels.length > 0) {
     await request('POST', `/repos/${repo}/issues/${issueNumber}/labels`, {
-      labels: plan.addLabels,
+      labels: addLabels,
     });
   }
   for (const label of plan.removeLabels) {
@@ -230,18 +370,25 @@ export async function runTriage({
       body: plan.comment,
     });
   }
+  if (duplicate.comment) {
+    await request('POST', `/repos/${repo}/issues/${issueNumber}/comments`, {
+      body: duplicate.comment,
+    });
+  }
 
   console.log(
     JSON.stringify({
       issue: issueNumber,
       areaLabel: plan.areaLabel,
       missing: plan.missing,
-      addLabels: plan.addLabels,
+      addLabels,
       removeLabels: plan.removeLabels,
-      commented: Boolean(plan.comment),
+      commented: Boolean(plan.comment || duplicate.comment),
+      crashSignature: plan.crashSignature,
+      duplicateOf: duplicate.duplicateOf,
     }),
   );
-  return plan;
+  return { ...plan, addLabels, duplicateOf: duplicate.duplicateOf, duplicateComment: duplicate.comment };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

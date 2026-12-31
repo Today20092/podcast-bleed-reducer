@@ -17,7 +17,7 @@ The folder holds:
 - `clean.log`, `clean.log.1`, `clean.log.2`: the current and two rotated logs. Each file is capped at 256 KiB; older rotated files are deleted at startup and on rotation.
 - `crashes/crash-<timestamp>-<pid>-<attempt>-<signature>.json`: one record per Rust panic or explicit fatal error. At most 20 records are kept, and records older than 30 days are deleted at startup.
 
-A crash record contains the app version, version family, OS and architecture, commit or tag when available, error class, redacted message, redacted panic location, a stable crash signature, application stack frames, the full redacted backtrace and a copy of the latest 64 breadcrumbs. The signature is a SHA-256 hash of the version family (major.minor), error class and crash site, so the same crash keeps the same signature across repeated runs and patch releases, while different sites differ.
+A crash record contains the app version, version family, OS and architecture, commit or tag when available, error class, redacted message, redacted panic location, a stable crash signature, application stack frames, the full redacted backtrace and a copy of the latest 64 breadcrumbs. The signature is a SHA-256 hash of the version family (major.minor), error class, crash site, application stack frames and normalized message kind (digits, timestamps, memory addresses and symbol hashes are normalized out). The same crash keeps the same signature across repeated runs and patch releases, different crash sites differ, and addresses or timestamps never change it. Reports show the signature as `[crash:<signature>]`; the engine exposes that tag and the prefilled issue title/body helper (`crash_tag`, `issue_prefill`).
 
 The breadcrumb ring buffer keeps the latest 64 high-level actions with a time offset, kind, outcome and optional duration: import, analysis, export, project open/save and settings changed by name only. It never stores audio, file contents or free text the user typed.
 
@@ -50,11 +50,11 @@ The engine turns the local diagnostic record into one text-only zip. It never co
 
 | Entry | Contents |
 | --- | --- |
-| `manifest.json` | `bundle_format_version` (`1`), `created_utc` (UTC ISO timestamp), `app_version`, `version_family`, `commit` and `tag` (or `null`), `os`, `arch`, `installation` (`release-package`, `built-from-source` or `unknown`), `crash_included`, `crash_signature` (or `null`), and the list of `files` in the zip. |
+| `manifest.json` | `bundle_format_version` (`1`), `created_utc` (UTC ISO timestamp), `app_version`, `version_family`, `commit` and `tag` (or `null`), `os`, `arch`, `installation` (`release-package`, `built-from-source` or `unknown`), `crash_included`, `crash_signature` and `crash_tag` (`[crash:<signature>]`) or `null`, and the list of `files` in the zip. |
 | `environment.txt` | Version summary with build commit when known, platform (`os (arch)`), graphics backend and adapter, window scale, display refresh when available (otherwise `unavailable`), and installation type. |
 | `log.txt` | Tail of the current and rotated redacted logs, capped at 128 KiB. |
 | `breadcrumbs.txt` | Latest 64 redacted high-level actions with elapsed time, kind, outcome and optional duration. When the live buffer is empty or only has the startup marker (for example in the CLI fallback after a restart), the newest crash record's breadcrumb copy is used. |
-| `crash.txt` | Only the newest crash record, when one exists: timestamp, version, platform, error class, signature, redacted message and location, application frames and redacted backtrace. Omitted when there is no crash record. |
+| `crash.txt` | Only the newest crash record, when one exists: timestamp, version, platform, error class, signature as `Signature: [crash:<signature>]`, redacted message and location, application frames and redacted backtrace. Omitted when there is no crash record. The plain-text preview (also the copied report text) puts `Crash signature: [crash:<signature>]` at the top when a crash is included. |
 | `timings.txt` | Recent `analysis` and `export` breadcrumbs that have a duration, with outcome and duration in milliseconds, or a line saying none were recorded. |
 
 The whole zip is capped at 512 KiB (each entry has its own smaller cap), and the bundle is built from the already-redacted files under the diagnostic folder, so the same privacy rules apply.

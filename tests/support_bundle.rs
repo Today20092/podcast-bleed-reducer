@@ -152,6 +152,11 @@ fn library_bundle_from_disk_state_redacts_preview_and_honors_caps() {
     assert_eq!(manifest["bundle_format_version"], BUNDLE_FORMAT_VERSION);
     assert_eq!(manifest["crash_included"], true);
     assert_eq!(manifest["crash_signature"].as_str().map(str::len), Some(64));
+    let signature = manifest["crash_signature"].as_str().unwrap();
+    let tag = format!("[crash:{signature}]");
+    assert_eq!(manifest["crash_tag"], tag.as_str());
+    assert!(entries["crash.txt"].contains(&tag));
+    assert!(bundle.preview().contains(&tag));
     assert_eq!(manifest["os"], std::env::consts::OS);
     assert_eq!(manifest["arch"], std::env::consts::ARCH);
     assert_eq!(manifest["app_version"], env!("CARGO_PKG_VERSION"));
@@ -212,6 +217,8 @@ fn cli_writes_bundle_prints_preview_and_uses_clear_exit_codes() {
     assert!(manifest["installation"].as_str().is_some());
     assert!(manifest["created_utc"].as_str().unwrap().ends_with('Z'));
     assert_eq!(manifest["crash_signature"].as_str().map(str::len), Some(64));
+    let signature = manifest["crash_signature"].as_str().unwrap();
+    assert!(stdout.contains(&format!("Crash signature: [crash:{signature}]")));
     for (name, text) in &entries {
         assert!(
             stdout.contains(text.as_str()),

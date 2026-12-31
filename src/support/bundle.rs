@@ -12,8 +12,8 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    Breadcrumb, CrashRecord, Diagnostics, LOG_MAX_FILES, LOG_NAME, build_identity, current,
-    package_manifest, read_crash_record, utc_iso_now, version_family,
+    Breadcrumb, CrashRecord, Diagnostics, LOG_MAX_FILES, LOG_NAME, build_identity, crash_tag,
+    current, package_manifest, read_crash_record, utc_iso_now, version_family,
 };
 
 /// Version of the bundle layout and manifest fields.
@@ -39,6 +39,7 @@ pub struct BundleFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticBundle {
     files: Vec<BundleFile>,
+    signature: Option<String>,
 }
 
 impl DiagnosticBundle {
@@ -47,9 +48,17 @@ impl DiagnosticBundle {
         &self.files
     }
 
+    /// Crash signature of the included crash record, when there is one.
+    pub fn signature(&self) -> Option<&str> {
+        self.signature.as_deref()
+    }
+
     /// Readable text of every entry, exactly as it appears in the zip.
     pub fn preview(&self) -> String {
         let mut out = String::from("CleanSlate diagnostic bundle preview\n");
+        if let Some(signature) = &self.signature {
+            let _ = writeln!(out, "Crash signature: {}", crash_tag(signature));
+        }
         for file in &self.files {
             let _ = write!(out, "\n=== {} ===\n{}", file.name, file.text);
             if !out.ends_with('\n') {
@@ -165,6 +174,7 @@ pub fn build_bundle(
         installation,
         crash_included: crash.is_some(),
         crash_signature: crash.as_ref().map(|record| record.signature.clone()),
+        crash_tag: crash.as_ref().map(|record| crash_tag(&record.signature)),
         files: names,
     };
     let manifest_text = serde_json::to_string_pretty(&manifest)
@@ -198,7 +208,10 @@ pub fn build_bundle(
         name: "timings.txt",
         text: timings_report(&breadcrumbs),
     });
-    DiagnosticBundle { files }
+    DiagnosticBundle {
+        files,
+        signature: crash.as_ref().map(|record| record.signature.clone()),
+    }
 }
 
 /// CLI entry point: `rust-app --diagnostic-bundle <path>` prints the preview and writes the zip.
@@ -286,6 +299,7 @@ struct Manifest {
     installation: &'static str,
     crash_included: bool,
     crash_signature: Option<String>,
+    crash_tag: Option<String>,
     files: Vec<&'static str>,
 }
 
@@ -368,7 +382,7 @@ fn crash_report(record: &CrashRecord) -> String {
     }
     let _ = writeln!(out, "Platform: {} ({})", record.os, record.arch);
     let _ = writeln!(out, "Error class: {}", record.error_class);
-    let _ = writeln!(out, "Signature: {}", record.signature);
+    let _ = writeln!(out, "Signature: {}", crash_tag(&record.signature));
     let _ = writeln!(out, "Message:\n{}", record.message);
     if let Some(location) = &record.location {
         let _ = writeln!(out, "Location: {location}");
@@ -476,6 +490,7 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
         assert_eq!(manifest["crash_included"], false);
         assert!(manifest["crash_signature"].is_null());
+        assert!(manifest["crash_tag"].is_null());
         assert!(files["timings.txt"].contains("No recent analysis or export timings"));
         assert!(files["breadcrumbs.txt"].contains("No recent breadcrumbs recorded"));
         let _ = fs::remove_dir_all(&dir);

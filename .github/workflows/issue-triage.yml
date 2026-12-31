@@ -1,7 +1,8 @@
 name: Issue triage
 
-# Labels incoming bug reports by app stage and asks once for missing
-# reproduction details or bundle confirmation.
+# Labels incoming bug reports by app stage, asks once for missing
+# reproduction details or bundle confirmation, and links issues that
+# share a crash signature to the first open report without closing them.
 on:
   issues:
     types: [opened, edited]
