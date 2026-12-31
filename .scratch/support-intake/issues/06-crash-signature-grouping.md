@@ -1,6 +1,6 @@
 # Crash-signature grouping
 
-Status: claimed
+Status: done
 Assignee: t3/406caed8
 Readiness: ready-for-agent
 Type: feature
