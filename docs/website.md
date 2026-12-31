@@ -36,7 +36,7 @@ A page lists sections; sections use layout parts and data. Follow this when you 
 | `src/data/hero-clip.json` | Per-column levels and gain of the hero clip, made by `scripts/make-hero-clip.py` |
 | `src/lib/` | Plain TypeScript: `releases.ts` (API, parsing, downloads), `demo-lanes.ts` (hero lanes from the real clip), tests |
 | `src/styles/` | `tokens.css` (all colors), `global.css` (fonts, base, `.band`, `.button`) |
-| `src/assets/` | Images Astro optimizes (the editor screenshot) |
+| `../docs/images/cleanslate-2-*.png`, `../docs/diagrams/workflow-dark.svg` | The README and website share two screenshots and the four workflow illustrations. Check the speaker panel crop and SVG view boxes when replacing them. |
 | `public/` | Copied unchanged: favicon, `og.png`, `clip/` (hero audio) |
 | `scripts/make-hero-clip.py` | Rebuilds the hero clip and its levels from a recording and its CleanSlate export |
 

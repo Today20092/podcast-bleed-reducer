@@ -1,39 +1,84 @@
 ---
 import { Image } from 'astro:assets';
-import editor from '@/assets/editor-overview.png';
+import editor from '../../../../docs/images/cleanslate-2-listen.png';
+import example from '../../../../docs/images/cleanslate-2-check.png';
 import { docs } from '@/data/site';
 ---
 
 <section class="band" id="editor" aria-labelledby="editor-title">
   <div class="wrap">
     <header class="band-head">
-      <h2 class="band-title" id="editor-title">Hear it, then fix what it missed</h2>
-      <p class="band-lede">Click a moment it got wrong and say who speaks. It learns again from your answer.</p>
+      <h2 class="band-title" id="editor-title">Hear what changed</h2>
+      <p class="band-lede">Switch between Original and Cleaned. Choose Removed to hear just what CleanSlate turned down.</p>
     </header>
   </div>
-  <figure class="wrap shot">
-    <Image
-      src={editor}
-      widths={[800, 1400, 2000]}
-      sizes="(min-width: 76rem) 76rem, 100vw"
-      alt="The CleanSlate 2.0 window with three microphone tracks, each in its own colour. A yellow line shows the volume, and red marks where a track is turned down. Buttons switch between the original, the cleaned and the removed sound."
-      loading="lazy"
-    />
-    <figcaption>
-      CleanSlate 2.0 with a made-up podcast. <a href={editor.src}>Full size</a> · <a href={docs('docs/editor-workflow.md')}>Usage guide</a>
-    </figcaption>
-  </figure>
+  <div class="wrap shots">
+    <figure>
+      <Image src={editor} widths={[640, 960, 1440]} sizes="(min-width: 64rem) 76vw, 100vw"
+        alt="The host, guest and producer tracks in CleanSlate 2.0. A yellow line shows the volume and red shading marks reduced audio." loading="lazy" />
+      <figcaption>
+        <a href={editor.src}>Full editor view</a> · Demo podcast with synthetic voices
+      </figcaption>
+    </figure>
+    <figure class="example">
+      <div class="detail">
+        <Image src={example} alt="CleanSlate suggests Host. You can confirm with That is right or select another speaker." loading="lazy" />
+      </div>
+      <figcaption>
+        <a href={example.src}>See the full example</a> · Check who’s speaking and correct the selection.
+      </figcaption>
+    </figure>
+  </div>
+  <p class="wrap guide"><a href={docs('docs/editor-workflow.md')}>Explore the controls and shortcuts</a></p>
 </section>
 
 <style>
-  .shot {
+  .shots {
+    display: grid;
+    gap: 1.5rem;
     margin-top: clamp(2rem, 4vw, 3rem);
   }
-  .shot :global(img) {
+  figure {
+    margin: 0;
+    min-width: 0;
+  }
+  .shots figure > :global(img), .detail {
     width: 100%;
     border-radius: 10px;
     border: 1px solid var(--rule);
     box-shadow: var(--shadow);
+  }
+  /* Enlarge the example panel from the 1440 × 860 window. The link opens the full screenshot. */
+  .detail {
+    position: relative;
+    aspect-ratio: 340 / 796;
+    overflow: hidden;
+    max-width: 21rem;
+    margin-inline: auto;
+  }
+  .detail :global(img) {
+    position: absolute;
+    bottom: 0;
+    right: -6.5%;
+    max-width: none;
+    height: calc(100% * 860 / 796);
+    width: auto;
+  }
+  @media (min-width: 40rem) and (max-width: 63.999rem) {
+    .example {
+      display: grid;
+      grid-template-columns: 17rem 1fr;
+      gap: 1.5rem;
+      align-items: center;
+    }
+  }
+  @media (min-width: 64rem) {
+    .shots {
+      grid-template-columns: 3.92fr 1fr;
+    }
+  }
+  .guide {
+    margin-top: 1.5rem;
   }
   figcaption {
     margin-top: 0.9rem;
