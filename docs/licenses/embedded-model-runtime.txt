@@ -8,6 +8,7 @@ Nemotron is unavailable in this alpha distribution and is not bundled.
 
 Silero VAD 6.2 model SHA-256:
 1A153A22F4509E292A94E67D6F9B85E8DEB25B4988682B7E174C65279D8788E3
+The packages contain this model's 16 kHz weights as an encoder and a decoder file, unchanged.
 
 ======================================================================
 Silero-VAD-6.2

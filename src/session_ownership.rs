@@ -299,7 +299,7 @@ impl SessionOwnershipCache {
         feedback: &(dyn Fn(&str) + Sync),
     ) -> Result<Arc<FixedVad>, RenderBlocker> {
         let key = crate::storage::json_sha256(
-            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::storage::sha256_hex(include_bytes!("../assets/silero_vad.onnx")),"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
+            &serde_json::json!({"recipe":"silero-direct16k512-v1","model_sha256":crate::vad::MODEL_SHA256,"runtime_build":"ort2.0.0-rc.10","sources":audio.iter().map(|a|(&a.identity,a.audio_sha256())).collect::<Vec<_>>()}),
         );
         if let Some(vad) = &self.vad
             && vad.key == key
@@ -314,15 +314,9 @@ impl SessionOwnershipCache {
             .checked_mul(3)
             .and_then(|count| usize::try_from(count).ok())
             .ok_or_else(|| RenderBlocker("VAD time coordinate overflow.".into()))?;
-        let facts = crate::vad::prepare_analysis_tracks(
-            audio,
-            count,
-            &AtomicU8::new(0),
-            cancelled,
-            feedback,
-        )?;
-        if facts
-            .probabilities
+        let probabilities =
+            crate::vad::speech_probabilities(audio, count, &AtomicU8::new(0), cancelled, feedback)?;
+        if probabilities
             .iter()
             .flatten()
             .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
@@ -331,10 +325,7 @@ impl SessionOwnershipCache {
                 "Fixed VAD contains invalid probability evidence.".into(),
             ));
         }
-        Ok(Arc::new(FixedVad {
-            key,
-            probabilities: facts.probabilities,
-        }))
+        Ok(Arc::new(FixedVad { key, probabilities }))
     }
     fn install_vad(&mut self, vad: Arc<FixedVad>) {
         if self.vad.as_ref().is_none_or(|old| old.key != vad.key) {
