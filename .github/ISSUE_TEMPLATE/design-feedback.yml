@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Describe your experience even if you do not know the solution. Issues are public; redact recording names, paths and personal information from screenshots. Only share recordings with permission from everyone recorded.
+        Describe your experience even if you do not know the solution. Issues are public; redact recording names, paths and personal information from screenshots. Only share recordings with permission from everyone recorded. If the app crashed or an operation failed, use the [bug report form](https://github.com/Today20092/podcast-bleed-reducer/issues/new?template=bug-report.yml) so you can attach a diagnostic bundle.
   - type: textarea
     id: goal
     attributes:

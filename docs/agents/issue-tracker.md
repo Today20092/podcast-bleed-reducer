@@ -6,6 +6,35 @@ Public bug reports, design feedback and feature proposals enter through [GitHub 
 
 The sole active roadmap is `.scratch/offline-supervised-migration/map.md`. Its resolved architecture decisions lead to implementation issues in `.scratch/offline-supervised-editor/issues/`.
 
+## Public GitHub intake and triage
+
+Public issue forms live in `.github/ISSUE_TEMPLATE/`. Blank issues stay enabled (`config.yml`). The bug report asks for steps, expected and actual results first, then the diagnostic bundle confirmation and an optional crash signature.
+
+In the app, save the diagnostic bundle with **Help → Report a problem → Save bundle**, review the preview and attach the zip. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it. If startup fails, [support intake](../support-intake.md) documents the diagnostic folder and the engine CLI fallback (`--diagnostic-bundle <path>`). Written steps are still enough to start if no bundle can be made.
+
+`.github/workflows/issue-triage.yml` runs `.github/scripts/triage-issue.mjs` when an issue is opened or edited:
+
+- It maps the form's **Where does the problem occur?** answer to one `area:*` label and replaces a previous area label when the stage changes.
+- On a bug report, if steps, expected, actual or the bundle confirmation is missing, it adds `needs-info` and posts one checklist comment marked `<!-- cleanslate-triage:needs-info -->`. Later edits do not repeat the comment.
+- When those fields are filled, it removes `needs-info`. Blank issues and other templates are left alone.
+
+Area labels follow the app stages:
+
+| Form stage | Label |
+| --- | --- |
+| Installation or startup; Import or project loading | `area:import-startup` |
+| Playback | `area:playback` |
+| Speaker examples or analysis | `area:analysis` |
+| Gain curve or other UI | `area:editing-ui` |
+| Project saving | `area:saving` |
+| Export | `area:export` |
+| Diagnostics, crash report or bundle | `area:diagnostics` |
+| Other or unknown | none |
+
+Public issues also use the triage labels in [triage-labels.md](triage-labels.md): `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` and `wontfix`.
+
+The canonical label list is `.github/labels.json`. A maintainer creates or updates the labels on GitHub with `node .github/scripts/sync-labels.mjs` (add `--repo owner/name` when `GITHUB_REPOSITORY` is unset; it uses `gh` authentication). Run the action tests locally with `node --test .github/scripts/test-triage-issue.mjs`.
+
 ## Conventions
 
 - One feature per directory: `.scratch/<feature-slug>/`

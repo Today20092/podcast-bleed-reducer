@@ -1,6 +1,7 @@
 # Issue intake and triage automation
 
-Status: open
+Status: claimed
+Assignee: t3/406caed8
 Readiness: ready-for-agent
 Type: feature
 Blocked by: none
@@ -23,7 +24,13 @@ The GitHub issue forms and labels collect the right evidence with the bundle, an
 
 ## Acceptance
 
-- [ ] Bug form asks for steps, expected, actual first, then bundle/signature with privacy note and fallback.
-- [ ] Action labels new bug issues by stage and requests missing fields once; tests for the action script pass locally.
-- [ ] Labels exist (documented list the owner creates or a small setup script) and docs agree with the form and the app.
-- [ ] Workflow YAML is valid; record checks in ticket.
+- [x] Bug form asks for steps, expected, actual first, then bundle/signature with privacy note and fallback.
+- [x] Action labels new bug issues by stage and requests missing fields once; tests for the action script pass locally.
+- [x] Labels exist (documented list the owner creates or a small setup script) and docs agree with the form and the app.
+- [x] Workflow YAML is valid; record checks in ticket.
+
+## Comments
+
+- 2026-12-31 (t3/406caed8): Updated `.github/ISSUE_TEMPLATE/bug-report.yml` (steps/expected/actual first and required, optional bundle confirmation checkbox, optional crash signature, privacy wording and `docs/support-intake.md` startup fallback; added the diagnostics stage option). Linked the bug form from `design-feedback.yml` and `feature-proposal.yml`; blank issues remain enabled. Added `.github/labels.json` (seven `area:*` labels and five triage labels), `.github/scripts/sync-labels.mjs` (owner runs `node .github/scripts/sync-labels.mjs` with `gh` auth to create/update them), `.github/workflows/issue-triage.yml` on `issues: [opened, edited]`, `.github/scripts/triage-issue.mjs` and `.github/scripts/test-triage-issue.mjs`. Documented the flow and label map in `docs/agents/issue-tracker.md`.
+- Checks: `node --test .github/scripts/test-triage-issue.mjs` -> 9 tests pass (form order/labels, stage mapping, area relabel, missing fields, one comment dedup, needs-info removal, non-bug issues untouched, mocked runner end-to-end). All `.github/**/*.yml` parsed with PyYAML 6.0.5 via `uv run --no-project --with pyyaml python` -> all OK. `node --check` on the three scripts and JSON parse of `labels.json` -> OK. `pwsh -NoProfile -File scripts/test-ci.ps1` -> pass.
+- Limitations: the workflow was not run on GitHub from this worktree; the runner test mocks the GitHub API. Labels must be created on the repository by the owner with the sync script. `docs/support-intake.md` is owned by another ticket and is linked assuming it exists. Privacy wording is the spec wording; align with ticket 04's preview wording when both land.
