@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 const MAX_BODY_BYTES = 16 * 1024;
 const RETENTION_SECONDS = 90 * 24 * 60 * 60;
 const SIGNATURE = /^[a-f0-9]{64}$/;
+// These limits match payload_from_crash in src/support/error_reports.rs. A smaller one refuses real crashes.
 const FIELDS = new Set([
 	"error_class",
 	"signature",
@@ -40,7 +41,7 @@ function parseReport(body: unknown): Report | string {
 	for (const key of Object.keys(record)) {
 		if (!FIELDS.has(key)) return `unexpected field: ${key}`;
 	}
-	const error_class = text(record.error_class, 40);
+	const error_class = text(record.error_class, 64);
 	if (error_class === null) return "error_class is required";
 	const signature = text(record.signature, 64);
 	if (signature === null || !SIGNATURE.test(signature)) {
@@ -64,7 +65,7 @@ function parseReport(body: unknown): Report | string {
 	}
 	const app_frames: string[] = [];
 	for (const frame of record.app_frames) {
-		const line = text(frame, 300);
+		const line = text(frame, 512);
 		if (line === null) return "app_frames entries must be short strings";
 		app_frames.push(line);
 	}

@@ -1,6 +1,7 @@
 # Release 2.1.0 with problem reports
 
-Status: open
+Status: claimed
+Assignee: t3/406caed8-163e-4659-94b7-4b64ff3a14ad
 Implementation readiness: ready-for-agent
 Type: release
 Blocked by: none
