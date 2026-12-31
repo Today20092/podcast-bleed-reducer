@@ -202,11 +202,15 @@ kbd,
 }
 
 .thanks {
-  flex-basis: 100%;
   margin: 0.5rem 0 0;
   font-size: 0.95rem;
 }
 
 .thanks:empty {
   display: none;
+}
+
+/* In the hero the buttons share a row, so the message takes the next one. */
+.actions > .thanks {
+  flex-basis: 100%;
 }
