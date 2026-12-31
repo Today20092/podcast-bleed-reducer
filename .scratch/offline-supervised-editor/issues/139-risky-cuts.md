@@ -148,10 +148,8 @@ The following is a source investigation only; nothing below is implemented.
    fixed simple features (evidence strength, span length, affected tracks). Run it in a
    test or ignored diagnostics test over the six synthetic room fixtures plus clean
    controls, and record candidate count, which known truth cuts it covers, and false
-   candidates on ordinary attenuation. Do not add FFI or visible controls until those
-   numbers are recorded and the owner confirms by listening that jumping to a candidate
-   finds the intended moment. Then add the smallest single-button navigator and engine
-   test.
+   candidates on ordinary attenuation. Use those results to test navigation in the
+   engine and window. Check by listening that a jump reveals the intended moment.
 
 ## Comments
 

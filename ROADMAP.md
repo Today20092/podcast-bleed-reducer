@@ -26,34 +26,22 @@ These have no date:
 - Your own shortcuts, a light theme, one WAV with all tracks and a choice of WAV format, which 1.0.0 has.
 - An update check, dropping files on the window, and names for the tracks.
 
-## Planned after 2.0: six items
+## Planned after 2.0
 
-On 2026-12-30 the owner approved starting six post-2.0 items in this order. All are
-**planned, not started**; there is no delivery date. Items 1, 3 and 6 reuse existing
-[automatic ownership](.scratch/automatic-ownership/spec.md) tickets, with their human
-listening/evaluation gates and adoption rule intact and no duplicate tickets. Items 2,
-4 and 5 have new local tickets. None of this changes 2.0 or its scope.
+Our first priority is keeping the words people want to hear. The next is helping
+editors find the few places in an episode that deserve a second listen.
 
-1. **Protect quiet interruptions, laughter and short replies.** Existing
-   [ticket 09: Detect a quiet talker under bleed](.scratch/automatic-ownership/issues/09-quiet-talker-check.md).
-   Its quiet-overlap measure, wanted-speech rule, owner listening check and adoption
-   gate stay as written.
-2. **Find risky cuts and jump to them.** New
-   [ticket 139: Find risky cuts and jump to them](.scratch/offline-supervised-editor/issues/139-risky-cuts.md).
-   Claimed for a source investigation only; nothing is implemented.
-3. **Learn the room acoustics.** Existing
-   [ticket 08: Learn how the room echoes](.scratch/automatic-ownership/issues/08-room-echo-model.md).
-4. **Warn when tracks seem out of sync.** New
-   [ticket 140: Warn when tracks seem out of sync](.scratch/offline-supervised-editor/issues/140-out-of-sync-warnings.md).
-   A warning only: manual alignment stays in your editor and nothing is retimed.
-5. **Compare two strengths on the same passage as it plays.** New
-   [ticket 141: Compare two strengths on the same passage as it plays](.scratch/offline-supervised-editor/issues/141-instant-strength-comparison.md).
-   A temporary listening comparison; project sound and export stay on the current setting.
-6. **Optional local voice recognition for loud neighbors.** Existing
-   [ticket 10: Choose the voiceprint model](.scratch/automatic-ownership/issues/10-choose-voiceprint-model.md),
-   [ticket 11: Check automatic examples by voice](.scratch/automatic-ownership/issues/11-voiceprint-check-examples.md)
-   and [ticket 12: Use voiceprints for unclear moments](.scratch/automatic-ownership/issues/12-voiceprint-unclear-moments.md).
-   Optional, local, and subject to the model/licence decision and adoption rule there.
+| Priority | What you'll be able to do | Tickets |
+| --- | --- | --- |
+| 1 | Keep quiet replies, laughter and interruptions when another person speaks over them. | [09](.scratch/automatic-ownership/issues/09-quiet-talker-check.md) |
+| 2 | Jump to moments where cleanup may have cut wanted speech. | [139](.scratch/offline-supervised-editor/issues/139-risky-cuts.md) |
+| 3 | Reduce bleed in echoey rooms by learning how sound travels between microphones. | [08](.scratch/automatic-ownership/issues/08-room-echo-model.md) |
+| 4 | Get a warning if tracks appear out of sync. Alignment stays in your editor. | [140](.scratch/offline-supervised-editor/issues/140-out-of-sync-warnings.md) |
+| 5 | Compare two cleanup strengths on the same passage while it plays. | [141](.scratch/offline-supervised-editor/issues/141-instant-strength-comparison.md) |
+| 6 | Optionally use local voice recognition to distinguish a speaker from a louder neighbor. | [10](.scratch/automatic-ownership/issues/10-choose-voiceprint-model.md), [11](.scratch/automatic-ownership/issues/11-voiceprint-check-examples.md), [12](.scratch/automatic-ownership/issues/12-voiceprint-unclear-moments.md) |
+
+These priorities have no release date. Changes to speech detection must first pass
+the [listening and evaluation checks](.scratch/automatic-ownership/spec.md#rules-for-every-ticket).
 
 The first part of the automatic ownership work, a result without any marked example, is
 already in 2.0. The remaining automatic-ownership items above cover echoey rooms, quiet
