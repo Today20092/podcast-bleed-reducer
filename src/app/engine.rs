@@ -587,6 +587,8 @@ fn ticks(seconds: f64) -> crate::TimePosition {
 }
 
 #[cfg(test)]
+mod speed;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
