@@ -1,4 +1,4 @@
-# Puts the pinned Blood compiler on the PATH of a GitHub Windows runner.
+# Install the pinned Blood compiler and the window's locked packages on a fresh runner.
 $ErrorActionPreference = 'Stop'
 $version = '0.0.25'
 $name = "blood-$version-windows-x86_64.zip"
@@ -9,4 +9,9 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '5a1b0c39c73
 Expand-Archive -LiteralPath $archive -DestinationPath $folder
 & "$folder/bin/blood.exe" --version
 if ($LASTEXITCODE -ne 0) { throw 'Blood does not start' }
+Push-Location "$PSScriptRoot/../blood-ui"
+try {
+    & "$folder/bin/blood.exe" pkg fetch
+    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the locked Blood packages' }
+} finally { Pop-Location }
 "$folder/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
