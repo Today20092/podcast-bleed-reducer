@@ -197,6 +197,12 @@ impl SpeechBandFacts {
                         .map(move |blocks| (index, blocks))
                 })
                 .collect();
+            // Even two microphones must supply independent work for a long recording.
+            #[cfg(test)]
+            assert_eq!(
+                work.len(),
+                pairs.len() * (batch_end - batch).div_ceil(8 * block)
+            );
             let correlated = try_map(work, |(index, (a, b))| {
                 let mut explained = Vec::with_capacity(PAIR_BLOCKS * BLOCK_FRAMES);
                 let mut block_lags = Vec::with_capacity(PAIR_BLOCKS);

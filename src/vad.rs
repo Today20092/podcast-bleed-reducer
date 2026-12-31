@@ -85,7 +85,9 @@ pub(crate) fn speech_probabilities(
     let seconds = |frames: usize| frames * MODEL_FRAME / 16_000;
     Silero::default().probabilities(tracks.len(), frame_count, |track, range, samples| {
         check_cancelled(cancelled)?;
-        let done = completed.fetch_add(range.len() / MODEL_FRAME, Ordering::Relaxed);
+        // The previous frame supplies context and was already counted in its own batch.
+        let frames = range.len() / MODEL_FRAME - usize::from(range.start > 0);
+        let done = completed.fetch_add(frames, Ordering::Relaxed) + frames;
         // Tracks advance together; their average is the position in the recording.
         let (position, total) = (seconds(done / tracks.len()), seconds(frame_count));
         feedback(&format!(
@@ -416,7 +418,7 @@ mod tests {
         // One run per frame is what made speech detection the longest wait of an import.
         assert_eq!(
             silero.encoder_runs.load(Ordering::Relaxed),
-            tracks.len() * frame_count.div_ceil(BATCH)
+            tracks.len() * frame_count.div_ceil(64)
         );
     }
 }

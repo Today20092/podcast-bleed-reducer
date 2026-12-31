@@ -802,6 +802,38 @@ mod publication_tests {
     use super::*;
 
     #[test]
+    fn one_decode_feeds_the_copy_and_both_meters_and_a_cache_hit_skips_it() {
+        let root = crate::audio_io::multichannel_tests::root();
+        let path = root.join("source.wav");
+        crate::audio_io::multichannel_tests::write_poly(&path, 1, 16, 100_003);
+        let source = crate::wav_channel_sources(&path).unwrap().remove(0);
+        let fingerprint = crate::AudioSource::fingerprints(std::slice::from_ref(&source), None)
+            .remove(0)
+            .unwrap();
+        let stamp = crate::SourceStamp::read_source(&source).unwrap();
+        let cache = root.join("cache");
+        for expected in [100_003, 0] {
+            let mut decoded = 0;
+            let audio = prepare_fingerprinted_source_in(
+                &source,
+                (&fingerprint, &stamp),
+                &cache,
+                ANALYSIS_SAMPLE_RATE,
+                None,
+                &|| Ok(()),
+                &mut |_, frames| {
+                    assert!(frames > decoded, "a second decode started");
+                    decoded = frames;
+                },
+            )
+            .unwrap();
+            assert_eq!(decoded, expected);
+            assert!(audio.loudness.is_some());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn concurrent_publication_accepts_only_a_verified_winner() {
         let root = std::env::temp_dir().join(format!("audio-publish-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
