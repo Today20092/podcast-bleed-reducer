@@ -12,6 +12,8 @@ the app, a person was marked by you, a warning triangle is not usable.
 `press` draws every button, 40 points high or 32 beside what it changes. Buttons of one group share a
 width. A setting that is on or off is a `switch_row`.
 
+`shortcuts` is the only list of keys: it binds them and fills the **Shortcuts** panel (F1). Add a key there.
+
 The bars above a waveform are the examples the analysis learns from. A click on a bar opens
 and plays it for correction, and **Check the examples** goes through all of them. Pale bars behind a
 waveform are the recording, bright ones what is left. Heights use a square root, so quiet bleed stays
@@ -36,6 +38,7 @@ Needs Blood 0.0.25, LLVM and the Rust tools from [development](../docs/developme
 
 ## Not done yet
 
+- Keys cannot be changed. The Iced window can do that in its Settings.
 - The release package still contains the Iced app. `scripts/package.ps1` does not build this one.
 - Files cannot be dropped on the window: Blood has no file drop. The Import button opens the system picker.
 - Checked on Windows only. Blood is pre-release and its Windows support is experimental.

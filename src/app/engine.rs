@@ -540,6 +540,11 @@ impl Engine {
         self.send(Message::UndoReferences);
     }
 
+    pub fn redo(&mut self) {
+        self.0.export.outcome = None;
+        self.send(Message::RedoReferences);
+    }
+
     pub fn can_undo(&self) -> bool {
         let project = self.0.project.as_ref();
         project.is_some_and(|project| project.can_undo_reference_labels())
@@ -713,6 +718,11 @@ mod tests {
         assert_eq!(rest(&mut engine), Stage::NeedsHelp, "{}", engine.status());
         engine.undo();
         assert_eq!(rest(&mut engine), Stage::Ready, "{}", engine.status());
+        let marked = engine.examples();
+        engine.undo();
+        assert_ne!(engine.examples(), marked);
+        engine.redo();
+        assert_eq!(engine.examples(), marked);
         while engine.can_undo() {
             engine.undo();
         }

@@ -9,7 +9,7 @@ blood-ui/dev.ps1 -Open                    # the real app with nothing open
 blood-ui/dev.ps1 -Engine    # after a change in the Rust engine
 #>
 param(
-    [ValidateSet('import', 'clean', 'listen', 'fix', 'check', 'many', 'help', 'export', 'saving', 'saved', 'problem')][string]$Screen,
+    [ValidateSet('import', 'clean', 'listen', 'fix', 'check', 'keys', 'many', 'help', 'export', 'saving', 'saved', 'problem')][string]$Screen,
     [string]$Project, [switch]$Open, [switch]$Engine, [switch]$Watch
 )
 $ErrorActionPreference = 'Stop'

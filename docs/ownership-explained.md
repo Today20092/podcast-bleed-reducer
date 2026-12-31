@@ -162,6 +162,8 @@ One microphone is often louder than another. **Same loudness for everyone** fixe
 4. **Keep room for peaks.** If the loudest moment of any track would come too close to distortion, the target goes down for everyone together. They stay equal, and nothing is squashed.
 5. **Turn each track up or down once.** The change is shown beside the track name, such as -5.0 dB or +1.1 dB. Playing and exporting use the same number.
 
+This is the last step, after the bleed is turned down. On one real recording with three microphones, person 1 was 6.1 dB louder than person 3. The changes were -5.0, -1.6 and +1.1 dB, and then all three were equal.
+
 It does not change volume from word to word or sentence to sentence. Loud and soft moments of one person keep their difference. That makes it different from a compressor or an automatic leveler.
 
 A person with less than about three seconds of speech cannot be measured, so that track is left as it is. A track is never raised by more than 24 dB, because that would mostly raise its noise. The setting is on in new projects and off in projects saved before it existed. The exact method is in [track level matching](effective-envelopes.md#track-level-matching).

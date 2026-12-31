@@ -39,6 +39,35 @@ test "a spot is shown with its surroundings" {
     assert short.start == 0.0 && short.end == 10.0
 }
 
+test "every key does one thing and every named key is explained" {
+    for screen in ["listen", "keys", "check", "fix", "many", "help"] {
+        let list = shortcuts(sample(screen))
+        for i in 0..list.len() {
+            assert (list[i].shown.len() > 0) == (list[i].does.len() > 0)
+            for j in 0..i {
+                assert !(list[i].works && list[j].works && list[i].key == list[j].key && list[i].mods == list[j].mods)
+            }
+        }
+    }
+}
+
+test "S agrees with an example, saves a change and needs a person" {
+    let s = sample("check")
+    assert answer(s) == .Some(.CancelFix)
+    s.talking = 1
+    assert answer(s) == .Some(.SaveFix)
+    s.talking = 0
+    assert answer(s).is_none()
+    assert answer(sample("listen")).is_none()
+}
+
+test "zooming holds the play line when it is in sight" {
+    let s = sample("listen")
+    assert zoom_point(s) == 145.0
+    s.view = Spot { start: 200.0, end: 300.0 }
+    assert zoom_point(s) == 250.0
+}
+
 test "zooming keeps the time under the pointer" {
     let all = Spot { start: 0.0, end: 600.0 }
     let half = zoomed(all, 0.5, 150.0, 600.0)

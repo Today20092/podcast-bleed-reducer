@@ -141,7 +141,7 @@ pub unsafe extern "C" fn cs_gains(t: i32, start: f64, end: f64, out: *mut f32, n
 /// 7 choose tracks, 8 choose a project, 9 continue the last one, 10 export, 11 show the export,
 /// 12 start over, 13 to 17 turn a sound setting (see `cs_number`), 18 silencing on or off,
 /// 19 reset the sound, 20 undo a sound change, 21 solo a track on or off, 22 remove an example (id),
-/// 23 match the loudness of the tracks or not.
+/// 23 match the loudness of the tracks or not, 24 redo an example change.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_do(what: i32, value: f64) {
     with((), |engine| match what {
@@ -165,6 +165,7 @@ pub extern "C" fn cs_do(what: i32, value: f64) {
         21 => engine.toggle_solo(value as usize),
         22 => engine.remove_example(value as i64),
         23 => engine.toggle_level_match(),
+        24 => engine.redo(),
         _ => {}
     });
 }

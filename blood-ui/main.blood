@@ -93,6 +93,8 @@ pub struct State {
     pub talking: u32 = 0
     pub nobody: bool = false
     pub notice: str = ""
+    /// The list of keys is shown in the panel.
+    pub keys: bool = false
     ticks: u64 = 0
     /// Ticks during which waveforms and curves are read again, after a change.
     reread: u64 = 0
@@ -130,6 +132,9 @@ pub enum Msg {
     Remove
     CancelFix
     Undo
+    Redo
+    /// Show or hide the list of keys.
+    Keys
     Accept
     BackToListen
     Export
@@ -209,6 +214,8 @@ pub struct Look {
     pub listed: bool = false
     /// The track whose badge comes first, or -1.
     pub track: i32 = -1
+    /// Play and Stop: a larger icon, found at a glance.
+    pub transport: bool = false
 }
 
 /// Every button. `small` ones are 32 points high, all others 40.
@@ -232,7 +239,7 @@ fn press(mut v: ui.View<Msg>, key: str, look: Look, msg: Msg) {
         v.row("face", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: if look.listed { .Start } else { .Center }, style: pad }) { mut v =>
             v.decorative()
             if look.track >= 0 { badge(mut v, "track", look.track.to_u64()) }
-            if look.icon.len() > 0 { icon(mut v, "icon", look.icon, if look.small { 13.0 } else if look.listed { 18.0 } else { 15.0 }, INK) }
+            if look.icon.len() > 0 { icon(mut v, "icon", look.icon, if look.small { 13.0 } else if look.transport { 20.0 } else if look.listed { 18.0 } else { 15.0 }, INK) }
             if look.label.len() > 0 { words(mut v, "label", look.label, if look.small { 13.0 } else { 14.0 }, ui.FACE_SEMIBOLD, INK) }
             if look.listed && look.on {
                 v.space()
@@ -291,12 +298,92 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
     }
     if step == .Listen {
-        v.key(ui.KeyIn.Space, ui.Mods {}, .PlayOrStop)
-        v.key(ui.KeyIn.Left, ui.Mods {}, .Skip { seconds: -5.0 })
-        v.key(ui.KeyIn.Right, ui.Mods {}, .Skip { seconds: 5.0 })
-        v.key(.Char { ch: 0x7a }, ui.Mods { ctrl: true }, .Undo)
-        if s.spot.is_some() { v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelFix) }
+        for k in shortcuts(s) { if k.works { v.key(k.key, k.mods, k.msg) } }
     }
+}
+
+/// A key of the listening screen. The same list binds the keys and shows them.
+pub struct Shortcut {
+    pub key: ui.KeyIn
+    pub mods: ui.Mods = ui.Mods {}
+    pub msg: Msg
+    /// Whether it does something now.
+    pub works: bool = true
+    /// How the list writes the key. A second key for the same thing has none.
+    pub shown: str = ""
+    pub does: str = ""
+    /// Starts a group in the list.
+    pub group: str = ""
+}
+
+fn char_key(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
+
+pub fn shortcuts(s: State) -> Vec<Shortcut> {
+    let fixing = s.spot.is_some()
+    let hears = has_result(s) && !fixing
+    let at = zoom_point(s)
+    let ctrl = ui.Mods { ctrl: true }
+    let shift = ui.Mods { shift: true }
+    let list: Vec<Shortcut> = [
+        Shortcut { group: "Listen", key: .Space, msg: .PlayOrStop, shown: "Space", does: "Play or stop" },
+        Shortcut { key: char_key('1'), msg: .Hear { what: 0 }, works: hears, shown: "1", does: "Hear the original" },
+        Shortcut { key: char_key('2'), msg: .Hear { what: 1 }, works: hears, shown: "2", does: "Hear the cleaned sound" },
+        Shortcut { key: char_key('3'), msg: .Hear { what: 2 }, works: hears, shown: "3", does: "Hear what was removed" },
+        Shortcut { key: .Left, msg: .Skip { seconds: -5.0 }, shown: "←", does: "Back 5 seconds" },
+        Shortcut { key: .Right, msg: .Skip { seconds: 5.0 }, shown: "→", does: "Forward 5 seconds" },
+        Shortcut { key: .Home, msg: .Seek { seconds: 0.0 }, shown: "Home", does: "Go to the start" },
+        Shortcut { group: "Zoom", key: char_key('+'), mods: shift, msg: .Zoom { by: 0.5, at }, shown: "+", does: "Zoom in" },
+        Shortcut { key: char_key('+'), msg: .Zoom { by: 0.5, at } },
+        Shortcut { key: char_key('='), msg: .Zoom { by: 0.5, at } },
+        Shortcut { key: char_key('-'), msg: .Zoom { by: 2.0, at }, shown: "−", does: "Zoom out" },
+        Shortcut { key: char_key('f'), msg: .Zoom { by: 1e9, at }, shown: "F", does: "Show all" },
+        Shortcut { key: char_key('c'), msg: .ShowFrom { start: s.position - (s.view.end - s.view.start) / 2.0 }, shown: "C", does: "Centre the play line" },
+        // The wheel works through `wheel`.
+        Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Ctrl + wheel", does: "Zoom at the mouse" },
+        Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Shift + wheel", does: "Move sideways" },
+        Shortcut { group: "Who is talking", key: char_key('m'), msg: .FixHere, works: !fixing, shown: "M", does: "Mark a spot" },
+        Shortcut { key: char_key('e'), msg: .Check, works: !fixing && s.examples.len() > 0, shown: "E", does: "Check the examples" },
+        // One key for each track, added below.
+        Shortcut { key: .Escape, msg: .Tick, works: false, shown: "1 to 9", does: "Choose a person" },
+        Shortcut { key: char_key('0'), msg: .Nobody, works: fixing, shown: "0", does: "Nobody talks here" },
+        Shortcut { key: char_key('s'), msg: answer(s) ?? .Tick, works: answer(s).is_some(), shown: "S", does: "Save, or that is right" },
+        Shortcut { key: .Escape, msg: if s.keys { .Keys } else { .CancelFix }, works: s.keys || fixing, shown: "Esc", does: "Close" },
+        Shortcut { group: "Undo", key: char_key('z'), mods: ctrl, msg: .Undo, shown: "Ctrl + Z", does: "Undo a mark" },
+        Shortcut { key: char_key('y'), mods: ctrl, msg: .Redo, shown: "Ctrl + Y", does: "Redo a mark" },
+        Shortcut { key: char_key('z'), mods: ui.Mods { ctrl: true, shift: true }, msg: .Redo },
+        Shortcut { key: .F { n: 1 }, msg: .Keys },
+        Shortcut { key: char_key('/'), mods: ctrl, msg: .Keys },
+    ]
+    for i in 0..std.num.min(s.tracks.len(), 9) {
+        list.push(Shortcut { key: .Char { ch: 0x31 + i.to_u32() }, msg: .Talks { track: i }, works: fixing })
+    }
+    list
+}
+
+/// Zooming keeps the play line in place when it is in sight, and the middle otherwise.
+pub fn zoom_point(s: State) -> f64 {
+    if inside(s.position, s.view) { s.position } else { (s.view.start + s.view.end) / 2.0 }
+}
+
+fn keys_panel(s: State, mut v: ui.View<Msg>) {
+    words(mut v, "keys", "Keyboard shortcuts (F1)", 18.0, ui.FACE_SEMIBOLD, INK)
+    let cap = v.style(ui.Style { bg: .Some(color(PAGE)), border_w: 1.0, border: .Some(color(LINE)), radius: 5.0, pad: ui.Insets.xy(7.0, 2.0) })
+    let above = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    v.scroll("list", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+        let list = shortcuts(s)
+        for i in 0..list.len() {
+            if list[i].shown.len() > 0 {
+                v.col_ix(i, ui.Box { gap: 5.0 }) { mut v =>
+                    if list[i].group.len() > 0 { v.row("group", ui.Box { style: above }) { mut v => words(mut v, "name", list[i].group, 13.0, ui.FACE_SEMIBOLD, QUIET) } }
+                    v.row("key", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                        words(mut v, "does", list[i].does, 14.0, ui.FACE_REGULAR, INK)
+                        v.row("cap", ui.Box { w: .Hug, style: cap }) { mut v => words(mut v, "shown", list[i].shown, 12.0, ui.FACE_SEMIBOLD, INK) }
+                    }
+                }
+            }
+        }
+    }
+    press(mut v, "close", Look { label: "Close", icon: "xmark" }, .Keys)
 }
 
 /// A screen with a few centred words and one button.
@@ -349,11 +436,13 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                     title(mut v, if s.stage == .NeedsHelp { "Show us who is talking" } else if s.editing != 0.0 { "Is this example right?" } else if s.spot.is_some() { "Fix this spot" } else { "Does this sound right?" })
                     quiet(mut v, "help", guidance(s))
                 }
-                v.row("zoom", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                    let middle = (s.view.start + s.view.end) / 2.0
-                    press(mut v, "out", Look { label: "", icon: "minus", name: "Zoom out", w: .Fixed { pt: 32.0 }, small: true }, .Zoom { by: 2.0, at: middle })
-                    press(mut v, "in", Look { label: "", icon: "plus", name: "Zoom in", w: .Fixed { pt: 32.0 }, small: true }, .Zoom { by: 0.5, at: middle })
-                    press(mut v, "all", Look { label: "Show all", w: .Fixed { pt: 84.0 }, small: true }, .Zoom { by: 1e9, at: middle })
+                v.row("zoom", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let at = zoom_point(s)
+                    quiet(mut v, "label", "Zoom")
+                    press(mut v, "out", Look { label: "", icon: "minus", name: "Zoom out", w: .Fixed { pt: 32.0 }, small: true }, .Zoom { by: 2.0, at })
+                    press(mut v, "in", Look { label: "", icon: "plus", name: "Zoom in", w: .Fixed { pt: 32.0 }, small: true }, .Zoom { by: 0.5, at })
+                    press(mut v, "all", Look { label: "Show all", w: .Fixed { pt: 84.0 }, small: true }, .Zoom { by: 1e9, at })
+                    press(mut v, "keys", Look { label: "Shortcuts", icon: "keyboard", w: .Fixed { pt: 108.0 }, small: true, picks: true, on: s.keys }, .Keys)
                 }
             }
             v.col("time", ui.Box { gap: 6.0 }) { mut v =>
@@ -365,12 +454,12 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
             }
             if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
             v.row("listen", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                press(mut v, "play", Look { label: if s.playing { "Stop" } else { "Play" }, icon: if s.playing { "stop.fill" } else { "play.fill" }, name: if s.playing { "Stop" } else if s.spot.is_some() { "Play this spot" } else { "Play" }, w: .Fixed { pt: 112.0 } }, .PlayOrStop)
+                press(mut v, "play", Look { label: if s.playing { "Stop" } else { "Play" }, icon: if s.playing { "stop.fill" } else { "play.fill" }, name: if s.playing { "Stop" } else if s.spot.is_some() { "Play this spot" } else { "Play" }, w: .Fixed { pt: 120.0 }, transport: true }, .PlayOrStop)
                 if has_result(s) {
                     v.row("hear", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                        press(mut v, "original", Look { label: "Original", w: .Fixed { pt: 112.0 }, picks: true, on: s.hearing == 0 }, .Hear { what: 0 })
-                        press(mut v, "cleaned", Look { label: "Cleaned", w: .Fixed { pt: 112.0 }, picks: true, on: s.hearing == 1 }, .Hear { what: 1 })
-                        press(mut v, "removed", Look { label: "Removed", w: .Fixed { pt: 112.0 }, picks: true, on: s.hearing == 2 }, .Hear { what: 2 })
+                        press(mut v, "original", Look { label: "Original", icon: "mic", w: .Fixed { pt: 120.0 }, picks: true, on: s.hearing == 0 }, .Hear { what: 0 })
+                        press(mut v, "cleaned", Look { label: "Cleaned", icon: "slider.horizontal.3", w: .Fixed { pt: 120.0 }, picks: true, on: s.hearing == 1 }, .Hear { what: 1 })
+                        press(mut v, "removed", Look { label: "Removed", icon: "text.badge.minus", w: .Fixed { pt: 120.0 }, picks: true, on: s.hearing == 2 }, .Hear { what: 2 })
                     }
                 }
                 quiet(mut v, "time", "${clock(s.position)} / ${clock(s.duration)}")
@@ -379,7 +468,9 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
         }
         let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0).with_pad_all(20.0))
         v.col("panel", ui.Box { w: .Fixed { pt: PANEL }, h: .Fill, gap: 16.0, style: card }) { mut v =>
-            if s.spot is .Some(spot) {
+            if s.keys {
+                keys_panel(s, mut v)
+            } else if s.spot is .Some(spot) {
                 picker(s, spot, mut v)
             } else if has_result(s) {
                 sound_panel(s, mut v)
@@ -604,15 +695,25 @@ fn picker(s: State, spot: Spot, mut v: ui.View<Msg>) {
         press(mut v, "nobody", Look { label: "Nobody", icon: "speaker.slash", listed: true, picks: true, on: s.nobody }, .Nobody)
     }
     let same = at < order.len() && unchanged(s, order[at])
-    if same && order[at].origin != 2 {
-        press(mut v, "right", Look { label: "That is right", icon: "checkmark", main: true }, if at + 1 < order.len() { .Edit { example: order[at + 1] } } else { .CancelFix })
-    } else if !same && (s.nobody || s.talking != 0) {
-        press(mut v, "save", Look { label: "Save", icon: "checkmark", main: true }, .SaveFix)
+    if answer(s) is .Some(msg) {
+        press(mut v, "answer", Look { label: if same { "That is right" } else { "Save" }, icon: "checkmark", main: true }, msg)
     }
     v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
         press(mut v, "cancel", Look { label: if same { "Close" } else { "Cancel" }, icon: "xmark" }, .CancelFix)
         if s.editing != 0.0 { press(mut v, "remove", Look { label: "Do not use", icon: "trash" }, .Remove) }
     }
+}
+
+/// What finishes the chosen spot: agreeing goes on to the next example, a change is saved.
+pub fn answer(s: State) -> Option<Msg> {
+    if s.spot.is_none() { return .None }
+    let order = in_time(s.examples)
+    let at = place(order, s.editing)
+    if at < order.len() && unchanged(s, order[at]) {
+        if order[at].origin == 2 { return .None }
+        return .Some(if at + 1 < order.len() { .Edit { example: order[at + 1] } } else { .CancelFix })
+    }
+    if s.nobody || s.talking != 0 { .Some(.SaveFix) } else { .None }
 }
 
 /// What the app decided about an example it found.
@@ -1194,6 +1295,11 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
             Engine.act(6, 0.0)
             s.reread = 10
         }
+        .Redo => {
+            Engine.act(24, 0.0)
+            s.reread = 10
+        }
+        .Keys => s.keys = !s.keys
         .Accept => {
             Engine.act(0, 0.0)
             Engine.act(5, 0.0)
@@ -1254,6 +1360,7 @@ pub fn sample(screen: str) -> State {
             s.stage = .NeedsHelp
             s.missing = 1
         }
+        "keys" => s.keys = true
         "export" => s.accepted = true
         "saving" => {
             s.stage = .Exporting
