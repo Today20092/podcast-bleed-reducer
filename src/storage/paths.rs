@@ -252,7 +252,7 @@ mod tests {
     fn dangling_link_reports_unavailable_target_instead_of_already_exists() {
         let root = crate::audio_io::multichannel_tests::root();
         let target = root.join("missing-drive-folder");
-        let link = root.join("linked-work");
+        let link = root.join("linked-work-183");
         fs::create_dir(&target).unwrap();
         #[cfg(windows)]
         {
@@ -279,7 +279,7 @@ mod tests {
         assert!(message.contains(&plain_display_path(&target)), "{message}");
         assert!(message.contains("unavailable"), "{message}");
         assert!(!message.contains("already exists"), "{message}");
-        assert!(!message.contains("183"), "{message}");
+        assert!(!message.contains("os error 183"), "{message}");
 
         #[cfg(windows)]
         fs::remove_dir(&link).unwrap();
