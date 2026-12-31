@@ -1,6 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() -> iced::Result {
+    rust_app::support::install();
+    if let Some(code) = rust_app::support::cli() {
+        std::process::exit(code);
+    }
     if let Some(code) = rust_app::updater::cli() {
         std::process::exit(code);
     }
@@ -31,6 +35,7 @@ fn main() -> iced::Result {
     let _installation = match rust_app::updater::InstallationLock::startup() {
         Ok(lock) => lock,
         Err(error) => {
+            rust_app::support::record_fatal("startup", &error);
             rfd::MessageDialog::new()
                 .set_title("CleanSlate recovery")
                 .set_description(&error)
@@ -39,5 +44,7 @@ fn main() -> iced::Result {
             return Ok(());
         }
     };
+    // Iced has no crash-recovery dialog; Blood shows it. The marker still tracks clean exits.
+    let _recovery = rust_app::support::begin_run();
     rust_app::app::run()
 }

@@ -1,3 +1,4 @@
+use crate::support::{version_info, version_info_with_graphics};
 use crate::{
     AutomixParameters, Project, SpeakerId, TimeRange,
     analysis_session::{AnalysisSession, AnalysisUpdate},
@@ -334,49 +335,6 @@ fn menu_action(index: usize) -> Message {
         return Message::InvokeAction(Command::Support);
     }
     crate::gui_controls::message(legacy_menu_action(index))
-}
-
-fn version_info(version: &str, build: Option<&str>, os: &str, arch: &str) -> String {
-    let mut info = format!("CleanSlate {version}");
-    if let Some(build) = build {
-        info.push_str(&format!("\nBuild: {build}"));
-    }
-    info.push_str(&format!("\nPlatform: {os} ({arch})"));
-    info
-}
-
-fn version_info_with_graphics(
-    mut info: String,
-    backend: &str,
-    adapter: &str,
-    scale: Option<f32>,
-) -> String {
-    fn hardware_field(value: &str) -> String {
-        let value: String = value
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(160)
-            .collect();
-        let value = value.trim();
-        if value.is_empty()
-            || value.contains(":\\")
-            || value.contains(":/")
-            || value.starts_with('/')
-            || value.starts_with("\\\\")
-        {
-            return "unavailable".into();
-        }
-        value.to_owned()
-    }
-    let scale = scale
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-        .map_or_else(|| "unavailable".into(), |scale| format!("{scale:.2}x"));
-    info.push_str(&format!(
-        "\nGraphics backend: {}\nGraphics adapter: {}\nWindow scale: {scale}\nDisplay refresh: unavailable (current GUI API)",
-        hardware_field(backend),
-        hardware_field(adapter),
-    ));
-    info
 }
 
 fn open_app_link(link: AppLink) -> Result<(), String> {
@@ -1295,6 +1253,7 @@ impl CleanSlateApp {
             self.messages =
                 vec!["Wait for WAV preparation to finish before importing tracks.".into()];
         } else if self.imports.queue(paths, self.project.as_ref()) {
+            crate::support::action_started("import");
             self.import_dialog = true;
             self.messages.clear();
         } else {
@@ -1306,7 +1265,11 @@ impl CleanSlateApp {
         self.readiness_due |= !updates.is_empty();
         for update in updates {
             match update {
-                ImportUpdate::Error(error) => self.messages = vec![error],
+                ImportUpdate::Error(error) => {
+                    crate::support::action_finished("import", "failed");
+                    crate::support::action_finished("project", "failed");
+                    self.messages = vec![error];
+                }
                 ImportUpdate::Notice(notice) => self.messages.push(notice),
                 ImportUpdate::Redraw => {
                     self.waveform_revision = self.waveform_revision.wrapping_add(1);
@@ -1329,8 +1292,13 @@ impl CleanSlateApp {
                     self.install_waveforms(waveforms);
                     self.export.error = session.export_error;
                     self.export.outcome = None;
+                    self.register_project_names();
+                    crate::support::action_finished("project", "opened");
                 }
-                ImportUpdate::Settled => self.start_preview(),
+                ImportUpdate::Settled => {
+                    crate::support::action_finished("import", "finished");
+                    self.start_preview();
+                }
             }
         }
     }
@@ -1340,6 +1308,7 @@ impl CleanSlateApp {
         self.messages
             .retain(|m| !m.starts_with("Wait for track import to finish"));
         self.waveforms.extend(waveforms);
+        self.register_project_names();
         self.analysis.sources_added();
         if self
             .audition
@@ -1350,6 +1319,23 @@ impl CleanSlateApp {
             );
         }
         self.export.invalidate();
+    }
+
+    fn register_project_names(&self) {
+        let Some(project) = &self.project else { return };
+        if let Some(name) = project.path().file_stem().and_then(|name| name.to_str())
+            && !name.eq_ignore_ascii_case("CleanSlate")
+        {
+            crate::support::register_name(crate::support::NameKind::Project, name);
+        }
+        for source in &project.sources {
+            if let Some(name) = source.path.file_stem().and_then(|name| name.to_str()) {
+                crate::support::register_name(crate::support::NameKind::Recording, name);
+            }
+            if let Some(name) = &source.name {
+                crate::support::register_name(crate::support::NameKind::Recording, name);
+            }
+        }
     }
 
     fn cancel_pending_imports(&mut self) {
@@ -1378,9 +1364,19 @@ impl CleanSlateApp {
         self.sound_typing = false;
         self.sound_menu = None;
         self.analysis.suspend();
+        let action = match &request {
+            SourceRequest::Open(_) => "project",
+            _ => "import",
+        };
         match self.imports.load(request, self.project.as_ref()) {
-            Ok(()) => self.import_dialog = true,
-            Err(error) => self.messages = vec![error],
+            Ok(()) => {
+                crate::support::action_started(action);
+                self.import_dialog = true;
+            }
+            Err(error) => {
+                crate::support::breadcrumb(action, "failed", None);
+                self.messages = vec![error];
+            }
         }
     }
 
@@ -1586,6 +1582,11 @@ impl CleanSlateApp {
                 .and_then(|current| self.export.prepare_render(project, current, then)),
         };
         if delivering {
+            if started.is_ok() {
+                crate::support::action_started("export");
+            } else {
+                crate::support::breadcrumb("export", "failed", None);
+            }
             // A new export replaces the previous outcome; a failed start is its outcome.
             self.export.outcome = started.clone().err().map(Err);
         }
@@ -1621,6 +1622,18 @@ impl CleanSlateApp {
         self.messages = vec![update.message];
         if let Some(delivery) = update.deliver {
             self.deliver(delivery);
+        }
+        if !self.export.is_busy()
+            && let Some(outcome) = &self.export.outcome
+        {
+            crate::support::action_finished(
+                "export",
+                if outcome.is_ok() {
+                    "finished"
+                } else {
+                    "failed"
+                },
+            );
         }
     }
     fn export_ready(&self) -> bool {
@@ -1667,6 +1680,44 @@ impl CleanSlateApp {
         self.analysis.update_parameters(project);
         if let Err(error) = result {
             self.analysis.error = Some(error.to_string());
+        }
+    }
+
+    /// Breadcrumbs name what changed, never the values.
+    fn record_sound_change(old: &crate::AutomixParameters, new: &crate::AutomixParameters) {
+        let mut changed = Vec::new();
+        if old.attenuation_db != new.attenuation_db {
+            changed.push("attenuation");
+        }
+        if old.lead_ms != new.lead_ms {
+            changed.push("lead");
+        }
+        if old.open_ms != new.open_ms {
+            changed.push("open");
+        }
+        if old.close_ms != new.close_ms {
+            changed.push("close");
+        }
+        if old.minimum_gap_ms != new.minimum_gap_ms {
+            changed.push("gap");
+        }
+        if old.mute != new.mute {
+            changed.push("mute");
+        }
+        if old.level_match != new.level_match {
+            changed.push("level_match");
+        }
+        if old.speech_sensitivity != new.speech_sensitivity {
+            changed.push("speech_sensitivity");
+        }
+        if old.bleed_discrimination_db != new.bleed_discrimination_db {
+            changed.push("bleed_discrimination");
+        }
+        if old.speech_padding_ms != new.speech_padding_ms {
+            changed.push("speech_padding");
+        }
+        if !changed.is_empty() {
+            crate::support::breadcrumb("settings", &format!("changed:{}", changed.join(",")), None);
         }
     }
 
@@ -1717,6 +1768,7 @@ impl CleanSlateApp {
 
     /// Write the project to `path`, or to the file it already has. Returns whether it was saved.
     fn write_project(&mut self, path: Option<&std::path::Path>) -> bool {
+        let started = std::time::Instant::now();
         self.settle_sound_drag();
         let Some(project) = self.project.as_mut() else {
             return false;
@@ -1725,7 +1777,7 @@ impl CleanSlateApp {
             Some(path) => project.save_as(path),
             None => project.save_named(),
         };
-        match result {
+        let saved = match result {
             Ok(()) => {
                 self.messages = project
                     .save_destination()
@@ -1751,7 +1803,13 @@ impl CleanSlateApp {
                 ));
                 false
             }
-        }
+        };
+        crate::support::breadcrumb(
+            "project",
+            if saved { "saved" } else { "save_failed" },
+            Some(started.elapsed()),
+        );
+        saved
     }
 
     fn open_project(&mut self) -> Task<Message> {
@@ -1784,6 +1842,18 @@ impl CleanSlateApp {
         if update != AnalysisUpdate::Rebuilt {
             self.messages.clear();
             self.uncertain_spot = 0;
+        }
+        match update {
+            AnalysisUpdate::Installed => {
+                crate::support::action_finished("analysis", "finished");
+            }
+            AnalysisUpdate::Drafted => {
+                crate::support::action_finished("analysis", "draft");
+            }
+            AnalysisUpdate::Rebuilt => {}
+        }
+        if self.analysis.error.is_some() {
+            crate::support::action_finished("analysis", "failed");
         }
         self.envelopes_changed();
     }
@@ -2586,6 +2656,7 @@ impl CleanSlateApp {
             }
         }
         self.stop_audition();
+        crate::support::finish_clean();
         iced::exit()
     }
     fn update_action(&mut self, command: Command) -> Task<Message> {
@@ -2803,6 +2874,7 @@ impl CleanSlateApp {
         }
         if let Message::UpdateHealthChecked(result) = message {
             if let Err(error) = result {
+                crate::support::record_fatal("startup", &error);
                 self.messages.push(error);
                 return iced::exit();
             }
@@ -3786,6 +3858,10 @@ impl CleanSlateApp {
                 }
             }
             Message::Cancel => {
+                if self.export.is_busy() && !crate::support::action_finished("export", "cancelled")
+                {
+                    crate::support::breadcrumb("export", "cancelled", None);
+                }
                 self.export.cancel();
             }
             Message::Tick => {
@@ -4002,12 +4078,16 @@ impl CleanSlateApp {
                 }
                 self.analysis_details_open = false;
                 if let Some(project) = &self.project {
+                    crate::support::action_started("analysis");
                     let update = self.analysis.request_analysis(project);
                     self.apply_analysis(update);
                 }
             }
             Message::CancelAnalysis => {
                 self.analysis.cancel();
+                if !crate::support::action_finished("analysis", "cancelled") {
+                    crate::support::breadcrumb("analysis", "cancelled", None);
+                }
                 self.messages = vec!["Analysis cancelled; previous preview retained.".into()];
             }
             Message::RebindSource(index) => {
@@ -4229,6 +4309,7 @@ impl CleanSlateApp {
         }
         if previous_parameters != self.preview_parameters {
             self.commit_parameters();
+            Self::record_sound_change(&previous_parameters, &self.preview_parameters);
         }
         Task::none()
     }

@@ -4,7 +4,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues first. Issues are public. Remove private paths, recording names and personal information from logs and screenshots. Do not upload recordings without everyone's permission. No diagnostic export is currently available; written steps are enough to start.
+        Search existing issues first. Issues are public. Remove private paths, recording names and personal information from logs and screenshots. Do not upload recordings without everyone's permission.
+
+        Steps, expected and actual results come first; the diagnostic bundle supplements them.
   - type: textarea
     id: steps
     attributes:
@@ -29,7 +31,7 @@ body:
     id: version
     attributes:
       label: App version or commit
-      description: Use the release tag or source commit. Write unknown if you cannot find it.
+      description: Use the release tag or source commit, or copy the version from the bundle manifest. Write unknown if you cannot find it.
     validations:
       required: true
   - type: input
@@ -61,11 +63,30 @@ body:
         - Gain curve or other UI
         - Project saving
         - Export
+        - Diagnostics, crash report or bundle
         - Other or unknown
     validations:
       required: true
+  - type: checkboxes
+    id: bundle
+    attributes:
+      label: Diagnostic bundle
+      description: In the 2.0 app window, open Report a problem → Save bundle (the Iced window links to this issue page from Help → Report a problem), review the preview, then attach the saved zip to this issue. If the app will not start, follow the diagnostic folder or engine CLI fallback in docs/support-intake.md. The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it.
+      options:
+        - label: I attached the diagnostic bundle zip, or the app could not make one and I explained why under Recording context.
+  - type: input
+    id: crash_signature
+    attributes:
+      label: Crash signature (optional)
+      description: If the app showed a crash report or the bundle manifest includes a signature, paste it here. It contains only the error class and application frames, not messages or paths.
   - type: textarea
     id: context
     attributes:
       label: Recording context and optional evidence
-      description: If relevant, include format, sample rate, track count, duration, settings, approximate timestamps and listening mode. Redacted screenshots or short error excerpts help; private audio and full project files are not required.
+      description: If relevant, include format, sample rate, track count, duration, settings, approximate timestamps and listening mode. Say why a bundle could not be attached if that applies. Redacted screenshots or short error excerpts help; private audio and full project files are not required.
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy:** The diagnostic bundle is text-only and redacted before saving; it never contains audio, project or recording names, usernames, home or project paths, or file contents. Review the preview before attaching it. Automatic error reports are off by default; when enabled with a configured receiver they contain only error class, crash signature, application frames, app version/commit and OS/architecture.
+
+        **If startup fails:** See [support intake](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/support-intake.md) for the diagnostic folder and the `CleanSlate.exe --diagnostic-bundle <path>` fallback. Written steps are still enough to start if you cannot make a bundle.

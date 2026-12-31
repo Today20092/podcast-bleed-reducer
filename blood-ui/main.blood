@@ -111,12 +111,43 @@ pub struct State {
     pub notice: str = ""
     /// The list of keys is shown in the panel.
     pub keys: bool = false
+    /// The Report a problem screen is open.
+    pub report_open: bool = false
+    /// Free text stays in memory only and is cleared when the app closes.
+    pub report_steps: str = ""
+    pub report_expected: str = ""
+    pub report_actual: str = ""
+    /// Index into `report_stages`.
+    pub report_stage: u64 = 0
+    pub report_stages: Vec<str> = []
+    /// The exact report and bundle preview shown before sending.
+    pub report_preview: str = ""
+    /// Outcome of the latest report action.
+    pub report_status: str = ""
+    /// The next-launch crash recovery prompt is showing.
+    pub recovery_prompt: bool = false
+    pub recovery_text: str = ""
+    pub recovery_actual: str = ""
+    /// The Automatic error reports settings screen is open.
+    pub error_reports_open: bool = false
+    /// Effective Automatic error reports mode: 0 Off, 1 Ask me, 2 Automatic.
+    pub error_report_mode: u32 = 0
+    /// Error reports are forced off by an environment setting.
+    pub error_report_forced: bool = false
+    /// A receiver endpoint is configured.
+    pub error_report_endpoint: bool = false
+    /// Crash reports kept on this computer waiting for review.
+    pub error_report_count: u64 = 0
+    /// Exact payload preview for the next queued report, or the payload shape.
+    pub error_report_preview: str = ""
+    /// Engine explanation of the current mode and endpoint state.
+    pub error_report_status: str = ""
     ticks: u64 = 0
     /// Ticks during which waveforms and curves are read again, after a change.
     reread: u64 = 0
 }
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum Msg {
     Tick
     Close
@@ -167,6 +198,37 @@ pub enum Msg {
     Export
     CancelExport
     ShowExport
+    /// Open or close Report a problem.
+    Report
+    /// A report field changed: 0 steps, 1 expected, 2 actual.
+    ReportField { field: u32, value: str }
+    ReportStage { stage: u64 }
+    /// A report action: 0 open GitHub issue, 1 save bundle, 2 copy report.
+    ReportAct { what: u32 }
+    /// Open the report form from the crash recovery prompt.
+    RecoveryReport
+    /// Dismiss the crash recovery prompt.
+    RecoveryDismiss
+    /// Open or close the Automatic error reports settings.
+    ErrorReports
+    /// Choose an Automatic error reports mode: 0 Off, 1 Ask me, 2 Automatic.
+    ErrorReportMode { mode: u32 }
+    /// An error report action: 0 approve and send, 1 discard queued reports.
+    ErrorReportAct { what: u32 }
+}
+
+/// Where the problem happens, in the same order as the bug form.
+pub fn report_options() -> Vec<str> {
+    ["Installation or startup", "Import or project loading", "Playback", "Speaker examples or analysis", "Gain curve or other UI", "Project saving", "Export", "Diagnostics, crash report or bundle", "Other or unknown"]
+}
+
+/// The name shown for an Automatic error reports mode.
+pub fn error_report_mode_name(mode: u32) -> str {
+    match mode {
+        0 => "Off"
+        1 => "Ask me"
+        _ => "Automatic"
+    }
 }
 
 pub fn step_of(s: State) -> Step {
@@ -266,7 +328,7 @@ fn press(mut v: ui.View<Msg>, key: str, look: Look, msg: Msg) {
             radius: 8.0 * z
             focus_for: v.scope_id().child("action")
         })
-        v.button_box("action", if look.name.len() > 0 { look.name.clone() } else { look.label.clone() }, .Fill, .Fill, st, msg)
+        v.button_box("action", if look.name.len() > 0 { look.name.clone() } else { look.label.clone() }, .Fill, .Fill, st, msg.clone())
         if look.picks { v.describe_switch(look.on) }
         let pad = v.style(ui.Style.plain().with_pad_xy(if look.label.len() > 0 { 10.0 * z } else { 0.0 }, 0.0))
         v.row("face", ui.Box { h: .Fill, gap: 8.0 * z, align: .Center, justify: if look.listed { .Start } else { .Center }, style: pad }) { mut v =>
@@ -287,7 +349,7 @@ fn switch_row(mut v: ui.View<Msg>, key: str, what: u64, label: str, on: bool, ms
     let z = zoom(mut v)
     v.stack(key, ui.Box { h: .Fixed { pt: TILE_H * z } }) { mut v =>
         let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), radius: 8.0 * z, focus_for: v.scope_id().child("action") })
-        v.button_box("action", label, .Fill, .Fill, clear, msg)
+        v.button_box("action", label, .Fill, .Fill, clear, msg.clone())
         v.describe_switch(on)
         v.row("face", ui.Box { h: .Fill, gap: 12.0 * z, align: .Center }) { mut v =>
             v.decorative()
@@ -341,16 +403,25 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let step = step_of(s)
     let page = v.style(ui.Style.plain().with_bg(color(PAGE)).with_pad_xy(24.0 * z, 20.0 * z))
     v.col("page", ui.Box { h: .Fill, gap: 24.0 * z, style: page }) { mut v =>
-        steps(mut v, step)
-        match step {
-            .Import => import_screen(s, mut v)
-            .Clean => clean_screen(s, mut v, width)
-            .Listen => listen_screen(s, mut v, width)
-            .Export => export_screen(s, mut v, width)
+        if s.recovery_prompt && !s.report_open && !s.error_reports_open {
+            recovery_banner(s, mut v)
+        }
+        if s.error_reports_open {
+            error_reports_screen(s, mut v, width)
+        } else if s.report_open {
+            report_screen(s, mut v, width)
+        } else {
+            steps(mut v, step)
+            match step {
+                .Import => import_screen(s, mut v)
+                .Clean => clean_screen(s, mut v, width)
+                .Listen => listen_screen(s, mut v, width)
+                .Export => export_screen(s, mut v, width)
+            }
         }
     }
-    if step == .Listen {
-        for k in shortcuts(s) { if k.works { v.key(k.key, k.mods, k.msg) } }
+    if !s.report_open && !s.error_reports_open && step == .Listen {
+        for k in shortcuts(s) { if k.works { v.key(k.key, k.mods, k.msg.clone()) } }
     }
 }
 
@@ -476,7 +547,170 @@ fn import_screen(s: State, mut v: ui.View<Msg>) {
         press(mut v, "choose", Look { label: "Choose tracks", icon: "plus", w: .Fixed { pt: 280.0 * z }, main: true }, .ChooseTracks)
         if s.can_continue { press(mut v, "continue", Look { label: "Continue last recording", icon: "clock.arrow.circlepath", w: .Fixed { pt: 280.0 * z } }, .Continue) }
         press(mut v, "open", Look { label: "Open a project", icon: "tray", w: .Fixed { pt: 280.0 * z } }, .ChooseProject)
+        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
         quiet(mut v, "safe", "Your original files are never changed.")
+    }
+}
+
+/// A dismissible banner over the normal screen, never a modal that stops playback or loading.
+fn recovery_banner(s: State, mut v: ui.View<Msg>) {
+    let z = zoom(mut v)
+    let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(10.0 * z).with_pad_all(12.0 * z))
+    v.col("recovery", ui.Box { style: card }) { mut v =>
+        v.row("body", ui.Box { gap: 12.0 * z, align: .Center }) { mut v =>
+            let question = if s.recovery_text.len() > 0 { s.recovery_text.clone() } else { "CleanSlate closed unexpectedly last time. Report it?" }
+            words(mut v, "question", question, 16.0, ui.FACE_SEMIBOLD, INK)
+            v.space()
+            press(mut v, "report", Look { label: "Report it", icon: "exclamationmark.bubble", main: true, w: .Fixed { pt: 140.0 * z }, small: true }, .RecoveryReport)
+            press(mut v, "dismiss", Look { label: "Dismiss", icon: "xmark", w: .Fixed { pt: 120.0 * z }, small: true }, .RecoveryDismiss)
+        }
+    }
+}
+
+/// Move the screen to the report form with the crash record and bundle preloaded.
+fn preload_report(mut s: State, actual: str, preview: str) {
+    s.recovery_prompt = false
+    s.report_open = true
+    if s.report_stages.len() == 0 { s.report_stages = report_options() }
+    s.report_stage = s.report_stages.len() - 1
+    s.report_actual = actual.clone()
+    s.report_status = ""
+    s.report_preview = preview.clone()
+}
+
+/// Apply Report it: 2 opens the queued error-report review; otherwise preload the report form
+/// with the crash text captured at startup and the current bundle preview.
+fn apply_recovery_report(move s: State, outcome: i32, preview: str) -> State {
+    if outcome == 2 {
+        s.recovery_prompt = false
+        s.report_open = false
+        s.error_reports_open = true
+        s
+    } else {
+        let actual = s.recovery_actual.clone()
+        preload_report(mut s, actual, preview)
+        s
+    }
+}
+
+fn report_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    let z = zoom(mut v)
+    let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0 * z).with_pad_all(16.0 * z))
+    v.col("report", ui.Box { h: .Fill, gap: 16.0 * z }) { mut v =>
+        v.row("head", ui.Box { gap: 12.0 * z, align: .Center }) { mut v =>
+            v.col("words", ui.Box { gap: 4.0 * z }) { mut v =>
+                title(mut v, "Report a problem")
+                quiet(mut v, "intro", "Write what happened first. Check the preview of what will be copied or saved. Nothing is sent until you choose.")
+            }
+            v.space()
+            press(mut v, "error-reports", Look { label: "Error reports", icon: "gearshape", w: .Fixed { pt: 140.0 * z }, small: true }, .ErrorReports)
+            press(mut v, "close", Look { label: "Close", icon: "xmark", w: .Fixed { pt: 96.0 * z }, small: true }, .Report)
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 20.0 * z }) { mut v =>
+            let left = (width - 20.0 * z) * 0.46
+            let field_st = v.style(ui.Style { bg: .Some(color(PAGE)), color: .Some(color(INK)), border_w: 1.0, border: .Some(color(LINE)), radius: 8.0 * z, pad: ui.Insets.xy(10.0 * z, 6.0 * z) })
+            let field_spec = ui.FieldSpec { h: .Fixed { pt: 34.0 * z }, font: .Some(ui.Font.sized(std.f32.round(13.0 * z), ui.FACE_REGULAR)), style: field_st }
+            v.col("form-side", ui.Box { w: .Fixed { pt: left }, h: .Fill, gap: 12.0 * z }) { mut v =>
+                v.scroll("form", ui.Box { h: .Fill, gap: 12.0 * z }) { mut v =>
+                    words(mut v, "steps-label", "Steps to reproduce", 14.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "steps-hint", "What did you do, and how often? If startup fails, say how you launched the app.")
+                    v.field("steps", "Steps to reproduce", s.report_steps, field_spec) { move value => .ReportField { field: 0, value: move value } }
+                    words(mut v, "expected-label", "Expected behavior", 14.0, ui.FACE_SEMIBOLD, INK)
+                    v.field("expected", "Expected behavior", s.report_expected, field_spec) { move value => .ReportField { field: 1, value: move value } }
+                    words(mut v, "actual-label", "Actual behavior", 14.0, ui.FACE_SEMIBOLD, INK)
+                    v.field("actual", "Actual behavior", s.report_actual, field_spec) { move value => .ReportField { field: 2, value: move value } }
+                    words(mut v, "stage-label", "Where does the problem occur?", 14.0, ui.FACE_SEMIBOLD, INK)
+                    v.col("stages", ui.Box { gap: 6.0 * z }) { mut v =>
+                        for i in 0..s.report_stages.len() {
+                            v.col_ix(i, ui.Box {}) { mut v =>
+                                press(mut v, "option", Look { label: s.report_stages[i].clone(), w: .Fill, small: true, picks: true, on: s.report_stage == i }, .ReportStage { stage: i })
+                            }
+                        }
+                    }
+                    quiet(mut v, "privacy", "Works offline. You can save the bundle and copy the report without a browser or network.")
+                }
+                v.col("actions", ui.Box { gap: 8.0 * z }) { mut v =>
+                    press(mut v, "open", Look { label: "Open GitHub issue", icon: "arrow.up.right.square", main: true }, .ReportAct { what: 0 })
+                    v.row("fallback", ui.Box { gap: 8.0 * z }) { mut v =>
+                        press(mut v, "save", Look { label: "Save bundle", icon: "square.and.arrow.down" }, .ReportAct { what: 1 })
+                        press(mut v, "copy", Look { label: "Copy report", icon: "doc.on.doc" }, .ReportAct { what: 2 })
+                    }
+                    if s.report_status.len() > 0 { words(mut v, "status", s.report_status, 14.0, ui.FACE_MEDIUM, INK) }
+                }
+            }
+            v.col("preview", ui.Box { w: .Fill, h: .Fill, gap: 10.0 * z, style: card }) { mut v =>
+                part(mut v, "preview-head") { mut v =>
+                    words(mut v, "preview-title", "Preview", 18.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "preview-help", "Exactly the report text and the bundle files that Save bundle writes. Free text stays only here and on your clipboard.")
+                }
+                let preview_st = v.style(ui.Style.plain().with_color(color(INK)).with_font(ui.Font.sized(std.f32.round(13.0 * z), ui.FACE_REGULAR)))
+                v.scroll("preview-scroll", ui.Box { h: .Fill }) { mut v =>
+                    let shown = if s.report_preview.len() > 0 { s.report_preview.clone() } else { "Open the report form to build the preview." }
+                    v.text("preview-text", shown, preview_st)
+                }
+            }
+        }
+    }
+}
+
+fn error_reports_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    let z = zoom(mut v)
+    let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0 * z).with_pad_all(16.0 * z))
+    v.col("error-reports", ui.Box { h: .Fill, gap: 16.0 * z }) { mut v =>
+        v.row("head", ui.Box { gap: 12.0 * z, align: .Center }) { mut v =>
+            v.col("words", ui.Box { gap: 4.0 * z }) { mut v =>
+                title(mut v, "Automatic error reports")
+                quiet(mut v, "intro", "Off by default. Choose whether CleanSlate may keep crash reports for you to review or send them to the receiver the owner configured.")
+            }
+            v.space()
+            press(mut v, "close", Look { label: "Close", icon: "xmark", w: .Fixed { pt: 96.0 * z }, small: true }, .ErrorReports)
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 20.0 * z }) { mut v =>
+            let left = (width - 20.0 * z) * 0.46
+            v.col("settings", ui.Box { w: .Fixed { pt: left }, h: .Fill, gap: 12.0 * z }) { mut v =>
+                v.scroll("choices", ui.Box { h: .Fill, gap: 10.0 * z }) { mut v =>
+                    words(mut v, "setting-label", "Automatic error reports", 14.0, ui.FACE_SEMIBOLD, INK)
+                    v.col("choice-off", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Off", w: .Fill, small: true, picks: true, on: s.error_report_mode == 0 }, .ErrorReportMode { mode: 0 })
+                    }
+                    v.col("choice-ask", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Ask me", w: .Fill, small: true, picks: true, on: s.error_report_mode == 1 }, .ErrorReportMode { mode: 1 })
+                    }
+                    v.col("choice-auto", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Automatic", w: .Fill, small: true, picks: true, on: s.error_report_mode == 2 }, .ErrorReportMode { mode: 2 })
+                    }
+                    words(mut v, "status", s.error_report_status, 14.0, ui.FACE_MEDIUM, INK)
+                    if s.error_report_forced {
+                        quiet(mut v, "forced", "Forced off by an environment setting. Changing the option here will not collect or send anything.")
+                    }
+                    if s.error_report_mode == 2 && !s.error_report_endpoint {
+                        quiet(mut v, "local-only", "No receiver endpoint is configured, so Automatic behaves like Ask me and stays local only.")
+                    }
+                    quiet(mut v, "privacy", "Reports never include panic message text, full stacks, paths, usernames, project or recording names, or what you typed in the report form.")
+                }
+            }
+            v.col("preview-card", ui.Box { w: .Fill, h: .Fill, gap: 10.0 * z, style: card }) { mut v =>
+                part(mut v, "preview-head") { mut v =>
+                    words(mut v, "preview-title", "Exact payload", 18.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "preview-help", "Only these fields can leave this computer: error class, crash signature, application frames, app version and commit, OS and architecture.")
+                }
+                let preview_st = v.style(ui.Style.plain().with_color(color(INK)).with_font(ui.Font.sized(std.f32.round(13.0 * z), ui.FACE_REGULAR)))
+                v.scroll("preview-scroll", ui.Box { h: .Fill }) { mut v =>
+                    let shown = if s.error_report_preview.len() > 0 { s.error_report_preview.clone() } else { "No crash report is queued." }
+                    v.text("preview-text", shown, preview_st)
+                }
+                v.col("queue", ui.Box { gap: 8.0 * z }) { mut v =>
+                    words(mut v, "queue-title", "Queued reports: ${s.error_report_count}", 14.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "queue-help", "Ask me keeps crash reports on this computer until you approve sending them or discard them.")
+                    v.row("queue-actions", ui.Box { gap: 8.0 * z }) { mut v =>
+                        if s.error_report_endpoint {
+                            press(mut v, "approve", Look { label: "Approve and send", icon: "paperplane", main: true, small: true }, .ErrorReportAct { what: 0 })
+                        }
+                        press(mut v, "discard", Look { label: "Discard queued", icon: "trash", small: true }, .ErrorReportAct { what: 1 })
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -504,6 +738,7 @@ fn problem(s: State, mut v: ui.View<Msg>) {
         quiet(mut v, "why", s.status)
         if s.notice.len() > 0 { words(mut v, "notice", s.notice, 15.0, ui.FACE_MEDIUM, INK) }
         press(mut v, "restart", Look { label: "Choose other tracks", icon: "plus", w: .Fixed { pt: 280.0 * z }, main: true }, .StartOver)
+        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 280.0 * z }, small: true }, .Report)
     }
 }
 
@@ -584,6 +819,7 @@ fn marking(s: State, mut v: ui.View<Msg>) {
     v.row("marking", ui.Box { gap: 12.0 * z, justify: .End }) { mut v =>
         if s.can_undo { press(mut v, "undo", Look { label: "Undo mark", icon: "arrow.uturn.backward", name: "Undo the last mark", w: .Fixed { pt: 136.0 * z } }, .Undo) }
         if has_result(s) && s.spot.is_none() { press(mut v, "spot", Look { label: "Mark a spot", icon: "pencil", w: .Fixed { pt: 136.0 * z } }, .FixHere) }
+        press(mut v, "report", Look { label: "Report a problem", icon: "exclamationmark.bubble", w: .Fixed { pt: 152.0 * z }, small: true }, .Report)
     }
 }
 
@@ -832,15 +1068,15 @@ fn slider(mut v: ui.View<Msg>, what: u64, value: f64, width: f32) {
         let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), radius: 8.0 * z, focus_for: v.scope_id().child("turn") })
         let more = Msg.Turn { what, to: std.num.min(value + t.step, t.high), done: true }
         let less = Msg.Turn { what, to: std.num.max(value - t.step, t.low), done: true }
-        v.button_box("turn", t.label, .Fill, .Fill, clear, more)
+        v.button_box("turn", t.label, .Fill, .Fill, clear, more.clone())
         v.describe_range(value.to_f32(), t.low.to_f32(), t.high.to_f32(), true, true)
         v.on_drag { e =>
             let ratio = ui.clamp01((e.x - e.rect.x - 8.0 * z) / std.num.max(e.rect.w - 16.0 * z, 1.0)).to_f64()
             .Some(.Turn { what, to: turned(t, ratio), done: e.kind == .End || e.kind == .Cancel })
         }
-        v.on_key(.Right, ui.Mods {}, more)
-        v.on_key(.Up, ui.Mods {}, more)
-        v.on_key(.Left, ui.Mods {}, less)
+        v.on_key(.Right, ui.Mods {}, more.clone())
+        v.on_key(.Up, ui.Mods {}, more.clone())
+        v.on_key(.Left, ui.Mods {}, less.clone())
         v.on_key(.Down, ui.Mods {}, less)
     }
 }
@@ -1297,6 +1533,8 @@ fn refresh(mut s: State) needs { Engine } {
     s.matched = Engine.number(17) > 0.0
     s.can_undo_sound = Engine.number(15) > 0.0
     s.can_undo = Engine.number(16) > 0.0
+    if s.report_open { s.report_status = engine_report(1) }
+    if s.error_reports_open { refresh_error_reports(mut s) }
     // Attenuation is shown as an amount.
     s.sound = [-Engine.number(9), Engine.number(10), Engine.number(11), Engine.number(12), Engine.number(13)]
     if s.spot is .Some(spot) && s.playing && s.position >= spot.end {
@@ -1327,6 +1565,16 @@ fn refresh(mut s: State) needs { Engine } {
         read_examples(mut s)
     }
     s.ticks += 1
+}
+
+/// Copy the Automatic error reports setting, queue and exact payload preview out of the engine.
+fn refresh_error_reports(mut s: State) needs { Engine } {
+    s.error_report_mode = Engine.error_report_number(0).to_u32()
+    s.error_report_forced = Engine.error_report_number(1) > 0
+    s.error_report_endpoint = Engine.error_report_number(2) > 0
+    s.error_report_count = Engine.error_report_number(3).to_u64()
+    s.error_report_preview = engine_error_report(0)
+    s.error_report_status = engine_error_report(1)
 }
 
 fn read_tracks(mut s: State) needs { Engine } {
@@ -1572,6 +1820,57 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
             s.reread = 10
         }
         .Keys => s.keys = !s.keys
+        .Report => {
+            s.report_open = !s.report_open
+            s.error_reports_open = false
+            if s.report_open {
+                if s.report_stages.len() == 0 { s.report_stages = report_options() }
+                s.report_status = ""
+                let _ = Engine.report_act(3)
+                s.report_preview = engine_report(0)
+            }
+        }
+        .ReportField { field, value } => {
+            match field {
+                0 => s.report_steps = value.clone()
+                1 => s.report_expected = value.clone()
+                _ => s.report_actual = value.clone()
+            }
+            let _ = Engine.report_set(field.to_i32(), std.bytes.of_str(value))
+            s.report_preview = engine_report(0)
+        }
+        .ReportStage { stage } => {
+            s.report_stage = stage
+            let _ = Engine.report_set_stage(stage.to_i32())
+            s.report_preview = engine_report(0)
+        }
+        .ReportAct { what } => {
+            let _ = Engine.report_act(what.to_i32())
+            s.report_status = engine_report(1)
+            s.report_preview = engine_report(0)
+        }
+        .RecoveryReport => {
+            let outcome = Engine.recovery_act(0)
+            let preview = if outcome == 2 { "" } else { engine_report(0) }
+            s = apply_recovery_report(move s, outcome, preview)
+            if s.error_reports_open { refresh_error_reports(mut s) }
+        }
+        .RecoveryDismiss => {
+            let _ = Engine.recovery_act(1)
+            s.recovery_prompt = false
+        }
+        .ErrorReports => {
+            s.error_reports_open = !s.error_reports_open
+            if s.error_reports_open { refresh_error_reports(mut s) }
+        }
+        .ErrorReportMode { mode } => {
+            let _ = Engine.error_report_set(mode.to_i32())
+            refresh_error_reports(mut s)
+        }
+        .ErrorReportAct { what } => {
+            let _ = Engine.error_report_act(what.to_i32())
+            refresh_error_reports(mut s)
+        }
         .Accept => {
             s.notice = ""
             Engine.act(0, 0.0)
@@ -1622,7 +1921,7 @@ pub fn sample(screen: str) -> State {
         Example { id: 4.0, start: 170.0, end: 190.0, talking: 1, origin: 2 },
         Example { id: -1.0, start: 380.0, end: 410.0, talking: 2, origin: 1 },
     ]
-    let s = State { examples, loudest: 1.2, matched: true, sound: [18.0, 30.0, 50.0, 500.0, 1000.0], can_undo: true, can_undo_sound: true, tracks, duration: 600.0, position: 145.0, view: Spot { start: 0.0, end: 600.0 }, stage: .Draft, heard: true }
+    let s = State { examples, loudest: 1.2, matched: true, sound: [18.0, 30.0, 50.0, 500.0, 1000.0], can_undo: true, can_undo_sound: true, tracks, duration: 600.0, position: 145.0, view: Spot { start: 0.0, end: 600.0 }, stage: .Draft, heard: true, report_stages: report_options() }
     match screen {
         "import" => { s = State { can_continue: true } }
         "clean" => {
@@ -1664,6 +1963,37 @@ pub fn sample(screen: str) -> State {
             s.accepted = true
             s.status = "The file Guest.wav could not be read."
         }
+        "report" => {
+            s.report_open = true
+            s.report_steps = "Open the app\nImport two microphone tracks"
+            s.report_expected = "The tracks open on the Listen screen"
+            s.report_actual = "The window closes after import"
+            s.report_stage = 2
+            s.report_preview = "CleanSlate bug report\nReview this before posting. Nothing has been sent.\n\nSteps to reproduce:\nOpen the app\n\nDiagnostic bundle zip files:\n- manifest.json\n- environment.txt\n- log.txt\n- breadcrumbs.txt\n- timings.txt\n\n=== manifest.json ===\n{\"bundle_format_version\": 1}\n"
+            s.report_status = "Preview only. Nothing has been sent."
+        }
+        "recovery" => {
+            s.recovery_prompt = true
+            s.recovery_text = "CleanSlate closed unexpectedly last time. Report it?"
+            s.recovery_actual = "CleanSlate closed unexpectedly last time.\nCrash signature: [crash:0123456789ab]"
+        }
+        "error-reports" => {
+            s.error_reports_open = true
+            s.error_report_mode = 2
+            s.error_report_forced = false
+            s.error_report_endpoint = false
+            s.error_report_count = 1
+            s.error_report_preview = "{\n  \"error_class\": \"panic\",\n  \"signature\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n  \"app_frames\": [\n    \"0: rust_app::support::crash_record\"\n  ],\n  \"app_version\": \"2.0.0\",\n  \"os\": \"windows\",\n  \"arch\": \"x86_64\"\n}"
+            s.error_report_status = "No receiver endpoint is configured, so Automatic behaves like Ask me: crash reports stay on this computer for review and nothing is sent. 1 report(s) are queued on this computer."
+        }
+        "error-reports-forced" => {
+            s.error_reports_open = true
+            s.error_report_mode = 0
+            s.error_report_forced = true
+            s.error_report_count = 0
+            s.error_report_preview = "{}"
+            s.error_report_status = "Error reports are forced off by an environment setting. Nothing is collected, queued or sent."
+        }
         _ => {}
     }
     s
@@ -1673,6 +2003,13 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "--screen" {
         return provide { ui.WindowHost } { ui.app.run("CleanSlate design", 1440.0, 860.0, sample(args[1]), draw) { mut _s, move _m, mut _c => } }
+    }
+    // The same fallback as the engine binary: CleanSlate.exe --diagnostic-bundle <path>.
+    if args.len() > 0 && args[0] == "--diagnostic-bundle" {
+        return provide { Engine } {
+            let code = Engine.support_cli()
+            if code == 0 { 0 } else if code == 2 { 2 } else { 1 }
+        }
     }
     // The release checks run the shipped app like this: analysis, save, reopen and export.
     if args.len() > 0 && args[0] == "--package-self-check" {
@@ -1686,7 +2023,10 @@ fn run(project: str) -> u8 needs { ui.WindowHost, Engine } {
     if Engine.open(std.bytes.of_str(project)) == 0 { return 2 }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
-    let s = State { can_continue: Engine.number(8) > 0.0 }
+    let recovery_prompt = Engine.recovery_prompt() > 0
+    let recovery_text = if recovery_prompt { engine_recovery(0) } else { "" }
+    let recovery_actual = if recovery_prompt { engine_recovery(1) } else { "" }
+    let s = State { can_continue: Engine.number(8) > 0.0, report_stages: report_options(), recovery_prompt, recovery_text, recovery_actual }
     let limited = false
     while r.next(
         mut s,

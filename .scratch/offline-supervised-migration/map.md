@@ -1,5 +1,7 @@
 # Plan the offline supervised CleanSlate migration
 
+2026-12-31 OWNER REQUEST, support intake: the owner accepts the six [support intake](../support-intake/spec.md) suggestions in rank order plus the T3 Code crash/feedback reference. Seven tickets live in `.scratch/support-intake/issues` (01 diagnostics core, 02 bundle, 03 crash prompt, 04 report flow, 05 issue intake/triage, 06 signature grouping, 07 opt-in error reports).
+
 2026-12-31 OWNER DECISION. Pause detector changes and keep the 2.0 algorithm. [Ticket 147](../offline-supervised-editor/issues/147-quiet-reply-recording-review.md) links the [real recording results](../../docs/research/quiet-reply-trial-2026-12-31.md) and the test code. The synthetic improvement came with more bleed on a real episode. Resume only if the owner reopens this work.
 
 2026-12-30 OWNER DECISION, [priorities after 2.0](../../ROADMAP.md#planned-after-20). Start with protecting quiet replies and helping editors find risky cuts. Keep the existing evaluation requirements for acoustic and voice recognition work. [Ticket 140](../offline-supervised-editor/issues/140-out-of-sync-warnings.md) reopens warnings only. Alignment and retiming remain external.

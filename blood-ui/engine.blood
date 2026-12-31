@@ -14,6 +14,19 @@ extern service Engine {
     fn close() -> i32 = "cs_close"
     fn start_over() -> i32 = "cs_start_over"
     fn self_check(report: [u8]) -> i32 = "cs_self_check"
+    fn support_cli() -> i32 = "cs_support_cli"
+    fn report_set(field: i32, data: [u8]) -> i32 = "cs_report_set"
+    fn report_set_stage(stage: i32) -> i32 = "cs_report_set_stage"
+    fn report_missing() -> i32 = "cs_report_missing"
+    fn report_text(what: i32, mut out: [u8]) -> i32 = "cs_report_text"
+    fn report_act(what: i32) -> i32 = "cs_report_act"
+    fn recovery_prompt() -> i32 = "cs_recovery_prompt"
+    fn recovery_text(what: i32, mut out: [u8]) -> i32 = "cs_recovery_text"
+    fn recovery_act(what: i32) -> i32 = "cs_recovery_act"
+    fn error_report_number(what: i32) -> i32 = "cs_error_report_number"
+    fn error_report_set(mode: i32) -> i32 = "cs_error_report_set"
+    fn error_report_text(what: i32, mut out: [u8]) -> i32 = "cs_error_report_text"
+    fn error_report_act(what: i32) -> i32 = "cs_error_report_act"
 }
 
 /// What `tick` returns.
@@ -49,4 +62,37 @@ pub fn engine_text(what: i32) -> str needs { Engine } {
     let bytes = Vec.filled<u8>(400, 0)
     let len = Engine.text(what, mut bytes)
     try { std.text.from_utf8(bytes.slice(0, len.to_u64()))? } catch { std.Malformed { .. } => "" }
+}
+
+/// Report text: 0 preview/copied report, 1 last report action status, 2 issue link.
+pub fn engine_report(what: i32) -> str needs { Engine } {
+    let probe = Vec.filled<u8>(1, 0)
+    let needed = Engine.report_text(what, mut probe)
+    if needed <= 0 { return "" }
+    let bytes = Vec.filled<u8>(needed.to_u64(), 0)
+    let got = Engine.report_text(what, mut bytes)
+    if got <= 0 { return "" }
+    try { std.text.from_utf8(bytes.slice(0, got.to_u64()))? } catch { std.Malformed { .. } => "" }
+}
+
+/// Crash recovery text: 0 prompt question, 1 prefilled "Actual behavior".
+pub fn engine_recovery(what: i32) -> str needs { Engine } {
+    let probe = Vec.filled<u8>(1, 0)
+    let needed = Engine.recovery_text(what, mut probe)
+    if needed <= 0 { return "" }
+    let bytes = Vec.filled<u8>(needed.to_u64(), 0)
+    let got = Engine.recovery_text(what, mut bytes)
+    if got <= 0 { return "" }
+    try { std.text.from_utf8(bytes.slice(0, got.to_u64()))? } catch { std.Malformed { .. } => "" }
+}
+
+/// Error report text: 0 exact payload preview, 1 setting status or last action message.
+pub fn engine_error_report(what: i32) -> str needs { Engine } {
+    let probe = Vec.filled<u8>(1, 0)
+    let needed = Engine.error_report_text(what, mut probe)
+    if needed <= 0 { return "" }
+    let bytes = Vec.filled<u8>(needed.to_u64(), 0)
+    let got = Engine.error_report_text(what, mut bytes)
+    if got <= 0 { return "" }
+    try { std.text.from_utf8(bytes.slice(0, got.to_u64()))? } catch { std.Malformed { .. } => "" }
 }

@@ -1,0 +1,67 @@
+[
+  {
+    "name": "area:import-startup",
+    "color": "1d76db",
+    "description": "Installation, startup, import or project loading"
+  },
+  {
+    "name": "area:playback",
+    "color": "1d76db",
+    "description": "Audio playback"
+  },
+  {
+    "name": "area:analysis",
+    "color": "1d76db",
+    "description": "Speaker examples, analysis or ownership"
+  },
+  {
+    "name": "area:editing-ui",
+    "color": "1d76db",
+    "description": "Gain curve, editing or other UI"
+  },
+  {
+    "name": "area:saving",
+    "color": "1d76db",
+    "description": "Project saving"
+  },
+  {
+    "name": "area:export",
+    "color": "1d76db",
+    "description": "Audio export"
+  },
+  {
+    "name": "area:diagnostics",
+    "color": "1d76db",
+    "description": "Crash reports, diagnostic bundle or Report a problem flow"
+  },
+  {
+    "name": "needs-triage",
+    "color": "fbca04",
+    "description": "Maintainer needs to evaluate this issue"
+  },
+  {
+    "name": "needs-info",
+    "color": "d876e3",
+    "description": "Waiting on reporter for more information"
+  },
+  {
+    "name": "ready-for-agent",
+    "color": "0e8a16",
+    "description": "Fully specified, ready for an AFK agent"
+  },
+  {
+    "name": "ready-for-human",
+    "color": "0052cc",
+    "description": "Requires human implementation"
+  },
+  {
+    "name": "duplicate-crash",
+    "color": "cfd3d7",
+    "description": "Same crash signature as an earlier open issue"
+  },
+  {
+    "name": "wontfix",
+    "color": "ffffff",
+    "description": "Will not be actioned"
+  }
+]

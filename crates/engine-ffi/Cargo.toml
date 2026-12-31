@@ -9,4 +9,5 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+rfd = "0.18.0"
 rust-app = { path = "../.." }
