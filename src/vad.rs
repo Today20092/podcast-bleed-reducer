@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn split_models_return_the_bits_of_the_published_model_in_a_few_runs() {
+    fn batched_speech_probabilities_match_the_published_model() {
         let model = include_bytes!("../assets/silero_vad.onnx");
         assert_eq!(crate::storage::sha256_hex(model), MODEL_SHA256);
         // Voiced bursts, noise and silence across several windows; the last frame is partial.
@@ -407,13 +407,26 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        for (samples, split) in tracks.iter().zip(&split) {
+        assert_eq!(split.len(), tracks.len());
+        for (track, (samples, split)) in tracks.iter().zip(&split).enumerate() {
             let published = published(samples, frame_count);
             let highest = published.iter().copied().fold(0.0, f32::max);
             assert!(highest > 0.2, "the state must move: highest {highest}");
             assert!(published.iter().any(|p| *p < 0.1));
-            let bits = |values: &[f32]| values.iter().map(|p| p.to_bits()).collect::<Vec<_>>();
-            assert_eq!(bits(split), bits(&published));
+            assert_eq!(split.len(), published.len());
+            for (frame, (&actual, expected)) in split.iter().zip(published).enumerate() {
+                // Apple Silicon rounds the batched matrix products differently.
+                let matches = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                    (actual - expected).abs() <= 1e-6
+                        && (actual >= SPEECH_PROBABILITY) == (expected >= SPEECH_PROBABILITY)
+                } else {
+                    actual.to_bits() == expected.to_bits()
+                };
+                assert!(
+                    matches,
+                    "track {track}, frame {frame}: {actual} vs {expected}"
+                );
+            }
         }
         // One run per frame is what made speech detection the longest wait of an import.
         assert_eq!(

@@ -25,7 +25,7 @@ Run these before preparing a release. A draft or a running release belongs to an
 | Mac Apple Silicon (paused) | `CleanSlate-VERSION-macos-arm64.dmg` | macOS 13+ |
 | Ubuntu 24.04 x64 (paused) | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.39+, desktop and audio system |
 
-**From 2.0.0, releases are for Windows only** (owner, 2026-12-30). The package holds the [Blood window](../blood-ui/README.md) and the engine as `cleanslate_engine.dll`. Mac and Linux keep their 1.0.0 downloads until that window is checked there. `scripts/package.ps1` still builds the Iced window on both, and CI still tests the engine on both.
+**From 2.0.0, releases are for Windows only** (owner, 2026-12-30). The package holds the [Blood window](../blood-ui/README.md) and the engine as `cleanslate_engine.dll`. Mac and Linux keep their 1.0.0 downloads until that window is checked there. `scripts/package.ps1` still builds the Iced window on both. CI tests Windows and Linux. Mac checks are manual while Mac releases are paused.
 
 Each download has an adjacent `.sha256` file. Replace `VERSION` with the Cargo
 version without `v`. Windows needs the bundled DLLs; Mac bundles its support files

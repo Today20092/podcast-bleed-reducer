@@ -6,9 +6,10 @@ $release = (Get-Content -LiteralPath "$root/.github/workflows/portable-release.y
 foreach ($workflow in @($pr, $release)) {
     if ($workflow -notmatch 'run: ./scripts/check.ps1' -or $workflow -match 'cargo (fmt|clippy|test)') { throw 'PR and release must use the shared check command' }
 }
-$prMatrix = [regex]::Matches($pr, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
-$releaseMatrix = [regex]::Matches($release, '- platform: ([\w-]+)\s+runner: ([\w-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
-if ($prMatrix.Count -ne 3 -or 'windows-x64:windows-2025' -notin $releaseMatrix -or @($releaseMatrix | Where-Object { $_ -notin $prMatrix }).Count) { throw 'PR checks must cover all native release runners' }
+$prMatrix = [regex]::Matches($pr, '- platform: ([\w-]+)\s+runner: ([\w.-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
+$releaseMatrix = [regex]::Matches($release, '- platform: ([\w-]+)\s+runner: ([\w.-]+)') | ForEach-Object { $_.Groups[1].Value + ':' + $_.Groups[2].Value }
+if ($prMatrix.Count -ne 2 -or 'windows-x64:windows-2025' -notin $prMatrix -or 'linux-x64:ubuntu-24.04' -notin $prMatrix) { throw 'PR checks must run on Windows and Linux only' }
+if ('windows-x64:windows-2025' -notin $releaseMatrix -or @($releaseMatrix | Where-Object { $_ -notin $prMatrix }).Count) { throw 'PR checks must cover all native release runners' }
 if ($pr -notmatch '(?m)^  pull_request:$' -or $pr -match 'pull_request_target|contents: write|secrets\.|actions/cache(?:/save)?@|package.ps1|gh release' -or $pr -notmatch 'persist-credentials: false') { throw 'PR workflow must remain read-only and check-only' }
 $check = Get-Content -LiteralPath "$PSScriptRoot/check.ps1" -Raw
 foreach ($command in @("Invoke-CheckCargo (@('fmt', '--all', '--', '--check'))", "Invoke-CheckCargo (@('clippy', '--all-targets', '--all-features') + `$cargoArguments + @('--', '-D', 'warnings'))", "Invoke-CheckCargo (@('test', '--all-targets') + `$manyLinks + `$cargoArguments + @('--', '--nocapture'))", "Invoke-CheckCargo (@('test', '-p', 'cleanslate-ownership-model') + `$cargoArguments)")) {
