@@ -561,6 +561,183 @@ fn two_into_third_keeps_talkers_owned_and_third_absent() {
 }
 
 #[test]
+fn short_reply_fixture_distinguishes_wanted_speech_from_leaked_copy() {
+    let f = fixture::short_reply_session();
+    let floor_t1 = fixture::rms_over_ms(&f.audio[1], 50, 350);
+    let bleed_t1 = fixture::rms_over_ms(&f.audio[1], 4300, 4550);
+    let local_reply = fixture::rms_over_ms(&f.audio[1], 4850, 5050);
+    let reply_mix = fixture::rms_over_ms(&f.audio[1], 3820, 4060);
+    let leak_t0 = fixture::rms_over_ms(&f.audio[0], 4850, 5050);
+    let floor_t0 = fixture::rms_over_ms(&f.audio[0], 50, 350);
+    assert!(
+        bleed_t1 > local_reply * 1.2,
+        "bleed={bleed_t1} must be louder than the quiet reply={local_reply}"
+    );
+    assert!(
+        reply_mix > bleed_t1 * 1.1,
+        "reply={reply_mix} must add meaningful energy over bleed={bleed_t1}"
+    );
+    assert!(
+        local_reply > floor_t1 * 20.0 && leak_t0 > floor_t0 * 20.0,
+        "wanted reply={local_reply}/floor={floor_t1} and leaked copy={leak_t0}/floor={floor_t0} must be meaningful"
+    );
+    let reply = f
+        .truth
+        .iter()
+        .find(|t| t.label == "heldout_short_reply")
+        .unwrap();
+    let leaked = f
+        .truth
+        .iter()
+        .find(|t| t.label == "heldout_leaked_reply")
+        .unwrap();
+    assert_eq!(reply.active, [0, 1]);
+    assert_eq!(leaked.active, [1]);
+    assert!(reply.evaluation_only && leaked.evaluation_only);
+    std::fs::remove_dir_all(f.root).unwrap();
+}
+
+#[test]
+fn explicit_short_reply_labels_preserve_wanted_speech_and_reject_leak_only_copy() {
+    let f = fixture::short_reply_session();
+    let mut project = f.project.clone();
+    for label in ["heldout_short_reply", "heldout_leaked_reply"] {
+        let interval = f.truth.iter().find(|t| t.label == label).unwrap();
+        let speakers = interval
+            .active
+            .iter()
+            .map(|&track| project.sources[track].speaker_id)
+            .collect();
+        project
+            .add_reference_label(
+                TimeRange::new(interval.start, interval.end).unwrap(),
+                speakers,
+                &[],
+            )
+            .unwrap();
+    }
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    for label in ["heldout_short_reply", "heldout_leaked_reply"] {
+        let interval = f.truth.iter().find(|t| t.label == label).unwrap();
+        let mid = interval.start + (interval.end - interval.start) / 2;
+        let expected: Vec<_> = (0..2)
+            .map(|track| {
+                if interval.active.contains(&track) {
+                    rust_app::TemporalTrackState::Owned
+                } else {
+                    rust_app::TemporalTrackState::Absent
+                }
+            })
+            .collect();
+        assert_eq!(
+            temporal.states_at(mid).unwrap(),
+            expected,
+            "label={label} must preserve wanted speech and keep leak-only copies absent"
+        );
+        assert!(
+            ownership
+                .estimates_at(mid)
+                .unwrap()
+                .iter()
+                .all(|e| e.probability.is_none_or(f32::is_finite))
+        );
+    }
+    std::fs::remove_dir_all(f.root).unwrap();
+}
+
+#[test]
+#[ignore = "Known quiet-reply cut under louder bleed; targeted by automatic-ownership ticket 09"]
+fn unlabelled_short_reply_under_louder_bleed_stays_owned() {
+    let f = fixture::short_reply_session();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let reply = f
+        .truth
+        .iter()
+        .find(|t| t.label == "heldout_short_reply")
+        .unwrap();
+    let reply_mid = reply.start + (reply.end - reply.start) / 2;
+    let reply_states = temporal.states_at(reply_mid).unwrap();
+    let reply_estimates = ownership.estimates_at(reply_mid).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert_eq!(
+        reply_states,
+        [
+            rust_app::TemporalTrackState::Owned,
+            rust_app::TemporalTrackState::Owned
+        ],
+        "quiet reply under louder bleed must stay owned: states={reply_states:?} estimates={reply_estimates:?}"
+    );
+}
+
+#[test]
+fn unlabelled_leaked_short_reply_copy_stays_absent() {
+    let f = fixture::short_reply_session();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let leaked = f
+        .truth
+        .iter()
+        .find(|t| t.label == "heldout_leaked_reply")
+        .unwrap();
+    let leaked_mid = leaked.start + (leaked.end - leaked.start) / 2;
+    let leaked_states = temporal.states_at(leaked_mid).unwrap();
+    let leaked_estimates = ownership.estimates_at(leaked_mid).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert_eq!(
+        leaked_states,
+        [
+            rust_app::TemporalTrackState::Absent,
+            rust_app::TemporalTrackState::Owned
+        ],
+        "leak-only reply copy must stay absent and wanted reply owned: states={leaked_states:?} estimates={leaked_estimates:?}"
+    );
+}
+
+#[test]
 #[ignore = "Known quiet-overlap cut at gain 0.25 and 0.15; targeted by automatic-ownership ticket 09 (0.08 covered by unlabelled_quiet_overlap_remains_a_quality_qualification_gate)"]
 fn quiet_overlap_at_0_25_and_0_15_keeps_quiet_speaker_owned() {
     for gain in [0.25_f32, 0.15] {
