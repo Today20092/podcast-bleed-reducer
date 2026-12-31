@@ -273,23 +273,15 @@ impl TemporalOwnershipCache {
         settings: TemporalSettings,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Arc<TemporalOwnership>, RenderBlocker> {
-        self.optimize_checked_evidence(project, grid, settings, cancelled, || {
-            Ok(project.validate_sources_cancellable(cancelled)?)
-        })
-    }
-    /// Nothing here reads source audio, so `validate_sources` runs once, immediately before
-    /// acceptance.
-    pub(crate) fn optimize_checked_evidence(
-        &mut self,
-        project: &crate::Project,
-        grid: &TemporalEvidenceGrid,
-        settings: TemporalSettings,
-        cancelled: Option<&AtomicBool>,
-        validate_sources: impl FnOnce() -> Result<(), RenderBlocker>,
-    ) -> Result<Arc<TemporalOwnership>, RenderBlocker> {
         project
             .require_alignment()
             .map_err(|e| RenderBlocker(e.to_string()))?;
+        // Nothing below reads source audio, so one check immediately before acceptance suffices.
+        let validate_sources = || {
+            project
+                .validate_sources_cancellable(cancelled)
+                .map_err(|e| RenderBlocker(e.to_string()))
+        };
         let duration = project
             .sources
             .iter()

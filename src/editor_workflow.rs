@@ -243,7 +243,6 @@ impl EditorAnalysisWorker {
         let audio = Arc::new(prepare_source_audio(
             project, sources, cache, cancel, feedback,
         )?);
-        self.audio = Some(audio.clone());
         timings.audio_preparation_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let stage = std::time::Instant::now();
         feedback("Checking speaker and room-tone examples");
@@ -252,10 +251,12 @@ impl EditorAnalysisWorker {
             .map_err(|e| RenderBlocker(e.to_string()))?;
         let readiness = crate::reference_readiness(&trained, &audio, Some(cancel))?;
         timings.reference_readiness_ms = stage.elapsed().as_secs_f64() * 1000.0;
-        // Changed sources explain more than what is wrong with the examples of the old ones.
-        if !readiness.ready() {
-            sources.accept()?;
-        }
+        // Only verified copies may outlive this run. Temporal ownership rechecks the
+        // fingerprints at acceptance, even if the file sizes and timestamps still match.
+        let stage = std::time::Instant::now();
+        sources.accept()?;
+        timings.source_validation_ms = stage.elapsed().as_secs_f64() * 1000.0;
+        self.audio = Some(audio.clone());
         let own = |id: &u64| project.reference_labels().iter().any(|l| l.id == *id);
         self.rejected_examples = readiness.failed_labels.clone();
         self.rejected_examples.retain(own);
@@ -280,7 +281,6 @@ impl EditorAnalysisWorker {
             (project, &trained, drafts),
             &audio,
             (snapshot, timings),
-            Some(sources),
             (progress, cancel, feedback),
         )
     }
@@ -296,18 +296,15 @@ impl EditorAnalysisWorker {
             (project, project, &[]),
             audio,
             (snapshot, EditorAnalysisTimings::default()),
-            None,
             (progress, cancel, &|_| {}),
         )
     }
-    /// `trained` is `project` with `drafts` among its examples. Without a running check of the
-    /// sources, they are hashed before the result is accepted.
+    /// `trained` is `project` with `drafts` among its examples.
     fn analyze_evidence(
         &mut self,
         (project, trained, drafts): (&Project, &Project, &[DraftExample]),
         audio: &[crate::PreparedAnalysisAudio],
         observed: (EditorAnalysisIdentity, EditorAnalysisTimings),
-        sources: Option<&SourceCheck>,
         (progress, cancel, feedback): Control<'_>,
     ) -> Result<Arc<EditorAnalysisResult>, RenderBlocker> {
         let (snapshot, mut timings) = observed;
@@ -330,25 +327,10 @@ impl EditorAnalysisWorker {
         };
         // Only the owner's examples decide their ranges, so this reads `project`.
         let grid = ownership.temporal_evidence_cancellable(trained, Some(cancel))?;
-        let checked_ms = std::cell::Cell::new(0.0);
-        let temporal = self.temporal.optimize_checked_evidence(
-            project,
-            &grid,
-            settings,
-            Some(cancel),
-            || {
-                let stage = std::time::Instant::now();
-                match sources {
-                    Some(sources) => sources.accept()?,
-                    None => project.validate_sources_cancellable(Some(cancel))?,
-                }
-                checked_ms.set(stage.elapsed().as_secs_f64() * 1000.0);
-                Ok(())
-            },
-        )?;
-        // What the result still had to wait for; the rest of the check ran beside the analysis.
-        timings.source_validation_ms = checked_ms.get();
-        timings.temporal_ms = stage.elapsed().as_secs_f64() * 1000.0 - checked_ms.get();
+        let temporal =
+            self.temporal
+                .optimize_project_evidence(project, &grid, settings, Some(cancel))?;
+        timings.temporal_ms = stage.elapsed().as_secs_f64() * 1000.0;
         let recipe = crate::AnalysisRecipe {
             decoder: crate::AUDIO_DECODER_RECIPE.into(),
             resampler: crate::ANALYSIS_RESAMPLER_RECIPE.into(),
