@@ -33,7 +33,7 @@ editors find the few places in an episode that deserve a second listen.
 
 | Priority | What you'll be able to do | Tickets |
 | --- | --- | --- |
-| 1 | Keep quiet replies, laughter and interruptions when another person speaks over them. | [09](.scratch/automatic-ownership/issues/09-quiet-talker-check.md) |
+| 1 | Keep quiet replies, laughter and interruptions when another person speaks over them. | [09](.scratch/automatic-ownership/issues/09-quiet-talker-check.md) · [First test](.scratch/offline-supervised-editor/issues/142-synthetic-quiet-reply-evidence.md) |
 | 2 | Jump to moments where cleanup may have cut wanted speech. | [139](.scratch/offline-supervised-editor/issues/139-risky-cuts.md) |
 | 3 | Reduce bleed in echoey rooms by learning how sound travels between microphones. | [08](.scratch/automatic-ownership/issues/08-room-echo-model.md) |
 | 4 | Get a warning if tracks appear out of sync. Alignment stays in your editor. | [140](.scratch/offline-supervised-editor/issues/140-out-of-sync-warnings.md) |

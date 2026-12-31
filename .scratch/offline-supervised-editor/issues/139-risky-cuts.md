@@ -1,7 +1,6 @@
 # Find risky cuts and jump to them
 
-Status: claimed
-Assignee: t3/ab022ae7-2f9da5f449631ea9
+Status: open
 Implementation readiness: ready-for-agent
 Type: feature
 Blocked by: none
@@ -157,3 +156,7 @@ The following is a source investigation only; nothing below is implemented.
 investigation requested by the owner (post-2.0 item 2). Source investigation and
 smallest next step are recorded above. No source, envelope, cache, project, export or
 UI change was made, and this ticket is not implemented or done.
+
+2026-12-31: Investigation complete. The implementation is open. Include the
+[280 ms reply and its leaked copy](142-synthetic-quiet-reply-evidence.md) in the
+first evaluation to check whether the list flags the missed reply and skips the copy.
