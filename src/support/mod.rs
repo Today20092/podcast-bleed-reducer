@@ -5,6 +5,7 @@
 //! disk. Nothing here sends anything anywhere; later bundle and report features read
 //! these files and hand a preview to the user first.
 mod bundle;
+pub mod error_reports;
 mod recovery;
 mod redact;
 pub mod report;
@@ -350,6 +351,7 @@ impl Diagnostics {
                         let _ = fs::remove_file(&path);
                         return None;
                     }
+                    error_reports::queue_crash(self, &record);
                     return Some(path);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -374,6 +376,7 @@ impl Diagnostics {
         self.prune_logs();
         self.prune_crashes();
         recovery::prune_marker(self);
+        error_reports::enforce(self);
     }
 
     fn prune_logs(&self) {

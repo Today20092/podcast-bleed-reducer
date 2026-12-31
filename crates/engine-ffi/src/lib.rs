@@ -2,6 +2,8 @@
 //! One engine, used from the window's thread only.
 use rust_app::app::engine::{Engine, Missing};
 use rust_app::support::RecoveryPrompt;
+use rust_app::support::crash_tag;
+use rust_app::support::error_reports::{self, ErrorReportSetting};
 use rust_app::support::report::{self, ReportForm};
 use std::cell::RefCell;
 use std::sync::mpsc;
@@ -10,6 +12,7 @@ thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     static REPORT: RefCell<ReportState> = RefCell::new(ReportState::default());
     static RECOVERY: RefCell<RecoveryState> = RefCell::new(RecoveryState::default());
+    static ERROR_REPORT_STATUS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 #[derive(Default)]
@@ -111,15 +114,27 @@ pub unsafe extern "C" fn cs_open(path: *const u8, len: usize) -> i32 {
     let opened = std::panic::catch_unwind(|| Engine::open(path));
     let Ok(engine) = opened else { return 0 };
     ENGINE.with_borrow_mut(|slot| *slot = Some(engine));
+    ERROR_REPORT_STATUS.with_borrow_mut(|status| *status = None);
     let prompt = std::panic::catch_unwind(rust_app::support::begin_run).unwrap_or(None);
     RECOVERY.with_borrow_mut(|state| state.prompt = prompt);
     1
 }
 
-/// 1 when the next-launch crash recovery prompt is waiting to be shown.
+/// 1 when the next-launch crash recovery prompt or a queued error report is waiting to be shown.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_recovery_prompt() -> i32 {
-    with_recovery(0, |state| i32::from(state.prompt.is_some()))
+    with_recovery(0, |state| {
+        i32::from(state.prompt.is_some() || error_reports::current_has_pending())
+    })
+}
+
+fn queued_recovery_actual() -> String {
+    let mut text = "A crash report is ready to review before sending.".to_owned();
+    if let Some(signature) = error_reports::current_queued_signature() {
+        text.push_str("\nCrash signature: ");
+        text.push_str(&crash_tag(&signature));
+    }
+    text
 }
 
 /// UTF-8 recovery text. `what`: 0 prompt question, 1 prefilled report "Actual behavior".
@@ -137,7 +152,13 @@ pub unsafe extern "C" fn cs_recovery_text(what: i32, out: *mut u8, len: usize) -
             1 => prompt.actual.clone(),
             _ => String::new(),
         },
-        None => String::new(),
+        None => match what {
+            0 if error_reports::current_has_pending() => {
+                "A crash report is ready to review before sending.".to_owned()
+            }
+            1 if error_reports::current_has_pending() => queued_recovery_actual(),
+            _ => String::new(),
+        },
     });
     let fits = text.floor_char_boundary(out.len());
     out[..fits].copy_from_slice(&text.as_bytes()[..fits]);
@@ -150,14 +171,24 @@ pub unsafe extern "C" fn cs_recovery_text(what: i32, out: *mut u8, len: usize) -
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_recovery_act(what: i32) -> i32 {
     with_recovery(0, |state| {
-        let Some(prompt) = state.prompt.take() else {
-            return 0;
-        };
-        if what != 0 {
+        if let Some(prompt) = state.prompt.take() {
+            if what != 0 {
+                return 0;
+            }
+            let stage = prompt.report_stage();
+            let actual = prompt.actual;
+            REPORT.with_borrow_mut(|report| {
+                *report = ReportState::default();
+                report.form.actual = actual;
+                report.form.stage = stage;
+            });
+            return 1;
+        }
+        if what != 0 || !error_reports::current_has_pending() {
             return 0;
         }
-        let stage = prompt.report_stage();
-        let actual = prompt.actual;
+        let actual = queued_recovery_actual();
+        let stage = report::REPORT_STAGES.len() - 1;
         REPORT.with_borrow_mut(|report| {
             *report = ReportState::default();
             report.form.actual = actual;
@@ -553,6 +584,97 @@ fn save_report_bundle(path: &std::path::Path) -> Result<(), String> {
     report::save_bundle_at(&bundle, path)
 }
 
+fn set_error_report_status(message: Option<String>) {
+    ERROR_REPORT_STATUS.with_borrow_mut(|status| *status = message);
+}
+
+fn error_report_status_text() -> String {
+    ERROR_REPORT_STATUS
+        .with_borrow(|status| status.clone())
+        .unwrap_or_else(error_reports::current_status_text)
+}
+
+/// Error report numbers: 0 effective setting (0 off, 1 ask me, 2 automatic), 1 forced off by
+/// an environment setting, 2 receiver endpoint configured, 3 queued report count.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_error_report_number(what: i32) -> i32 {
+    std::panic::catch_unwind(|| match what {
+        0 => error_reports::current_effective().code(),
+        1 => i32::from(error_reports::current_forced_off()),
+        2 => i32::from(error_reports::current_endpoint_configured()),
+        3 => error_reports::current_queued_count(),
+        _ => 0,
+    })
+    .unwrap_or(0)
+}
+
+/// Set the Automatic error reports mode: 0 Off, 1 Ask me, 2 Automatic. Returns the effective
+/// mode, or -1 when rejected.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_error_report_set(mode: i32) -> i32 {
+    std::panic::catch_unwind(|| {
+        let Some(setting) = ErrorReportSetting::from_code(mode) else {
+            set_error_report_status(Some("Unknown error report setting.".into()));
+            return -1;
+        };
+        match error_reports::current_set_setting(setting) {
+            Ok(effective) => {
+                set_error_report_status(None);
+                effective.code()
+            }
+            Err(error) => {
+                set_error_report_status(Some(error));
+                -1
+            }
+        }
+    })
+    .unwrap_or(-1)
+}
+
+/// UTF-8 error report text. `what`: 0 exact payload preview, 1 setting status or last action.
+/// Returns the total byte length and writes as much as fits in `out`.
+///
+/// # Safety
+/// See [`output`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_error_report_text(what: i32, out: *mut u8, len: usize) -> i32 {
+    // SAFETY: same contract.
+    let out = unsafe { output(out, len) };
+    let text = std::panic::catch_unwind(|| match what {
+        0 => error_reports::current_payload_preview(),
+        1 => error_report_status_text(),
+        _ => String::new(),
+    })
+    .unwrap_or_default();
+    let fits = text.floor_char_boundary(out.len());
+    out[..fits].copy_from_slice(&text.as_bytes()[..fits]);
+    text.len() as i32
+}
+
+/// Error report actions. 0 approve and send the next queued report, 1 discard queued reports.
+/// Returns 1 sent, 2 no endpoint configured, 3 delivery failed, 4 discarded, 0 nothing to do.
+#[unsafe(no_mangle)]
+pub extern "C" fn cs_error_report_act(what: i32) -> i32 {
+    std::panic::catch_unwind(|| match what {
+        0 => {
+            let (code, message) = error_reports::current_approve_next();
+            set_error_report_status(Some(message));
+            code
+        }
+        1 => {
+            if error_reports::current_discard_queue() {
+                set_error_report_status(Some("Discarded queued error reports.".into()));
+                4
+            } else {
+                set_error_report_status(Some("No queued error reports.".into()));
+                0
+            }
+        }
+        _ => 0,
+    })
+    .unwrap_or(0)
+}
+
 /// Reset the window only when the engine has saved and closed the previous recording.
 #[unsafe(no_mangle)]
 pub extern "C" fn cs_start_over() -> i32 {
@@ -600,6 +722,19 @@ mod tests {
         let mut buffer = vec![0u8; needed as usize];
         // SAFETY: the buffer is writable and has the reported length.
         let written = unsafe { cs_recovery_text(what, buffer.as_mut_ptr(), buffer.len()) };
+        assert_eq!(written, needed);
+        String::from_utf8(buffer).unwrap()
+    }
+
+    fn error_report_text(what: i32) -> String {
+        // SAFETY: a null buffer with length 0 asks for the required size.
+        let needed = unsafe { cs_error_report_text(what, std::ptr::null_mut(), 0) };
+        if needed <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u8; needed as usize];
+        // SAFETY: the buffer is writable and has the reported length.
+        let written = unsafe { cs_error_report_text(what, buffer.as_mut_ptr(), buffer.len()) };
         assert_eq!(written, needed);
         String::from_utf8(buffer).unwrap()
     }
@@ -664,6 +799,69 @@ mod tests {
         assert_eq!(cs_report_missing(), 3, "steps and expected are still empty");
         assert_eq!(cs_report_set_stage(8), 8);
         assert!(report_text(0).contains("CleanSlate closed unexpectedly last time."));
+
+        // Error report setting defaults to Off, persists, drops the queue on Off, and previews
+        // only the allowed payload fields.
+        assert_eq!(cs_error_report_number(0), 0);
+        assert_eq!(cs_error_report_number(3), 0);
+        assert_eq!(cs_error_report_set(1), 1);
+        assert_eq!(cs_error_report_number(0), 1);
+        rust_app::support::record_fatal(
+            "startup",
+            r"private panic message C:\Users\AliceW\Music\The Secret Show\episode 42.wav",
+        )
+        .unwrap();
+        assert_eq!(cs_error_report_number(3), 1);
+        let preview = error_report_text(0);
+        for field in [
+            "\"error_class\"",
+            "\"signature\"",
+            "\"app_frames\"",
+            "\"app_version\"",
+            "\"os\"",
+            "\"arch\"",
+        ] {
+            assert!(preview.contains(field), "missing {field} in {preview}");
+        }
+        for forbidden in [
+            "\"message\"",
+            "\"backtrace\"",
+            "\"location\"",
+            "AliceW",
+            "Secret Show",
+            "episode 42",
+            "private panic message",
+            "Private steps marker",
+        ] {
+            assert!(
+                !preview.contains(forbidden),
+                "{forbidden} leaked: {preview}"
+            );
+        }
+        assert!(!error_report_text(1).is_empty());
+        assert_eq!(
+            cs_error_report_act(0),
+            2,
+            "unconfigured send is not attempted"
+        );
+        assert_eq!(cs_error_report_number(3), 1);
+        assert_eq!(cs_error_report_set(2), 2);
+        assert_eq!(cs_error_report_number(0), 2);
+        assert_eq!(cs_error_report_number(2), 0);
+        assert!(error_report_text(1).contains("behaves like Ask me"));
+        assert_eq!(cs_recovery_prompt(), 1);
+        assert!(recovery_text(0).contains("ready to review"));
+        assert_eq!(cs_recovery_act(0), 1);
+        assert_eq!(
+            cs_recovery_prompt(),
+            1,
+            "queued report stays queued until approved or discarded"
+        );
+        assert_eq!(cs_error_report_set(0), 0);
+        assert_eq!(cs_error_report_number(3), 0, "Off drops the queue");
+        assert_eq!(cs_recovery_prompt(), 0);
+        assert_eq!(cs_error_report_set(99), -1);
+        assert_eq!(cs_error_report_act(1), 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

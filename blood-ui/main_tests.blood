@@ -422,6 +422,66 @@ test "Report it preloads the report form with the crash text and stage" {
     assert scene.rect_of(report.child("body").child("preview").child("preview-scroll").child("preview-text")).is_some()
 }
 
+test "the error reports screen offers Off, Ask me and Automatic with the exact payload preview" {
+    assert error_report_mode_name(0) == "Off"
+    assert error_report_mode_name(1) == "Ask me"
+    assert error_report_mode_name(2) == "Automatic"
+    let sample_state = sample("error-reports")
+    assert sample_state.error_reports_open && sample_state.error_report_count == 1
+    assert sample_state.error_report_preview.contains("\"error_class\"")
+    assert sample_state.error_report_preview.contains("\"signature\"")
+    assert !sample_state.error_report_preview.contains("message")
+    assert sample_state.error_report_status.contains("behaves like Ask me")
+    assert sample_state.error_report_status.contains("nothing is sent")
+    for size in 0..3 {
+        let w: f32 = if size == 0 { 1280.0 } else if size == 1 { 1920.0 } else { 2560.0 }
+        let h: f32 = if size == 0 { 680.0 } else if size == 1 { 1040.0 } else { 1400.0 }
+        let s = sample("error-reports")
+        let scene = ui.Scene.open<Msg>(2048, w, h)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let screen = ui.Id.root().child("page").child("error-reports")
+        let close = screen.child("head").child("close").child("action")
+        assert scene.rect_of(close) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        let choices = screen.child("body").child("settings").child("choices")
+        for key in ["choice-off", "choice-ask", "choice-auto"] {
+            let option = choices.child(key).child("option").child("action")
+            assert scene.rect_of(option).is_some()
+        }
+        assert scene.rect_of(choices.child("status")).is_some()
+        let card = screen.child("body").child("preview-card")
+        assert scene.rect_of(card.child("preview-scroll").child("preview-text")).is_some()
+        let queue = card.child("queue")
+        assert scene.rect_of(queue.child("queue-title")).is_some()
+        let discard = queue.child("queue-actions").child("discard").child("action")
+        assert scene.rect_of(discard) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        // With no receiver endpoint, approving send is not offered; with one it is.
+        assert scene.rect_of(queue.child("queue-actions").child("approve")).is_none()
+        s.error_report_endpoint = true
+        s.error_report_status = "Ask me keeps crash reports on this computer for you to review before anything is sent."
+        let connected = ui.Scene.open<Msg>(2048, w, h)
+        let _ = connected.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let approve = queue.child("queue-actions").child("approve").child("action")
+        assert connected.rect_of(approve) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+    }
+}
+
+test "error reports can be opened from Report a problem and say when forced off" {
+    let scene = ui.Scene.open<Msg>(2048, 1440.0, 860.0)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(sample("report"), mut shell, ui.OutlineText {}, draw)
+    let report = ui.Id.root().child("page").child("report")
+    let button = report.child("head").child("error-reports").child("action")
+    assert scene.rect_of(button) is .Some(r) && r.x >= 0.0 && r.x + r.w <= 1440.0 && r.y >= 0.0 && r.y + r.h <= 860.0
+    let forced = sample("error-reports-forced")
+    assert forced.error_report_forced && forced.error_report_mode == 0
+    assert forced.error_report_status.contains("forced off")
+    let marked = ui.Scene.open<Msg>(2048, 1440.0, 860.0)
+    let _ = marked.step_with(forced, mut shell, ui.OutlineText {}, draw)
+    let screen = ui.Id.root().child("page").child("error-reports")
+    assert marked.rect_of(screen.child("body").child("settings").child("choices").child("forced")).is_some()
+}
+
 test "play brings the play line back into sight and leaves the view alone otherwise" {
     let s = sample("listen")
     s.view = Spot { start: 100.0, end: 200.0 }

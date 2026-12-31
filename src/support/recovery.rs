@@ -152,6 +152,7 @@ impl Diagnostics {
         if self.session_started.swap(true, Ordering::AcqRel) {
             return None;
         }
+        super::error_reports::maybe_flush_automatic(self);
         let now = now_unix_ms();
         let current_version = env!("CARGO_PKG_VERSION");
         let existing = self.read_marker();

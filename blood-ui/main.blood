@@ -128,6 +128,20 @@ pub struct State {
     pub recovery_prompt: bool = false
     pub recovery_text: str = ""
     pub recovery_actual: str = ""
+    /// The Automatic error reports settings screen is open.
+    pub error_reports_open: bool = false
+    /// Effective Automatic error reports mode: 0 Off, 1 Ask me, 2 Automatic.
+    pub error_report_mode: u32 = 0
+    /// Error reports are forced off by an environment setting.
+    pub error_report_forced: bool = false
+    /// A receiver endpoint is configured.
+    pub error_report_endpoint: bool = false
+    /// Crash reports kept on this computer waiting for review.
+    pub error_report_count: u64 = 0
+    /// Exact payload preview for the next queued report, or the payload shape.
+    pub error_report_preview: str = ""
+    /// Engine explanation of the current mode and endpoint state.
+    pub error_report_status: str = ""
     ticks: u64 = 0
     /// Ticks during which waveforms and curves are read again, after a change.
     reread: u64 = 0
@@ -195,11 +209,26 @@ pub enum Msg {
     RecoveryReport
     /// Dismiss the crash recovery prompt.
     RecoveryDismiss
+    /// Open or close the Automatic error reports settings.
+    ErrorReports
+    /// Choose an Automatic error reports mode: 0 Off, 1 Ask me, 2 Automatic.
+    ErrorReportMode { mode: u32 }
+    /// An error report action: 0 approve and send, 1 discard queued reports.
+    ErrorReportAct { what: u32 }
 }
 
 /// Where the problem happens, in the same order as the bug form.
 pub fn report_options() -> Vec<str> {
     ["Installation or startup", "Import or project loading", "Playback", "Speaker examples or analysis", "Gain curve or other UI", "Project saving", "Export", "Diagnostics, crash report or bundle", "Other or unknown"]
+}
+
+/// The name shown for an Automatic error reports mode.
+pub fn error_report_mode_name(mode: u32) -> str {
+    match mode {
+        0 => "Off"
+        1 => "Ask me"
+        _ => "Automatic"
+    }
 }
 
 pub fn step_of(s: State) -> Step {
@@ -374,10 +403,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let step = step_of(s)
     let page = v.style(ui.Style.plain().with_bg(color(PAGE)).with_pad_xy(24.0 * z, 20.0 * z))
     v.col("page", ui.Box { h: .Fill, gap: 24.0 * z, style: page }) { mut v =>
-        if s.recovery_prompt && !s.report_open {
+        if s.recovery_prompt && !s.report_open && !s.error_reports_open {
             recovery_banner(s, mut v)
         }
-        if s.report_open {
+        if s.error_reports_open {
+            error_reports_screen(s, mut v, width)
+        } else if s.report_open {
             report_screen(s, mut v, width)
         } else {
             steps(mut v, step)
@@ -389,7 +420,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    if !s.report_open && step == .Listen {
+    if !s.report_open && !s.error_reports_open && step == .Listen {
         for k in shortcuts(s) { if k.works { v.key(k.key, k.mods, k.msg.clone()) } }
     }
 }
@@ -557,6 +588,7 @@ fn report_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                 quiet(mut v, "intro", "Write what happened first. Check the preview of what will be copied or saved. Nothing is sent until you choose.")
             }
             v.space()
+            press(mut v, "error-reports", Look { label: "Error reports", icon: "gearshape", w: .Fixed { pt: 140.0 * z }, small: true }, .ErrorReports)
             press(mut v, "close", Look { label: "Close", icon: "xmark", w: .Fixed { pt: 96.0 * z }, small: true }, .Report)
         }
         v.row("body", ui.Box { h: .Fill, gap: 20.0 * z }) { mut v =>
@@ -600,6 +632,67 @@ fn report_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                 v.scroll("preview-scroll", ui.Box { h: .Fill }) { mut v =>
                     let shown = if s.report_preview.len() > 0 { s.report_preview.clone() } else { "Open the report form to build the preview." }
                     v.text("preview-text", shown, preview_st)
+                }
+            }
+        }
+    }
+}
+
+fn error_reports_screen(s: State, mut v: ui.View<Msg>, width: f32) {
+    let z = zoom(mut v)
+    let card = v.style(ui.Style.plain().with_bg(color(CARD)).with_radius(12.0 * z).with_pad_all(16.0 * z))
+    v.col("error-reports", ui.Box { h: .Fill, gap: 16.0 * z }) { mut v =>
+        v.row("head", ui.Box { gap: 12.0 * z, align: .Center }) { mut v =>
+            v.col("words", ui.Box { gap: 4.0 * z }) { mut v =>
+                title(mut v, "Automatic error reports")
+                quiet(mut v, "intro", "Off by default. Choose whether CleanSlate may keep crash reports for you to review or send them to the receiver the owner configured.")
+            }
+            v.space()
+            press(mut v, "close", Look { label: "Close", icon: "xmark", w: .Fixed { pt: 96.0 * z }, small: true }, .ErrorReports)
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 20.0 * z }) { mut v =>
+            let left = (width - 20.0 * z) * 0.46
+            v.col("settings", ui.Box { w: .Fixed { pt: left }, h: .Fill, gap: 12.0 * z }) { mut v =>
+                v.scroll("choices", ui.Box { h: .Fill, gap: 10.0 * z }) { mut v =>
+                    words(mut v, "setting-label", "Automatic error reports", 14.0, ui.FACE_SEMIBOLD, INK)
+                    v.col("choice-off", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Off", w: .Fill, small: true, picks: true, on: s.error_report_mode == 0 }, .ErrorReportMode { mode: 0 })
+                    }
+                    v.col("choice-ask", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Ask me", w: .Fill, small: true, picks: true, on: s.error_report_mode == 1 }, .ErrorReportMode { mode: 1 })
+                    }
+                    v.col("choice-auto", ui.Box {}) { mut v =>
+                        press(mut v, "option", Look { label: "Automatic", w: .Fill, small: true, picks: true, on: s.error_report_mode == 2 }, .ErrorReportMode { mode: 2 })
+                    }
+                    words(mut v, "status", s.error_report_status, 14.0, ui.FACE_MEDIUM, INK)
+                    if s.error_report_forced {
+                        quiet(mut v, "forced", "Forced off by an environment setting. Changing the option here will not collect or send anything.")
+                    }
+                    if s.error_report_mode == 2 && !s.error_report_endpoint {
+                        quiet(mut v, "local-only", "No receiver endpoint is configured, so Automatic behaves like Ask me and stays local only.")
+                    }
+                    quiet(mut v, "privacy", "Reports never include panic message text, full stacks, paths, usernames, project or recording names, or what you typed in the report form.")
+                }
+            }
+            v.col("preview-card", ui.Box { w: .Fill, h: .Fill, gap: 10.0 * z, style: card }) { mut v =>
+                part(mut v, "preview-head") { mut v =>
+                    words(mut v, "preview-title", "Exact payload", 18.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "preview-help", "Only these fields can leave this computer: error class, crash signature, application frames, app version and commit, OS and architecture.")
+                }
+                let preview_st = v.style(ui.Style.plain().with_color(color(INK)).with_font(ui.Font.sized(std.f32.round(13.0 * z), ui.FACE_REGULAR)))
+                v.scroll("preview-scroll", ui.Box { h: .Fill }) { mut v =>
+                    let shown = if s.error_report_preview.len() > 0 { s.error_report_preview.clone() } else { "No crash report is queued." }
+                    v.text("preview-text", shown, preview_st)
+                }
+                v.col("queue", ui.Box { gap: 8.0 * z }) { mut v =>
+                    words(mut v, "queue-title", "Queued reports: ${s.error_report_count}", 14.0, ui.FACE_SEMIBOLD, INK)
+                    quiet(mut v, "queue-help", "Ask me keeps crash reports on this computer until you approve sending them or discard them.")
+                    v.row("queue-actions", ui.Box { gap: 8.0 * z }) { mut v =>
+                        if s.error_report_endpoint {
+                            press(mut v, "approve", Look { label: "Approve and send", icon: "paperplane", main: true, small: true }, .ErrorReportAct { what: 0 })
+                        }
+                        press(mut v, "discard", Look { label: "Discard queued", icon: "trash", small: true }, .ErrorReportAct { what: 1 })
+                    }
                 }
             }
         }
@@ -1426,6 +1519,7 @@ fn refresh(mut s: State) needs { Engine } {
     s.can_undo_sound = Engine.number(15) > 0.0
     s.can_undo = Engine.number(16) > 0.0
     if s.report_open { s.report_status = engine_report(1) }
+    if s.error_reports_open { refresh_error_reports(mut s) }
     // Attenuation is shown as an amount.
     s.sound = [-Engine.number(9), Engine.number(10), Engine.number(11), Engine.number(12), Engine.number(13)]
     if s.spot is .Some(spot) && s.playing && s.position >= spot.end {
@@ -1456,6 +1550,16 @@ fn refresh(mut s: State) needs { Engine } {
         read_examples(mut s)
     }
     s.ticks += 1
+}
+
+/// Copy the Automatic error reports setting, queue and exact payload preview out of the engine.
+fn refresh_error_reports(mut s: State) needs { Engine } {
+    s.error_report_mode = Engine.error_report_number(0).to_u32()
+    s.error_report_forced = Engine.error_report_number(1) > 0
+    s.error_report_endpoint = Engine.error_report_number(2) > 0
+    s.error_report_count = Engine.error_report_number(3).to_u64()
+    s.error_report_preview = engine_error_report(0)
+    s.error_report_status = engine_error_report(1)
 }
 
 fn read_tracks(mut s: State) needs { Engine } {
@@ -1703,6 +1807,7 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         .Keys => s.keys = !s.keys
         .Report => {
             s.report_open = !s.report_open
+            s.error_reports_open = false
             if s.report_open {
                 if s.report_stages.len() == 0 { s.report_stages = report_options() }
                 s.report_status = ""
@@ -1737,6 +1842,18 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         .RecoveryDismiss => {
             let _ = Engine.recovery_act(1)
             s.recovery_prompt = false
+        }
+        .ErrorReports => {
+            s.error_reports_open = !s.error_reports_open
+            if s.error_reports_open { refresh_error_reports(mut s) }
+        }
+        .ErrorReportMode { mode } => {
+            let _ = Engine.error_report_set(mode.to_i32())
+            refresh_error_reports(mut s)
+        }
+        .ErrorReportAct { what } => {
+            let _ = Engine.error_report_act(what.to_i32())
+            refresh_error_reports(mut s)
         }
         .Accept => {
             s.notice = ""
@@ -1843,6 +1960,23 @@ pub fn sample(screen: str) -> State {
             s.recovery_prompt = true
             s.recovery_text = "CleanSlate closed unexpectedly last time. Report it?"
             s.recovery_actual = "CleanSlate closed unexpectedly last time.\nCrash signature: [crash:0123456789ab]"
+        }
+        "error-reports" => {
+            s.error_reports_open = true
+            s.error_report_mode = 2
+            s.error_report_forced = false
+            s.error_report_endpoint = false
+            s.error_report_count = 1
+            s.error_report_preview = "{\n  \"error_class\": \"panic\",\n  \"signature\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n  \"app_frames\": [\n    \"0: rust_app::support::crash_record\"\n  ],\n  \"app_version\": \"2.0.0\",\n  \"os\": \"windows\",\n  \"arch\": \"x86_64\"\n}"
+            s.error_report_status = "No receiver endpoint is configured, so Automatic behaves like Ask me: crash reports stay on this computer for review and nothing is sent. 1 report(s) are queued on this computer."
+        }
+        "error-reports-forced" => {
+            s.error_reports_open = true
+            s.error_report_mode = 0
+            s.error_report_forced = true
+            s.error_report_count = 0
+            s.error_report_preview = "{}"
+            s.error_report_status = "Error reports are forced off by an environment setting. Nothing is collected, queued or sent."
         }
         _ => {}
     }

@@ -1,6 +1,6 @@
 # Support diagnostics
 
-CleanSlate keeps a small private record of what the app did and what failed, so a bug report can show the version, recent steps and error without exposing recordings, project names or personal paths. Nothing is sent anywhere automatically: reports are local until you choose to copy, save or open GitHub.
+CleanSlate keeps a small private record of what the app did and what failed, so a bug report can show the version, recent steps and error without exposing recordings, project names or personal paths. By default nothing is sent anywhere automatically: reports are local until you choose to copy, save or open GitHub. Automatic error reports are an opt-in setting, off by default, and stay local unless a receiver endpoint is configured.
 
 ## Diagnostic folder
 
@@ -91,3 +91,31 @@ Free text stays in memory only and is never written to logs, breadcrumbs, crash 
 - **Copy report** copies the form text, the bundle file list and the bundle preview. Both fallback actions work offline and without a browser.
 
 Nothing is sent automatically; the user still reviews and submits the GitHub form. If the clipboard cannot be written, the app keeps the report text in the Preview and shows the manual copy path. The Iced window keeps its existing **Help → Report a problem** link to the issue chooser, **GitHub** and **Copy version info**. Do not attach recordings, `.cleanslate` projects or other personal files to a public issue.
+
+## Automatic error reports
+
+The engine owns an **Automatic error reports** setting in `diagnostics/error-reports.json` with three choices:
+
+| Setting | Behavior |
+| --- | --- |
+| `Off` (default) | Nothing is collected, queued or sent. Any queued report is deleted. |
+| `Ask me` | A crash report is kept locally in the queue (at most 20). The next-launch prompt and **Report a problem → Error reports** show the exact payload and wait for explicit approval before anything is sent. |
+| `Automatic` | Same local queue, plus sending to the configured receiver with at most 3 delivery attempts per report. With no receiver endpoint it behaves like `Ask me`, stays local only, and the setting says so. |
+
+The payload is strictly limited to the fields below. It never includes panic message text, the full stack trace, file or project paths, usernames, project or recording names, breadcrumbs or the text typed into the report form:
+
+```json
+{
+  "error_class": "panic",
+  "signature": "<64 hex characters>",
+  "app_frames": ["0: rust_app::support::crash_record"],
+  "app_version": "2.0.0",
+  "commit": "<build commit when known>",
+  "os": "windows",
+  "arch": "x86_64"
+}
+```
+
+The exact JSON body is previewed in the setting and is the same body that approval or automatic delivery posts. Delivery is disabled until the owner configures an HTTPS receiver endpoint, through `CLEANSLATE_ERROR_REPORT_ENDPOINT` at build time or runtime, an `error_report_endpoint` field in the release `package-manifest.json`, or the `endpoint` field in `diagnostics/error-reports.json`. No third-party service is called and there is no default endpoint.
+
+Environment overrides force error reports off without changing the saved setting: `CLEANSLATE_ERROR_REPORTS=off` or `DO_NOT_TRACK=1`. While either override is active the engine collects nothing, drops any queued report, refuses to enable the setting and shows the forced-off state in the window. `Off` and a missing endpoint never trigger a network request.

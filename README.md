@@ -71,7 +71,7 @@ The [usage guide](docs/editor-workflow.md) explains every setting and shortcut. 
 
 ## Good to know
 
-- Your original files are never changed. Nothing leaves your computer.
+- Your original files are never changed. Nothing leaves your computer unless you choose to share a report or opt in to automatic error reports with a configured receiver (off by default; see [support diagnostics](docs/support-intake.md)).
 - CleanSlate does not put tracks in sync, and it does not mix. Use your usual editor for that.
 - It can make mistakes, above all when somebody talks quietly under another person. Listen to **Removed** before you export: it plays only what was taken out.
 - It has not been compared with other tools in a formal test.
