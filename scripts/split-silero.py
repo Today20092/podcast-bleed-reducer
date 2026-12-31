@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.14"
 # dependencies = ["numpy>=2", "onnx==1.19.1"]
 # ///
 """Split the 16 kHz branch of assets/silero_vad.onnx into two models.
@@ -15,9 +15,11 @@ while it adds each sum in one pass, which its kernel does for up to 32 positions
 small convolutions have one position, which takes another path, so they stay as they are.
 
 Run: uv run scripts/split-silero.py
+ONNX 1.19.1 has Windows wheels through Python 3.13.
 """
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import onnx
@@ -51,17 +53,23 @@ class Model:
         self.weights.append(numpy_helper.from_array(array, name))
         return name
 
-    def add(self, op: str, inputs: list[str], outputs: list[str], **attributes: object) -> None:
+    def add(
+        self, op: str, inputs: list[str], outputs: list[str], **attributes: Any
+    ) -> None:
         self.nodes.append(helper.make_node(op, inputs, outputs, **attributes))
 
-    def save(self, name: str, inputs: dict[str, list], outputs: dict[str, list]) -> None:
+    def save(
+        self, name: str, inputs: dict[str, list], outputs: dict[str, list]
+    ) -> None:
         def values(shapes: dict[str, list]) -> list[onnx.ValueInfoProto]:
             return [
                 helper.make_tensor_value_info(key, TensorProto.FLOAT, shape)
                 for key, shape in shapes.items()
             ]
 
-        graph = helper.make_graph(self.nodes, name, values(inputs), values(outputs), self.weights)
+        graph = helper.make_graph(
+            self.nodes, name, values(inputs), values(outputs), self.weights
+        )
         opset = [helper.make_opsetid("", 18)]
         model = helper.make_model(graph, opset_imports=opset, ir_version=8)
         onnx.checker.check_model(model)
@@ -86,7 +94,9 @@ def grouped(
     model.add("Transpose", [f"{name}_rows"], [f"{name}_columns"], perm=[0, 2, 1])
     matrix = model.weight(f"kernel{index}", kernel.reshape(outputs, -1), np.float32)
     model.add("MatMul", [matrix, f"{name}_columns"], [f"{name}_product"])
-    bias = model.weight(f"bias{index}", weights[f"{source}.bias"].reshape(-1, 1), np.float32)
+    bias = model.weight(
+        f"bias{index}", weights[f"{source}.bias"].reshape(-1, 1), np.float32
+    )
     model.add("Add", [f"{name}_product", bias], [f"{name}_biased"])
     model.add("Relu", [f"{name}_biased"], [f"{name}_active"])
     model.add("Transpose", [f"{name}_active"], [f"{name}_turned"], perm=[0, 2, 1])
@@ -98,7 +108,9 @@ def encoder(weights: dict[str, np.ndarray]) -> None:
     model = Model()
     basis = weights["stft.forward_basis_buffer"][:, 0, :]
     bins = basis.shape[0] // 2
-    model.add("MatMul", ["windows", model.weight("stft", basis.T, np.float32)], ["spectrum"])
+    model.add(
+        "MatMul", ["windows", model.weight("stft", basis.T, np.float32)], ["spectrum"]
+    )
     halves = model.weight("halves", [bins, bins])
     model.add("Split", ["spectrum", halves], ["real", "imaginary"], axis=2)
     two = model.weight("two", 2.0, np.float32)
@@ -123,7 +135,9 @@ def encoder(weights: dict[str, np.ndarray]) -> None:
             strides=[stride],
         )
         model.add("Relu", [f"convolved{index}"], [f"channels{index + 1}"])
-    model.add("Reshape", ["channels4", model.weight("rows", [-1, 1, HIDDEN])], ["features"])
+    model.add(
+        "Reshape", ["channels4", model.weight("rows", [-1, 1, HIDDEN])], ["features"]
+    )
     windows = [None, 4, basis.shape[1]]
     model.save("silero_encoder", {"windows": windows}, {"features": [None, 1, HIDDEN]})
 
@@ -144,7 +158,9 @@ def decoder(weights: dict[str, np.ndarray]) -> None:
         model.weight("input_weights", lstm("weight_ih")[None], np.float32),
         model.weight("hidden_weights", lstm("weight_hh")[None], np.float32),
         model.weight(
-            "biases", np.concatenate([lstm("bias_ih"), lstm("bias_hh")])[None], np.float32
+            "biases",
+            np.concatenate([lstm("bias_ih"), lstm("bias_hh")])[None],
+            np.float32,
         ),
         "",
         "hidden",
@@ -152,10 +168,14 @@ def decoder(weights: dict[str, np.ndarray]) -> None:
     ]
     model.add("LSTM", inputs, ["steps", "last_hidden", "last_cell"], hidden_size=HIDDEN)
     model.add("Concat", ["last_hidden", "last_cell"], ["stateN"], axis=0)
-    model.add("Reshape", ["steps", model.weight("columns", [-1, HIDDEN, 1])], ["columns_out"])
+    model.add(
+        "Reshape", ["steps", model.weight("columns", [-1, HIDDEN, 1])], ["columns_out"]
+    )
     model.add("Relu", ["columns_out"], ["active"])
     kernel = model.weight("kernel", weights["decoder.decoder.2.weight"], np.float32)
-    bias = model.weight("bias", np.atleast_1d(weights["decoder.decoder.2.bias"]), np.float32)
+    bias = model.weight(
+        "bias", np.atleast_1d(weights["decoder.decoder.2.bias"]), np.float32
+    )
     model.add("Conv", ["active", kernel, bias], ["logit"], kernel_shape=[1])
     model.add("Sigmoid", ["logit"], ["output"])
     state = [2, 1, HIDDEN]
