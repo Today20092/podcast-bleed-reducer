@@ -388,7 +388,7 @@ pub fn shortcuts(s: State) -> Vec<Shortcut> {
         Shortcut { key: char_key('-'), msg: .Zoom { by: 2.0, at }, shown: "−", does: "Zoom out" },
         Shortcut { key: char_key('f'), msg: .Zoom { by: 1e9, at }, shown: "F", does: "Show all" },
         Shortcut { key: char_key('c'), msg: .ShowFrom { start: s.position - (s.view.end - s.view.start) / 2.0 }, mods: shift, shown: "Shift + C", does: "Centre the play line" },
-        Shortcut { key: char_key('c'), msg: .ToMouse, works: s.mouse.is_some(), shown: "C", does: "Play line to the mouse (hold: follow)" },
+        Shortcut { key: char_key('c'), msg: .ToMouse, shown: "C", does: "Play line to the mouse (hold: follow)" },
         // The mouse works through `pointer`.
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Ctrl + wheel", does: "Zoom at the mouse" },
         Shortcut { key: .Escape, msg: .Tick, works: false, shown: "Middle drag", does: "Move sideways" },

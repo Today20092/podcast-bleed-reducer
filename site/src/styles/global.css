@@ -193,3 +193,20 @@ kbd,
     animation-duration: 1ms !important;
   }
 }
+
+.star {
+  align-self: center;
+  padding: 0.5rem 0.25rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.thanks {
+  flex-basis: 100%;
+  margin: 0.5rem 0 0;
+  font-size: 0.95rem;
+}
+
+.thanks:empty {
+  display: none;
+}

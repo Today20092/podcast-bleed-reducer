@@ -2,7 +2,7 @@ export const site = {
   name: 'CleanSlate',
   tagline: 'Offline microphone bleed reduction for multitrack podcasts.',
   description:
-    'CleanSlate is a free, open-source desktop app that learns who is speaking on each microphone and turns down the bleed from everyone else. It runs offline on Windows, macOS and Linux.',
+    'CleanSlate is a free, open-source desktop app that learns who is speaking on each microphone and turns down the bleed from everyone else. It runs offline on your computer.',
   repo: 'Today20092/podcast-bleed-reducer',
   repoUrl: 'https://github.com/Today20092/podcast-bleed-reducer',
   demoUrl: 'https://youtu.be/Tumeje13o5g',

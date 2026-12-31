@@ -22,8 +22,10 @@ Run these before preparing a release. A draft or a running release belongs to an
 | Build system | Package | Target |
 | --- | --- | --- |
 | Windows x64 | `CleanSlate-VERSION-windows-x64.zip` | Windows 11, x86-64-v3 CPU |
-| Mac Apple Silicon | `CleanSlate-VERSION-macos-arm64.dmg` | macOS 13+ |
-| Ubuntu 24.04 x64 | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.39+, desktop and audio system |
+| Mac Apple Silicon (paused) | `CleanSlate-VERSION-macos-arm64.dmg` | macOS 13+ |
+| Ubuntu 24.04 x64 (paused) | `CleanSlate-VERSION-linux-x64.AppImage` | x86-64-v3 CPU, glibc 2.39+, desktop and audio system |
+
+**From 2.0.0, releases are for Windows only** (owner, 2026-12-30). The package holds the [Blood window](../blood-ui/README.md) and the engine as `cleanslate_engine.dll`. Mac and Linux keep their 1.0.0 downloads until that window is checked there. `scripts/package.ps1` still builds the Iced window on both, and CI still tests the engine on both.
 
 Each download has an adjacent `.sha256` file. Replace `VERSION` with the Cargo
 version without `v`. Windows needs the bundled DLLs; Mac bundles its support files
@@ -47,7 +49,7 @@ Stable means we recommend and maintain the documented workflow: import synchroni
 
 Use [Semantic Versioning 2.0.0](https://semver.org/). For this desktop application, the public compatibility contract is the documented workflow and supported inputs/exports, existing saved projects, speaker examples and persisted preferences. Preserve these across compatible updates; migrate stored data safely when its representation changes. Internal format or implementation changes alone do not require a major version when compatibility is preserved. Compatibility does not promise identical reanalysis results after a documented algorithm fix or improvement; preserve saved speaker examples and explain consequential sound changes.
 
-**Decision for the next release (owner, 2026-12-25):** removing gain editing on 2026-12-16 is an incompatible change, so the next version is 2.0.0. It starts as `2.0.0-beta.1`. Its release notes carry the [recovery steps](effective-envelopes.md#projects-with-manual-gain-edits). 1.1.0 was never published: the owner deleted its draft on 2026-12-25 and kept the `v1.1.0` tag as history, so that number is not reused.
+**Decision for 2.0.0 (owner, 2026-12-25 and 2026-12-30):** removing gain editing on 2026-12-16 is an incompatible change, so the version is 2.0.0. `2.0.0-beta.1` stayed a draft, and the owner chose to release 2.0.0 directly with the new window. Its release notes carry the [recovery steps](effective-envelopes.md#projects-with-manual-gain-edits). 1.1.0 was never published: the owner deleted its draft on 2026-12-25 and kept the `v1.1.0` tag as history, so that number is not reused.
 
 | Change | Version after 1.0.0 | Selection rule |
 | --- | --- | --- |
@@ -160,9 +162,9 @@ git push origin vVERSION
 ```
 
 `.github/workflows/portable-release.yml` runs on version tags. It installs the pinned
-compiler, runs checks/tests and packages on Windows x64, Mac Apple Silicon and
-Linux x64. A single upload job runs only after all three succeed, then prepares a
-**draft release** with all three downloads and checksums. Plain stable versions use
+compiler and Blood, runs checks/tests and packages on Windows x64. An upload job runs
+only after that succeeds, then prepares a **draft release** with the download and its
+checksum. Plain stable versions use
 stable release notes and clear the prerelease flag; suffixed versions remain
 prereleases with alpha notes. It never publishes
 automatically. A rerun uploads

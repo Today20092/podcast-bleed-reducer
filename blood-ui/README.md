@@ -26,7 +26,8 @@ visible. A spot starts with the person of the track it was dragged on (`drag_spo
 through `pointer`: the wheel zooms, the middle button drags the sound sideways.
 
 The play line has one behaviour and no modes: the page turns when it reaches the edge, and Play brings it
-back into sight (`reveal`). Moving away while it plays is allowed. C centres it once.
+back into sight (`reveal`). Moving away while it plays is allowed. C puts it under the mouse, and holding C
+makes it follow, through the key repeat of Windows. Shift+C centres it once.
 
 The Sound panel holds the settings of the Iced inspector and the loudness match. `drawing` shows what
 each setting does to the yellow volume line; the part it changes is yellow. Lines that are not straight
@@ -46,13 +47,15 @@ src/app/engine.rs            runs the app without its Iced window
 | `blood-ui/dev.ps1 -Open` | The real app, nothing open |
 | `blood-ui/dev.ps1 -Project <session.cleanslate>` | The real app with a project |
 | add `-Engine` | After changing Rust code |
+| `blood-ui/check.ps1` | The checks CI runs: engine, `blood check`, `blood test` |
+| `scripts/package.ps1` | The Windows release package. It calls `blood-ui/build.ps1` for the window |
 
 Needs Blood 0.0.25, LLVM and the Rust tools from [development](../docs/development.md).
 
 ## Not done yet
 
 - Keys cannot be changed. The Iced window can do that in its Settings.
-- The release package still contains the Iced app. `scripts/package.ps1` does not build this one.
+- No light theme, Save as, update check, multichannel export or choice of WAV format. The Iced window has them.
 - Files cannot be dropped on the window: Blood has no file drop. The Import button opens the system picker.
 - Checked on Windows only. Blood is pre-release and its Windows support is experimental.
 - Screen readers are not checked.

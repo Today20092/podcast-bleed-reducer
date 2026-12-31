@@ -1,65 +1,35 @@
-# CleanSlate 1.1.0
+# CleanSlate 2.0.0
 
-This compatible update adds manual update checking and optional purchases. Existing projects, preferences, source media and exports retain their formats and behavior.
+A new, simpler window for Windows: import your tracks, and the app finds the voices by itself. You listen, say yes or fix a spot, and export.
 
-## Changes in 1.1.0
+![The new CleanSlate window.](https://raw.githubusercontent.com/Today20092/podcast-bleed-reducer/main/docs/images/cleanslate-2-listen.png)
 
-- Check for updates from the application. Stable releases are selected by default; prereleases can be included for an individual check.
-- Clean, unmodified Windows x64 portable installations on supported NTFS storage can install a verified whole-package update. Signed metadata, archive and file hashes are checked before replacement; backup, rollback and recovery protect interrupted updates. Unsaved work must be saved or explicitly discarded, and background workers exit before replacement.
-- Modified or mixed folders, unsupported storage and Mac/Linux installations receive manual download guidance. Update checks and downloads require an explicit action; audio processing stays offline.
-- Optional purchases support the project without changing access to the editor or its audio features.
-- Intel Macs are no longer supported; 1.0.0 is the last Intel Mac release. Windows and Linux packages now need an x86-64-v3 processor (AVX2, about 2015 or newer), as required by the updated ONNX Runtime.
+## New
 
-The Windows update descriptor is signed with the pinned release Minisign key. This authenticates updater metadata; Windows executables remain without Authenticode signing. macOS packages remain ad-hoc signed and not notarized. Native CI and package self-checks do not establish fresh physical audio, listening or Mac/Linux desktop qualification.
+- **Four steps.** Import, Clean up, Listen, Export. The [usage guide](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/editor-workflow.md) shows each one.
+- **No examples needed to start.** The app finds moments of each person by itself. Check them one by one, or skip that.
+- **Same loudness for everyone.** One steady change for each track, measured only while its person talks. No compressor and no limiter.
+- **Full volume before speech.** The microphone can open a set time before somebody talks, so the first word is not cut.
+- **You see the cleaning.** Each person has a colour, and the bars shrink where a track is turned down.
+- **Quick mouse work.** Hold `C` and the play line follows the mouse. Drag with the middle button to move, and use the wheel to zoom.
+- **It fits your screen**, from a small laptop window to a wide monitor.
+- **Faster.** Analysis is about 2.7 times faster than 1.0.0, rendering 5 times and export 3.7 times, on the project's synthetic benchmark session.
+- A recorder's recording that is split over several files imports as one.
 
-**Updating from 1.0.0:** download and extract the complete 1.1.0 package into a new folder, then launch it. The 1.0.0 application predates the updater. Keep personal files outside the application folder so future supported Windows updates can replace that folder safely.
+## Before you update
 
-The [updater delivery receipt](research/portable-updater-delivery-2026-10-23.md) records 370 passing tests, strict Clippy and nine disposable Windows installer cases, including recovery, locked files and permission denial. The [signing guide](update-signing.md) describes release verification and owner-held keys.
+- **Gain points and protected ranges are gone.** The volume is automatic, shaped by your examples and the sound settings. A 1.0.0 project still opens, and the app keeps an untouched copy before it saves over it. See [projects with manual gain edits](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/effective-envelopes.md#projects-with-manual-gain-edits).
+- **2.0.0 is for Windows 11 only**, on a processor with AVX2 (about 2015 or newer). Mac and Linux stay on [1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0), the last release for Intel Macs and Ubuntu 22.04.
+- Unzip 2.0.0 into a new folder. It can stay beside 1.0.0.
 
-## First stable release: 1.0.0
+## Not in the new window
 
-CleanSlate's first stable release delivers the accepted offline podcast workflow: import synchronized microphone tracks, label speaker examples, analyze, audition and edit gain, save the project, then export processed WAVs. The owner approved promotion and publication on 2026-10-22.
+These were in the 1.0.0 window: your own shortcuts, a light theme, Save as, one WAV with all tracks, and a choice of WAV format. Work is saved by itself, and export writes one WAV for each person. There is no update check.
 
-Download [v1.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v1.0.0) for Windows x64, Mac Apple Silicon, Mac Intel or Linux x64, with a SHA-256 checksum for each package. Historical [alpha release notes](alpha-release-notes.md), screenshots and package receipts retain their original identities.
+## What was checked
 
-## Changes since alpha.8
+Automated tests passed on Windows, and the packaged app checked itself: analysis, saving and opening a project, and export. The window was tested with real mouse and keyboard messages. Not done: a listening test by several people, a two-hour recording in the new window, a test on a clean computer, and a test with a screen reader.
 
-- The menu uses aligned full-width command rows, grouped sections and a separate effective-shortcut column. Its panel fits its contents with bounded scrolling. Tab, Shift+Tab, Up/Down, Enter and Escape retain keyboard navigation; an outside click dismisses the menu without acting on the waveform.
-- Registered actions share command identity, button/keyboard activation, availability and effective hints. Settings and the shortcut reference use the same command declaration. Existing saved bindings remain compatible. Meters demonstrates a customizable action with no default binding.
-- New action buttons must use the registered command path or have an explicit documented exception. Individually listed legacy buttons remain exceptions; this does not make every existing button remappable. See the [action contract](agents/actions-and-shortcuts.md).
-- Catch up has a fixed-size arrow-to-edge icon with the existing selected state, tooltip and customizable shortcut. The three waveform icons no longer need a Waveform text label.
+The Windows package is not signed, so Windows may show a warning. Quiet speech under another voice can be taken for bleed: listen to **Removed** before you export.
 
-The [menu/action integration receipt](research/menu-actions-integration-2026-10-22.md) records source identities, owner acceptance, software verification and omitted native checks.
-
-## Included offline editor
-
-The stable workflow retains the improvements delivered during the alpha releases:
-
-- Original, Processed and Removed audition, with separate Original/Processed/Both waveform visualization.
-- Persistent right-edge Catch up, playhead Lock and one-shot Center. Manual timeline navigation keeps Catch up selected.
-- Rotary attenuation and timing controls with smooth indicators, typed values, fine adjustment and reset gestures; centered fixed-size transport icons and collapsible timing details.
-- Configurable context-aware shortcuts, Dark/Light appearance, speaker-example editing, protected ranges and manual gain edits that survive reanalysis.
-- Read-only source media, local working projects, validated save/reopen and exports into new destination folders. Separate mono and compatible multichannel WAV delivery remain available.
-- Offline analysis with embedded Silero VAD and ownership models learned from human examples. No Python, runtime model download or internet connection is needed for analysis.
-
-See the [usage guide](editor-workflow.md) for the complete workflow and export restrictions.
-
-## Performance evidence
-
-These are previously recorded component measurements, not new 1.0.0 benchmarks:
-
-- In the dense synthetic two-hour fixture, gain-draft p95 fell from 43.496 ms to 22.396 ms by reusing unaffected tracks' prepared envelopes.
-- Two interleaved 2176-column runs reduced complete waveform-plus-gain preparation medians by about 1.35% and 1.9% after omitting redundant flat-span vertices. Tails varied; the wider 4096-column workload still missed its diagnostic budget.
-- Unchanged drawing reuses caches; minimized windows suspend optional drawing while audio/background work continue. Ready playback reuses prepared audio and retires replaced buffers outside device-sample iteration.
-
-The [performance summary](research/alpha7-performance-summary-2026-10-22.md) identifies workloads and source revisions. These results do not measure whole-session analysis, import, export, physical audio latency or a universal frame rate.
-
-## Stability and remaining limits
-
-Stable means the documented offline workflow is recommended and maintained. The compatibility promise covers supported inputs/exports, saved projects, speaker examples, manual gain edits and persisted preferences. Compatible fixes use patch versions, compatible capabilities use minor versions, and deliberate compatibility breaks require a major version and migration guidance. See the [versioning policy](releasing.md#versioning-and-stability).
-
-Tracks must already be synchronized. Quiet overlap without representative examples can receive low ownership estimates. Listen to wanted speech and Removed audio, add examples, protect speech or edit gain before export. Stable does not mean perfect detection on every recording. Formal independent comparisons and long-session qualification remain unestablished.
-
-Windows packages are unsigned; macOS packages use ad-hoc signing and are not notarized. Mac/Linux physical desktop/audio qualification remains separate from native CI. Prior alpha.8 package checks do not verify 1.0.0 artifacts. No new hardware qualification, subjective listening study or native screenshot matrix is claimed by this version change.
-
-The owner accepted the final menu and toolbar appearance and waived further computer control. Automated native compact/wide Light/Dark menu and remap/restart checks were not completed; software routing, persistence and action-contract checks are recorded in the integration receipt. Version-specific package/source checks belong to the [release checklist](branch-workflow.md#release-checklist).
+Earlier versions: [1.0.0 and the unpublished 1.1.0](https://github.com/Today20092/podcast-bleed-reducer/blob/main/docs/release-notes-1.md).

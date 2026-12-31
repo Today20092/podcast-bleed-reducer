@@ -47,8 +47,9 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
               <Icon name="download" />
               Download<span class="visually-hidden"> for {d.platform}</span>
             </a>
+            <p class="thanks" role="status" data-thanks />
             <p class="file mono">
-              {d.sizeMb} MB ·{' '}
+              {d.version} · {d.sizeMb} MB ·{' '}
               <a href={d.sha256Url}>
                 SHA-256<span class="visually-hidden"> checksum for {d.platform}</span>
               </a>
@@ -66,8 +67,8 @@ const logo: Record<Download['os'], IconName> = { windows: 'windows', 'mac-arm': 
     </ul>
 
     <p class="notes">
-      Mac: Apple silicon only; 1.0.0 is the last Intel release. After 1.0.0, Windows and Linux need an AVX2 processor
-      (about 2015 or newer). Windows builds are unsigned; Mac builds are not notarized.{' '}
+      2.0 and its new window are for Windows, on a processor with AVX2 (about 2015 or newer). Mac and Linux stay on
+      1.0.0 for now, which has the earlier window. Windows builds are unsigned; Mac builds are not notarized.{' '}
       <a href={docs('docs/releasing.md')}>How releases are checked</a> ·{' '}
       <a href={docs('docs/development.md')}>Build from source</a>
     </p>

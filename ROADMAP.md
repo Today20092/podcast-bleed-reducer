@@ -1,44 +1,34 @@
 # CleanSlate roadmap
 
-CleanSlate focuses on offline bleed reduction for podcasters with a dedicated microphone per speaker. Tracks must already be synchronized. The goal is a useful supervised first pass, followed by listening and label corrections before delivery.
+CleanSlate focuses on offline bleed reduction for podcasters with a dedicated microphone per speaker. Tracks must already be synchronized. The goal is a useful first pass by itself, then listening and small corrections before export.
 
-This page is the public overview, last reviewed on 2026-12-14. The [active map](.scratch/offline-supervised-migration/map.md), [accepted specification](.scratch/offline-supervised-migration/spec.md) and [implementation tracker](.scratch/offline-supervised-migration/implementation.md) remain authoritative for scope, dependencies and acceptance. Dates and ticket numbers do not imply delivery deadlines.
+This page is the public overview, last reviewed on 2026-12-30. The [active map](.scratch/offline-supervised-migration/map.md), [accepted specification](.scratch/offline-supervised-migration/spec.md) and [implementation tracker](.scratch/offline-supervised-migration/implementation.md) remain authoritative for scope, dependencies and acceptance. Dates and ticket numbers do not imply delivery deadlines.
 
 ## Products
 
 | Product | Purpose | Development |
 | --- | --- | --- |
-| **CleanSlate Desktop** | Existing standalone Rust GUI for supervised offline bleed reduction | `main` |
+| **CleanSlate Desktop** | The standalone app for offline bleed reduction | `main` |
 | **CleanSlate Smart Gate** | Single microphone speech gating for live production | Paused; [0.1.0 preview](docs/smart-gate.md) stays available |
 | **CleanSlate Podcast** | Multitrack labeling, analysis and bleed reduction inside a DAW | Paused; never released |
 
 The owner paused both plugins on 2026-12-14 to rethink them. [Paused plugins](docs/product-workspaces.md) says where their source and tickets are.
 
-## Current priorities
+## Now: 2.0
 
-- **Optional purchase and project support (72):** an owner-accepted development change adds Ko-fi/GitHub Sponsors, first-launch dismissal and Menu/About access while keeping the full app free. Purchases help sustain maintenance, usability, testing and reliable packages. These changes are not in the published 1.0.0 downloads; savings feedback remains future work.
+2.0 replaces the desktop window with a simpler one in four steps, and the app finds the example moments by itself. The [release notes](docs/release-notes.md) list the changes. [Ticket 129](.scratch/offline-supervised-editor/issues/129-next-stable-release.md) tracks the release.
 
-- **Optional purchase and project support (72):** the complete app remains free. Ko-fi is the primary optional one-time purchase route, with GitHub Sponsors alongside it. Menu/About access, a first-launch message and roadmap links are in development; these changes are not part of the published 1.0.0 packages. Purchases help sustain maintenance, usability, testing and reliable packaging. No measured time-savings or revenue figures are claimed.
-- **Windows package updating (73):** implemented and tested in development for clean portable installations, with signed whole-package verification, safe restart, rollback and explicit cleanup. Mixed/modified folders and macOS/Linux use manual downloads. Published 1.0.0 is unchanged and will need a trusted manual bootstrap replacement; see the [delivery receipt](docs/research/portable-updater-delivery-2026-10-23.md).
+## Next for the new window
 
-- **Stable 1.0.0 is published** for all four desktop targets after owner approval and package verification. The [release notes](docs/release-notes.md) describe the workflow; the [versioning and stability policy](docs/releasing.md#versioning-and-stability) defines compatibility and patch/minor/major selection. Historical alpha releases retain their original identities.
-- The owner accepts current sound and performance; [evaluation ticket 14](.scratch/offline-supervised-editor/issues/14-independent-release-evaluation.md) is closed. Formal benchmarking is optional future work, with no new ticket requested. This does not assert that independent comparisons or long-session measurements passed.
-- Use the [recurring editor verification procedure](docs/branch-workflow.md#editor-regression-coverage) for change-appropriate appearance, import, shortcut and playback checks. Implemented feature tickets are closed; bug reports and UI/UX feedback can identify new actionable work.
-- [Alpha.8 is published](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v0.1.0-alpha.8) under completed [release ticket 64](.scratch/offline-supervised-editor/issues/64-alpha-release-preparation.md), with refreshed documentation, seven actual Windows screenshots and checked native packages. Alpha.7 stopped on missing dependency license texts; alpha.8 supplies their upstream notices. The [per-release procedure](docs/branch-workflow.md#release-checklist) retains package and physical-check requirements for 1.0.0. Historical alpha identities and current known limits remain explicit.
-- Export settings for encoding and separate or multichannel WAV delivery are implemented under [ticket 28](.scratch/offline-supervised-editor/issues/28-export-settings-multichannel-wav.md). See the [usage guide](docs/editor-workflow.md#export-settings) for available choices and compatibility limits.
-- Native documentation screenshots for the accepted interface are delivered under [ticket 20](.scratch/offline-supervised-editor/issues/20-editor-first-documentation-visuals.md). Seven actual Windows captures complement the eleven teaching diagrams and their completed local browser review.
+These have no date:
 
-## Delivered in this batch
-
-The stable source has customizable shortcuts, rotary sound controls, waveform Original/Processed/Both views, persistent edge Catch up, playhead lock/reanchoring, compact icon transport, themes and collapsible analysis timing details. Drawing reuse, background-work handling and playback resource lifetime have also improved. See the [release notes](docs/release-notes.md) for behavior, measurements and remaining limits.
-
-Menu redesign (60), shared action/shortcut registration (63) and the toolbar icon cleanup (69) are complete and included in the 1.0.0 source promotion. The [integration receipt](docs/research/menu-actions-integration-2026-10-22.md) records checks and acceptance limits; these additions are absent from the older alpha.8 download. The [implementation tracker](.scratch/offline-supervised-migration/implementation.md) retains retired-cache cleanup (22) in the build queue, with its unresolved deletion restriction. GUI polish (23), adjustable shortcuts (41) and Catch up (42) are released and owner-closed. Advanced training (17) and waveform-overlay editing (35) remain deferred.
-
-Check each ticket for its latest status. This list describes agreed work, not a claim that every item is finished or available in a published build.
+- Mac and Linux. They stay on 1.0.0 until the new window is checked there.
+- Your own shortcuts, a light theme, one WAV with all tracks and a choice of WAV format, which 1.0.0 has.
+- An update check, dropping files on the window, and names for the tracks.
 
 ## Accepted, not started
 
-**Fewer hand-marked examples (2026-12-27).** The [automatic ownership specification](.scratch/automatic-ownership/spec.md) covers an automatic draft after import, better handling of echoey rooms and quiet overlap, and an optional voiceprint check. A larger overlap model follows only if those leave audible mistakes. There is no delivery date.
+**Better automatic examples (2026-12-27).** The first part of the [automatic ownership specification](.scratch/automatic-ownership/spec.md), a result without any marked example, is in 2.0. The rest covers echoey rooms, quiet overlap and an optional voiceprint check. A larger overlap model follows only if those leave audible mistakes. There is no delivery date.
 
 ## Future possibilities
 
@@ -52,7 +42,17 @@ On 2026-10-11, the owner chose to leave alignment and drift correction to the us
 
 ### Usage video
 
-Create a dedicated step-by-step usage video after the basic features are settled: import synchronized tracks, label speaker examples, analyze, review by listening, correct examples and analyze again, then export. The owner rejected an in-app tutorial on 2026-12-16; do not plan or build one. See the [proposal](docs/roadmap-ideas.md#guided-tutorial-and-usage-video-2026-10-12).
+Planned: a short video of the 2.0 steps for GitHub and YouTube. The owner records it (2026-12-30). It replaces the 1.0 walkthrough in the README and on the website.
+
+| Part | What it shows |
+| --- | --- |
+| 1 | The problem: a voice, and the same voice as bleed in another microphone |
+| 2 | Choose the tracks, and the app cleans up by itself |
+| 3 | Original, Cleaned and Removed |
+| 4 | Check the examples: yes, yes, and one fix |
+| 5 | Export, and the files in the editor |
+
+An in-app tutorial was rejected on 2026-12-16. Do not plan or build one.
 
 ### Reporting problems from the app
 

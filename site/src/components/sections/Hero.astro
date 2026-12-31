@@ -25,7 +25,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap intro">
     <h1 id="hero-title">Turn down microphone bleed.</h1>
-    <p class="lede">Free, offline app for multitrack podcasts. Windows, macOS and Linux.</p>
+    <p class="lede">Free, offline app for multitrack podcasts. Import your tracks, check a few moments, export.</p>
   </div>
 
   <div class="wrap console" data-mode="original">
@@ -84,6 +84,7 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           data-hero-download
           data-downloads={JSON.stringify(direct)}
           data-version={version}
+          data-repo={site.repoUrl}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
           <span data-label>Download CleanSlate {version}</span>
@@ -92,6 +93,8 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l13-8Z"></path></svg>
           Watch the 7-minute demo
         </a>
+        <a class="star" href={site.repoUrl}>☆ Star on GitHub</a>
+        <p class="thanks" role="status" data-thanks></p>
       </div>
     </div>
   </div>
@@ -205,6 +208,20 @@ const direct = Object.fromEntries(downloads.filter((d) => d.os === 'windows').ma
   if (match) {
     button.href = match.url;
     button.querySelector('[data-label]')!.textContent = `Download for ${match.platform} · ${button.dataset.version}`;
+  }
+
+  // After a download starts, ask for a star beside the button that was used.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-hero-download], .downloads .button')) {
+    link.addEventListener('click', () => {
+      if (!/\.(zip|dmg|AppImage)$/.test(link.pathname)) return;
+      const star = Object.assign(document.createElement('a'), {
+        href: button.dataset.repo,
+        textContent: 'star it on GitHub',
+      });
+      link.parentElement!
+        .querySelector('[data-thanks]')!
+        .replaceChildren('Your download has started. If CleanSlate helps you, ', star, '.');
+    });
   }
 </script>
 

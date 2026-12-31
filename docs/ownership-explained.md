@@ -185,7 +185,7 @@ Final export needs current analysis. Save the project to retain labels and setti
 
 Source files stay unchanged. CleanSlate makes 16 kHz copies for analysis and applies gain to the original decoded audio at its native sample rate.
 
-Final WAV delivery can use preserved source encoding, 24-bit PCM or 32-bit float. Integer encoding includes final quantization and dither; see [export settings](editor-workflow.md#export-settings). These delivery choices do not change the learned ownership weights.
+Final WAV delivery can use preserved source encoding, 24-bit PCM or 32-bit float. Integer encoding includes final quantization and dither; see [export settings](editor-workflow-1.0.md#export-settings). These delivery choices do not change the learned ownership weights.
 
 It reduces volume in selected sections. It does not subtract another microphone's voice from a track or reconstruct a separate clean voice.
 
