@@ -25,6 +25,9 @@ waveform are the recording, bright ones what is left. Heights use a square root,
 visible. A spot starts with the person of the track it was dragged on (`drag_spot`). The mouse works
 through `pointer`: the wheel zooms, the middle button drags the sound sideways.
 
+The play line has one behaviour and no modes: the page turns when it reaches the edge, and Play brings it
+back into sight (`reveal`). Moving away while it plays is allowed. C centres it once.
+
 The Sound panel holds the settings of the Iced inspector and the loudness match. `drawing` shows what
 each setting does to the yellow volume line; the part it changes is yellow. Lines that are not straight
 up or level are strokes on a canvas (`volume_line`): blocks would look like steps.

@@ -283,11 +283,13 @@ fn switch_row(mut v: ui.View<Msg>, key: str, what: u64, label: str, on: bool, ms
         v.row("face", ui.Box { h: .Fill, gap: 12.0 * z, align: .Center }) { mut v =>
             v.decorative()
             drawing(mut v, what)
-            words(mut v, "label", label, 14.0, ui.FACE_REGULAR, INK)
-            v.space()
-            v.stack("switch", ui.Box { w: .Fixed { pt: 36.0 * z }, h: .Fixed { pt: 20.0 * z } }) { mut v =>
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 36.0 * z, 20.0 * z), fill: color(if on { INK } else { CARD }), radius: 10.0 * z, border_w: 1.5, border_color: color(if on { INK } else { QUIET }) })
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((if on { 19.0 } else { 3.0 }) * z, 3.0 * z, 14.0 * z, 14.0 * z), fill: color(if on { CARD } else { QUIET }), radius: 7.0 * z })
+            v.row("setting", ui.Box { align: .Center }) { mut v =>
+                words(mut v, "label", label, 14.0, ui.FACE_REGULAR, INK)
+                v.space()
+                v.stack("switch", ui.Box { w: .Fixed { pt: 36.0 * z }, h: .Fixed { pt: 20.0 * z } }) { mut v =>
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 36.0 * z, 20.0 * z), fill: color(if on { INK } else { CARD }), radius: 10.0 * z, border_w: 1.5, border_color: color(if on { INK } else { QUIET }) })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((if on { 19.0 } else { 3.0 }) * z, 3.0 * z, 14.0 * z, 14.0 * z), fill: color(if on { CARD } else { QUIET }), radius: 7.0 * z })
+                }
             }
         }
     }
@@ -505,6 +507,7 @@ fn listen_screen(s: State, mut v: ui.View<Msg>, width: f32) {
                     press(mut v, "in", Look { label: "", icon: "plus", name: "Zoom in", w: .Fixed { pt: 32.0 * z }, small: true }, .Zoom { by: 0.5, at })
                     press(mut v, "all", Look { label: "Show all", w: .Fixed { pt: 84.0 * z }, small: true }, .Zoom { by: 1e9, at })
                     press(mut v, "keys", Look { label: "Shortcuts", icon: "keyboard", w: .Fixed { pt: 108.0 * z }, small: true, picks: true, on: s.keys }, .Keys)
+                    if s.spot.is_none() { press(mut v, "other", Look { label: "New recording", icon: "folder", name: "Start another recording. This one is saved.", w: .Fixed { pt: 136.0 * z }, small: true }, .StartOver) }
                 }
             }
             v.col("time", ui.Box { gap: 6.0 * z }) { mut v =>
@@ -555,7 +558,7 @@ fn guidance(s: State) -> str {
     } else if s.stage == .Working || s.stage == .Loading {
         "Updating the sound with your change…"
     } else {
-        "Drag over a part to say who is talking there. Click to jump. Scroll to zoom."
+        "Drag to say who is talking. Click to jump. Scroll to zoom."
     }
 }
 
@@ -609,8 +612,12 @@ fn ruler(s: State, mut v: ui.View<Msg>) {
     let z = zoom(mut v)
     v.row("ruler", ui.Box { h: .Fixed { pt: 18.0 * z } }) { mut v =>
         for i in 0..5 {
-            let at = s.view.start + (s.view.end - s.view.start) * i.to_f64() / 5.0
-            v.row_ix(i, ui.Box {}) { mut v => words(mut v, "at", clock(at), 12.0, ui.FACE_REGULAR, QUIET) }
+            let length = s.view.end - s.view.start
+            let at = s.view.start + length * i.to_f64() / 5.0
+            // Up close, whole seconds would repeat.
+            let tenths = std.f64.round(at * 10.0).to_u64()
+            let text = if length < 20.0 { "${clock((tenths / 10).to_f64())}.${tenths % 10}" } else { clock(at) }
+            v.row_ix(i, ui.Box {}) { mut v => words(mut v, "at", text, 12.0, ui.FACE_REGULAR, QUIET) }
         }
     }
 }
@@ -1107,7 +1114,9 @@ fn lane(mut v: ui.View<Msg>, track: u64, s: State, width: f32, height: f32, acti
         }
         if active && has_result(s) {
             let line = volume_line(t.gains, step, strip, room, z)
-            let ink = ui.canvas.StrokeStyle { width: 2.0 * z, ink: color(VOLUME), caps: ui.CAP_ROUND }
+            // Over many minutes it swings so often that a full line would hide the sound.
+            let fine = (view.end - view.start) / t.gains.len().to_f64() > 0.25
+            let ink = ui.canvas.StrokeStyle { width: (if fine { 1.0 } else { 2.0 }) * z, ink: color(VOLUME), caps: ui.CAP_ROUND }
             let most = ui.canvas.CTX_STROKES
             for part in 0..line.len() / most + 1 {
                 v.col_ix(1000 + part, ui.Box {}) { mut v =>
@@ -1282,11 +1291,9 @@ fn refresh(mut s: State) needs { Engine } {
         s.duration = duration
         s.loudest = 0.0
         show(mut s, Spot { start: 0.0, end: duration })
-    } else if inside(was, s.view) && !inside(s.position, s.view) && s.position < duration {
-        // Turn the page when playback or a jump leaves it.
-        let length = s.view.end - s.view.start
-        let page = from_start(s.position - length * 0.05, length, duration)
-        show(mut s, page)
+    } else if inside(was, s.view) && s.position < duration && s.grab.is_none() {
+        // Turn the page when playback or a jump leaves it. Whoever moved away can look around.
+        reveal(mut s, s.position)
     }
     // Waveforms sharpen while loading; curves change only with a new result.
     if s.reread > 0 || s.stage != before || s.ticks % 20 == 0 {
@@ -1351,6 +1358,14 @@ fn go_on(mut s: State, start: f64) needs { Engine } {
     leave_spot(mut s)
 }
 
+/// Turn to the page with this time, unless it is in sight.
+pub fn reveal(mut s: State, at: f64) {
+    if inside(at, s.view) { return }
+    let length = s.view.end - s.view.start
+    let page = from_start(at - length * 0.05, length, s.duration)
+    show(mut s, page)
+}
+
 fn show(mut s: State, view: Spot) {
     s.view = view
     s.reread = std.num.max(s.reread, 1)
@@ -1407,14 +1422,21 @@ fn on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { Engine } {
         .ChooseProject => Engine.act(8, 0.0)
         .Continue => Engine.act(9, 0.0)
         .StartOver => {
+            // Never leave work that could not be saved.
+            if s.stage != .Problem && Engine.close() == 0 {
+                s.notice = engine_text(-1)
+                return
+            }
             Engine.act(12, 0.0)
             s = State {}
             s.can_continue = Engine.number(8) > 0.0
         }
         .PlayOrStop => {
             // While fixing, Play means this spot.
-            if s.spot is .Some(spot) && !s.playing && !inside(s.position, spot) {
-                Engine.act(2, spot.start)
+            let from = if s.spot is .Some(spot) && !inside(s.position, spot) { spot.start } else { s.position }
+            if !s.playing {
+                if from != s.position { Engine.act(2, from) }
+                reveal(mut s, from)
             }
             Engine.act(if s.playing { 0 } else { 1 }, 0.0)
         }

@@ -286,3 +286,14 @@ test "the volume line has no steps in a fade and few points on a level stretch" 
     for i in 1..line.len() { assert line[i].x > line[i - 1].x }
     assert line[1].y == 2.0 && std.f32.abs(line[2].y - 22.0) < 0.01
 }
+
+test "play brings the play line back into sight and leaves the view alone otherwise" {
+    let s = sample("listen")
+    s.view = Spot { start: 100.0, end: 200.0 }
+    reveal(mut s, 145.0)
+    assert s.view.start == 100.0
+    reveal(mut s, 400.0)
+    assert s.view.start == 395.0 && s.view.end == 495.0
+    reveal(mut s, 20.0)
+    assert s.view.start == 15.0
+}
