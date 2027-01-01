@@ -3788,7 +3788,7 @@ dependencies = [
  "cleanslate-ownership-model",
  "crossbeam-queue",
  "ebur128",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "iced",
  "iced_test",
  "iced_tiny_skia",
