@@ -618,7 +618,7 @@ version = "0.1.0"
 dependencies = [
  "linfa",
  "linfa-logistic",
- "ndarray 0.16.1",
+ "ndarray 0.17.2",
  "serde",
  "serde_json",
 ]
