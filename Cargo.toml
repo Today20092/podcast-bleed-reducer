@@ -29,13 +29,13 @@ serde_json = "1.0"
 sha2 = "0.11"
 semver = "=1.0.28"
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
-minisign-verify = "=0.3.0"
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+minisign-verify = "=0.3.2"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 getrandom = "0.3"
 
 nalgebra = { version = "=0.35.0", default-features = false, features = ["std"] }
 cleanslate-ownership-model = { path = "crates/ownership-model" }
-rubato = "=5.1.0"
+rubato = "=5.1.1"
 symphonia = { version = "=0.6.1", default-features = false, features = ["aiff", "wav", "pcm", "flac", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis"] }
 ebur128 = "=0.1.11"
 
