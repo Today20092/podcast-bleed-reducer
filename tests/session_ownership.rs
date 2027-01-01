@@ -1,4 +1,7 @@
-use rust_app::{OwnershipTrainingSettings, SessionOwnershipCache, TICKS_PER_SECOND, TimeRange};
+use rust_app::{
+    AcousticEvidenceCache, OwnershipTrainingSettings, SessionOwnershipCache, TICKS_PER_SECOND,
+    TimeRange,
+};
 #[path = "common/supervised_fixture.rs"]
 mod fixture;
 #[path = "common/reply_guard.rs"]
@@ -770,4 +773,143 @@ fn quiet_overlap_at_0_25_and_0_15_keeps_quiet_speaker_owned() {
             "gain={gain} states={states:?}"
         );
     }
+}
+
+/// Compare the detector's existing pairwise evidence on interior 32 ms frames.
+/// Keep the baseline decision in the report so a later fix can change it.
+#[test]
+fn quiet_reply_bleed_excess_diagnostic() {
+    let f = fixture::short_reply_session();
+    let acoustics = AcousticEvidenceCache::default()
+        .analyze(&f.project, &f.audio, None)
+        .unwrap();
+    let ownership = SessionOwnershipCache::default()
+        .analyze_acoustic(
+            &f.project,
+            &f.audio,
+            OwnershipTrainingSettings::default(),
+            None,
+        )
+        .unwrap();
+    let temporal = rust_app::TemporalOwnershipCache::default()
+        .optimize(
+            &f.project,
+            &ownership,
+            rust_app::TemporalSettings::default(),
+            None,
+        )
+        .unwrap();
+    let ms = TICKS_PER_SECOND / 1000;
+    let median_excess = |target: usize, start: u64, end: u64| {
+        let mut excess = Vec::new();
+        for t in (start * ms..end * ms).step_by(rust_app::OWNERSHIP_FRAME_TICKS as usize) {
+            let features = acoustics.features_at(t).unwrap();
+            // Exactly one other microphone in this fixture.
+            let bleed = features[target].bleed[0];
+            let db = bleed.excess_residual_db.unwrap();
+            assert!(db.is_finite());
+            excess.push(db);
+        }
+        excess.sort_by(f32::total_cmp);
+        let median = excess[excess.len() / 2];
+        let mid = (start + end) * ms / 2;
+        let p = ownership.estimates_at(mid).unwrap()[target]
+            .probability
+            .unwrap();
+        let state = temporal.states_at(mid).unwrap()[target];
+        println!(
+            "mic {target} {start}..{end} ms: median residual excess {median:.2} dB, midpoint p={p:.3} {state:?}"
+        );
+        median
+    };
+    let reply = median_excess(1, 3808, 4064);
+    let before = median_excess(1, 3424, 3776);
+    let after = median_excess(1, 4096, 4576);
+    let copy = median_excess(0, 4832, 5056);
+    std::fs::remove_dir_all(f.root).unwrap();
+    assert!(reply > 0.0 && reply > before.max(after).max(copy));
+}
+
+/// Test-only estimate for uncorrelated sources. Measure the power transfer during
+/// each solo, then scale it by that source's power during the test interval.
+/// The caller supplies the competing microphones; this is not a speaker detector.
+fn bleed_power_ratio(
+    f: &fixture::RoomFixture,
+    target: usize,
+    sources: &[(usize, &str)],
+    window: (u64, u64),
+) -> Option<f32> {
+    let interval = |name: &str| {
+        let t = f
+            .truth
+            .iter()
+            .find(|t| t.label == name && !t.evaluation_only)?;
+        let ms = TICKS_PER_SECOND / 1000;
+        Some((t.start / ms, t.end / ms))
+    };
+    let power =
+        |track: usize, (start, end)| fixture::rms_over_ms(&f.audio[track], start, end).powi(2);
+    let room = interval("room")?;
+    let floor = power(target, room);
+    let mut expected = floor;
+    for &(source, solo) in sources {
+        let reference = interval(solo)?;
+        let source_floor = power(source, room);
+        let direct = power(source, reference) - source_floor;
+        let leaked = power(target, reference) - floor;
+        if direct <= 0.0 || leaked <= 0.0 {
+            return None;
+        }
+        expected += (power(source, window) - source_floor).max(0.0) * leaked / direct;
+    }
+    let ratio = power(target, window) / expected;
+    (expected > 0.0 && ratio.is_finite()).then_some(ratio)
+}
+
+#[test]
+fn quiet_reply_power_controls() {
+    let f = fixture::short_reply_session();
+    let host = &[(0, "solo0")];
+    let before = bleed_power_ratio(&f, 1, host, (3424, 3776)).unwrap();
+    let reply = bleed_power_ratio(&f, 1, host, (3808, 4064)).unwrap();
+    let after = bleed_power_ratio(&f, 1, host, (4096, 4576)).unwrap();
+    let (_, reply_match) = fixture::measure_delay_samples(&f.audio[0], &f.audio[1], 3808, 4064, 96);
+    assert_eq!(
+        bleed_power_ratio(&f, 1, &[(0, "missing")], (3808, 4064)),
+        None
+    );
+    std::fs::remove_dir_all(f.root).unwrap();
+    println!(
+        "measured/expected power: before={before:.3} reply={reply:.3} after={after:.3}, delayed match R²={reply_match:.3}"
+    );
+    assert!(reply > before.max(after));
+
+    // Two voices reaching a silent mic can give a bigger apparent excess than the reply.
+    let f = fixture::two_into_third_session();
+    let overlap = (4350, 5250);
+    let one = bleed_power_ratio(&f, 2, host, overlap).unwrap();
+    let both = bleed_power_ratio(&f, 2, &[(0, "solo0"), (1, "solo1")], overlap).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    println!("silent third mic: one source={one:.3} both={both:.3}");
+    assert!(one > reply && (both - 1.0).abs() < (one - 1.0).abs());
+    assert!(both < reply);
+
+    // The old transfer underestimates the louder bleed after the mic moves.
+    // A fresh delay search still finds a near-perfect copy of the other mic.
+    let f = fixture::moved_mic_session();
+    let moved = bleed_power_ratio(&f, 1, &[(0, "solo0_first")], (4550, 5700)).unwrap();
+    let (lag, moved_match) =
+        fixture::measure_delay_samples(&f.audio[0], &f.audio[1], 4550, 5700, 96);
+    std::fs::remove_dir_all(f.root).unwrap();
+    println!("moved mic: ratio={moved:.3} delayed match R²={moved_match:.3} lag={lag} samples");
+    assert!(moved > reply && moved_match > reply_match);
+
+    // After the direct sound stops, the room can still carry its echo.
+    // A simultaneous power estimate alone mistakes that tail for new sound.
+    let f = fixture::echo_session();
+    let steady = bleed_power_ratio(&f, 1, host, (4250, 5150)).unwrap();
+    let tail = bleed_power_ratio(&f, 1, host, (5220, 5480)).unwrap();
+    std::fs::remove_dir_all(f.root).unwrap();
+    println!("echo: steady={steady:.3} tail={tail:.3}");
+    assert!(tail > steady.max(reply));
 }

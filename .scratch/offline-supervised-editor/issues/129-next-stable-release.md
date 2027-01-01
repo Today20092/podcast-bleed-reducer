@@ -1,6 +1,6 @@
 # Ship the next stable release from main
 
-Status: claimed
+Status: done
 Assignee: t3/619d4274-cabf-4730-ae6c-1b7c31436708
 Readiness: ready-for-agent
 Type: release
@@ -18,11 +18,13 @@ The owner authorized promotion, tagging and publication of 2.0.0 as a manual Win
 - [x] Choose the version under the versioning policy, and decide what happens to the old `v1.1.0` draft and tag.
 - [x] Verify the final Windows package, checksum and self-check. Disclose physical checks that were not run.
 - [x] Publish and verify the manual download. Descriptor signing does not apply to 2.0.0 per the December 30 decision.
-- [ ] Merge the generated download update and record the source and package identities.
+- [x] Merge the generated download update and record the source and package identities.
 
 ## Comments
 
 ### 2026-12-31 · Stable release
+
+- [#115](https://github.com/Today20092/podcast-bleed-reducer/pull/115) merged as `7ba64866`. Verified the README and deployed site link to the same 2.0.0 Windows ZIP and checksum. Mac and Linux still link to 1.0.0.
 
 - [2.0.0](https://github.com/Today20092/podcast-bleed-reducer/releases/tag/v2.0.0) was published as latest from `f3bd17df5a347a6bd98966ef3e724a8382523a08` ([#112](https://github.com/Today20092/podcast-bleed-reducer/pull/112)). The [release job](https://github.com/Today20092/podcast-bleed-reducer/actions/runs/52907184880) passed. The manifest identifies a clean Windows x64 build.
 - `CleanSlate-2.0.0-windows-x64.zip` is 16,066,974 bytes, SHA-256 `59dd7f7af6a62f646e79b297511045f79eb8c285d932c6f4e5acf86ebdfe9356`. The public ZIP, checksum and unsigned descriptor matched the downloaded draft byte for byte. The descriptor's manifest digest matched the extracted manifest.
